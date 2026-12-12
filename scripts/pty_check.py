@@ -49,7 +49,11 @@ def drain(fd: int, output: bytearray, timeout: float = 0.05) -> None:
 
 
 def restored(attrs: list, original: list) -> bool:
-    return attrs == original
+    # Mask kernel-managed PENDIN (transient BSD/macOS input-retype bit on mode switch).
+    pendin = getattr(termios, "PENDIN", 0)
+    lhs = [attrs[0], attrs[1], attrs[2], attrs[3] & ~pendin, attrs[4], attrs[5], attrs[6]]
+    rhs = [original[0], original[1], original[2], original[3] & ~pendin, original[4], original[5], original[6]]
+    return lhs == rhs
 
 
 def check_case(binary: str, initial_size: tuple[int, int], exit_kind: str,
@@ -92,6 +96,7 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
     deadline = duration
     resized = False
     navigated = False
+    action_sent = False
     while process.poll() is None:
         drain(master, output, 0.05)
         if b"\x1b[1;1H" in output and first_output is None:
@@ -107,6 +112,9 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
             os.kill(process.pid, signal.SIGWINCH)
             resized = True
         if age >= deadline:
+            if first_output is None:
+                raise RuntimeError(f"no frame rendered before {exit_kind}")
+            action_sent = True
             if exit_kind == "disconnect":
                 master_stack.close()
                 process.wait(timeout=2)
@@ -130,10 +138,18 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
         if len(output) == before:
             break
     final_attrs = termios.tcgetattr(slave)
+    if not action_sent:
+        raise RuntimeError(f"child exited before {exit_kind} was sent (code {process.returncode})")
+    if first_output is None:
+        raise RuntimeError(f"no terminal frame was rendered before {exit_kind}")
     if process.returncode != 0:
         raise RuntimeError(f"{exit_kind} exit returned {process.returncode}: {bytes(output[-500:])!r}")
     if not restored(final_attrs, original):
-        raise RuntimeError(f"terminal settings were not restored after {exit_kind}")
+        raise RuntimeError(
+            f"terminal settings were not restored after {exit_kind}: "
+            f"original={original[:6]!r} final={final_attrs[:6]!r} "
+            f"cc_diff={[(i, original[6][i], final_attrs[6][i]) for i in range(len(original[6])) if original[6][i] != final_attrs[6][i]]!r}"
+        )
     if b"\x1b[?1049l" not in output or b"\x1b[?25h" not in output:
         raise RuntimeError(f"screen/cursor restoration sequence missing after {exit_kind}")
     if any(phrase in output for phrase in BAD_OUTPUT):

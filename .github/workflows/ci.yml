@@ -40,7 +40,9 @@ jobs:
       - name: Build and gate static release artifacts
         run: ./scripts/release.sh
       - name: Run terminal and performance smoke check
+        shell: bash
         run: |
+          set -o pipefail
           python3 scripts/pty_check.py dist/cybercenter-x86_64-unknown-linux-musl | tee dist/pty-check.txt
           cd dist
           sha256sum cybercenter-* LICENSE NOTICE README.md config.example.toml $(find docs -type f | sort) pty-check.txt > SHA256SUMS
@@ -48,3 +50,19 @@ jobs:
         with:
           name: cybercenter-linux-musl
           path: dist/
+
+  macos-check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --all-targets
+      - name: Release build
+        run: cargo build --locked --release
+      - name: Terminal smoke check
+        run: python3 scripts/pty_check.py target/release/cybercenter

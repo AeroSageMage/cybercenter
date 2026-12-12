@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "MPL-2.0"
 authors = ["Aleksandr Oreskin <https://cyberfracture.com>"]
-description = "High-DPI Linux terminal control wall with Kitty GPU graphics, live orbital/airspace/market/threat feeds, 6-page system telemetry, and real-time audio DSP"
+description = "High-DPI Linux and macOS terminal control wall with Kitty GPU graphics, live orbital/airspace/market/threat feeds, 6-page system telemetry, and real-time audio DSP"
 homepage = "https://cyberfracture.com"
 repository = "https://github.com/Alex9001/cybercenter"
 readme = "README.md"
@@ -23,6 +23,9 @@ toml = "0.9"
 sgp4 = "=2.4.0"
 signal-hook = "0.3"
 rustix = { version = "=1.1.5", features = ["param", "fs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

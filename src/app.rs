@@ -824,13 +824,23 @@ struct TerminalOutput {
     buf: io::BufWriter<io::Stdout>,
     sync: bool,
     in_frame: bool,
+    done: Arc<AtomicBool>,
 }
 impl TerminalOutput {
-    fn new() -> Self {
+    fn new(done: Arc<AtomicBool>) -> Self {
         Self {
             buf: io::BufWriter::with_capacity(65_536, io::stdout()),
             sync: std::env::var("TERM").is_ok_and(|t| t != "dumb"),
             in_frame: false,
+            done,
+        }
+    }
+    fn note_disconnect(&self, err: &io::Error) -> bool {
+        if is_terminal_disconnect(err) || !io::stdout().is_terminal() {
+            self.done.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
         }
     }
 }
@@ -844,7 +854,7 @@ impl Write for TerminalOutput {
             let _ = self.buf.write_all(b"\x1b[?2026h");
         }
         match self.buf.write(bytes) {
-            Err(_) if !io::stdout().is_terminal() => Ok(bytes.len()),
+            Err(err) if self.note_disconnect(&err) => Ok(bytes.len()),
             other => other,
         }
     }
@@ -859,10 +869,47 @@ impl Write for TerminalOutput {
             let _ = self.buf.write_all(b"\x1b[?2026l");
         }
         match self.buf.flush() {
-            Err(_) if !io::stdout().is_terminal() => Ok(()),
+            Err(err) if self.note_disconnect(&err) => Ok(()),
             other => other,
         }
     }
+}
+
+fn is_terminal_disconnect(err: &io::Error) -> bool {
+    const EIO: i32 = 5;
+    const ENXIO: i32 = 6;
+    const EBADF: i32 = 9;
+    matches!(
+        err.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::NotConnected
+    ) || matches!(err.raw_os_error(), Some(EIO | ENXIO | EBADF))
+}
+
+fn stdin_connected() -> bool {
+    if !io::stdin().is_terminal() {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut pfd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: 0,
+            revents: 0,
+        };
+        // SAFETY: `pfd` points to one valid `pollfd` struct with a non-blocking zero timeout.
+        let rc = unsafe { libc::poll(&mut pfd, 1, 0) };
+        if rc > 0 && (pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL)) != 0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn should_continue(done: &AtomicBool) -> bool {
+    !done.load(Ordering::Relaxed) && stdin_connected()
 }
 impl Drop for TerminalOutput {
     fn drop(&mut self) {
@@ -933,7 +980,9 @@ pub fn run(config: &Config, options: &Options) -> io::Result<()> {
         old_hook(info);
     }));
     let _guard = TerminalGuard::enter()?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(TerminalOutput::new()))?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(TerminalOutput::new(Arc::clone(
+        &done,
+    ))))?;
     let mut app = App::new(config, options);
     let size = terminal.size()?;
     crate::holo::kitty::set_runtime_caps(crate::holo::kitty::GpuCaps::detect(
@@ -942,7 +991,7 @@ pub fn run(config: &Config, options: &Options) -> io::Result<()> {
     ));
     app.resize(size.width, size.height);
     match event_loop(&mut terminal, &mut app, &done) {
-        Err(_) if !io::stdin().is_terminal() => Ok(()),
+        Err(err) if is_terminal_disconnect(&err) || !stdin_connected() => Ok(()),
         result => result,
     }
 }
@@ -953,7 +1002,7 @@ fn event_loop(
     done: &AtomicBool,
 ) -> io::Result<()> {
     let mut previous = Instant::now();
-    while !done.load(Ordering::Relaxed) && io::stdin().is_terminal() {
+    while should_continue(done) {
         let started = Instant::now();
         app.update(started.duration_since(previous));
         previous = started;
@@ -977,6 +1026,9 @@ fn event_loop(
                     Some((&mut app.fx, dt)),
                 );
             })?;
+        }
+        if !should_continue(done) {
+            break;
         }
         let interval = if app.view.paused && !app.fx.is_active() {
             Duration::from_millis(50)
@@ -1364,5 +1416,24 @@ mod tests {
         a.apply_mouse_action(MouseAction::SelectAirProjTab(3));
         assert_eq!(a.view.air_projections[&id], AirProjection::Azimuthal);
         let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn terminal_disconnect_recognizes_pty_hangup_errors() {
+        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(5)));
+        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(6)));
+        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(9)));
+        assert!(is_terminal_disconnect(&io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "pipe closed",
+        )));
+        assert!(is_terminal_disconnect(&io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "eof",
+        )));
+        assert!(!is_terminal_disconnect(&io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied",
+        )));
     }
 }

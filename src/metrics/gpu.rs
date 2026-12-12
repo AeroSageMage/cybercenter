@@ -1,7 +1,14 @@
-//! Real Linux multi-GPU telemetry collector via sysfs DRM (`amdgpu`, `i915`/`xe`, `hwmon`).
-//! Zero external crates; zero subprocess forks unless an NVIDIA PCI card lacks sysfs counters.
+//! GPU telemetry for the host sampler.
+//!
+//! Linux reads sysfs DRM (`amdgpu`, `i915`/`xe`, `hwmon`) and falls back to
+//! `nvidia-smi` only when an NVIDIA PCI card lacks sysfs counters.
+//! macOS parses `ioreg -rc IOAccelerator -w0` and, for Apple Silicon without
+//! discrete VRAM, uses three quarters of `hw.memsize` as the unified budget.
 use crate::model::sanitize;
-use std::{fs, path::Path, process::Command};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::process::Command;
+#[cfg(target_os = "linux")]
+use std::{fs, path::Path};
 
 #[derive(Clone, Debug, Default)]
 pub struct GpuInfo {
@@ -41,8 +48,10 @@ pub struct GpuSample {
     pub power_w: Option<f64>,
 }
 
+#[cfg(target_os = "linux")]
 const NVIDIA_QUERY: &str = "pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.current.graphics,clocks.current.memory,fan.speed";
 
+#[cfg(any(test, target_os = "linux"))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct NvidiaSmiGpu {
     pci_slot: String,
@@ -58,20 +67,24 @@ struct NvidiaSmiGpu {
     fan_pct: Option<f64>,
 }
 
+#[cfg(any(test, target_os = "linux"))]
 struct ProbedGpu {
     info: GpuInfo,
     vendor_hex: String,
     needs_nvidia_fallback: bool,
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_float(text: &str) -> Option<f64> {
     text.trim().parse().ok()
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_mib(text: &str) -> Option<u64> {
     text.trim().parse::<u64>().ok()?.checked_mul(1_u64 << 20)
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn split_csv_line(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -95,6 +108,7 @@ fn split_csv_line(line: &str) -> Vec<String> {
     fields
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_nvidia_smi_line(line: &str) -> Option<NvidiaSmiGpu> {
     let fields = split_csv_line(line);
     if fields.len() < 11 || fields[0].is_empty() {
@@ -117,10 +131,12 @@ fn parse_nvidia_smi_line(line: &str) -> Option<NvidiaSmiGpu> {
     })
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_nvidia_smi_csv(text: &str) -> Vec<NvidiaSmiGpu> {
     text.lines().filter_map(parse_nvidia_smi_line).collect()
 }
 
+#[cfg(target_os = "linux")]
 fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
     let output = Command::new("nvidia-smi")
         .arg(format!("--query-gpu={NVIDIA_QUERY}"))
@@ -134,6 +150,7 @@ fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
     Some(parse_nvidia_smi_csv(&stdout))
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn normalize_pci_slot(raw: &str) -> String {
     let slot = raw.trim().to_ascii_lowercase();
     let Some((domain, rest)) = slot.split_once(':') else {
@@ -145,16 +162,19 @@ fn normalize_pci_slot(raw: &str) -> String {
     format!("{domain:04x}:{rest}")
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn same_pci_slot(a: &str, b: &str) -> bool {
     normalize_pci_slot(a) == normalize_pci_slot(b)
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn fill_option<T: Copy>(slot: &mut Option<T>, value: Option<T>) {
     if slot.is_none() {
         *slot = value;
     }
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn apply_nvidia_metrics(info: &mut GpuInfo, row: &NvidiaSmiGpu) {
     if !row.name.is_empty() {
         info.name = row.name.clone();
@@ -170,6 +190,7 @@ fn apply_nvidia_metrics(info: &mut GpuInfo, row: &NvidiaSmiGpu) {
     fill_option(&mut info.fan_pct, row.fan_pct);
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn merge_nvidia_fallback(probed: &mut [ProbedGpu], rows: &[NvidiaSmiGpu]) {
     let mut nvidia_index = 0usize;
     for gpu in probed.iter_mut() {
@@ -187,14 +208,17 @@ fn merge_nvidia_fallback(probed: &mut [ProbedGpu], rows: &[NvidiaSmiGpu]) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn read_str(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
 }
 
+#[cfg(target_os = "linux")]
 fn read_u64(path: &Path) -> Option<u64> {
     read_str(path)?.parse().ok()
 }
 
+#[cfg(target_os = "linux")]
 fn vendor_label(hex: &str) -> &'static str {
     match hex {
         "0x1002" => "AMD",
@@ -204,6 +228,7 @@ fn vendor_label(hex: &str) -> &'static str {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn amd_model_hint(dev: &str, vram_gib: u64) -> String {
     match dev {
         "0x73ff" => "Radeon RX 6600/6650 XT".into(),
@@ -219,6 +244,7 @@ fn amd_model_hint(dev: &str, vram_gib: u64) -> String {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn parse_uevent(dev_dir: &Path) -> (String, String) {
     let raw = read_str(&dev_dir.join("uevent")).unwrap_or_default();
     let mut driver = String::new();
@@ -233,6 +259,7 @@ fn parse_uevent(dev_dir: &Path) -> (String, String) {
     (driver, slot)
 }
 
+#[cfg(target_os = "linux")]
 fn find_hwmon(dev_dir: &Path) -> Option<std::path::PathBuf> {
     fs::read_dir(dev_dir.join("hwmon"))
         .ok()?
@@ -241,6 +268,7 @@ fn find_hwmon(dev_dir: &Path) -> Option<std::path::PathBuf> {
         .find(|p| p.is_dir())
 }
 
+#[cfg(target_os = "linux")]
 fn read_hwmon_metrics(hw: &Path, info: &mut GpuInfo) {
     info.temp_edge_c = read_u64(&hw.join("temp1_input")).map(|v| v as f64 / 1000.0);
     info.temp_hotspot_c = read_u64(&hw.join("temp2_input")).map(|v| v as f64 / 1000.0);
@@ -258,6 +286,7 @@ fn read_hwmon_metrics(hw: &Path, info: &mut GpuInfo) {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn probe_drm_card(card: &str, card_dir: &Path) -> Option<ProbedGpu> {
     let dev_dir = card_dir.join("device");
     if !dev_dir.is_dir() {
@@ -309,6 +338,7 @@ fn probe_drm_card(card: &str, card_dir: &Path) -> Option<ProbedGpu> {
     })
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     let Ok(entries) = fs::read_dir("/sys/class/drm") else {
         return Vec::new();
@@ -344,6 +374,323 @@ pub(super) fn collect_gpus() -> Vec<GpuInfo> {
         g.index = idx;
     }
     gpus
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn collect_gpus() -> Vec<GpuInfo> {
+    if let Some(cached) = fresh_gpu_cache() {
+        return cached;
+    }
+    let gpus = query_macos_gpus();
+    store_gpu_cache(&gpus);
+    gpus
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(super) fn collect_gpus() -> Vec<GpuInfo> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+fn query_macos_gpus() -> Vec<GpuInfo> {
+    parse_macos_ioreg_gpus(&ioreg_accelerator_text(), host_mem_bytes())
+}
+
+#[cfg(target_os = "macos")]
+fn ioreg_accelerator_text() -> String {
+    let Ok(output) = Command::new("ioreg")
+        .args(["-r", "-d", "1", "-c", "IOAccelerator", "-w0"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return String::new();
+    };
+    if !output.status.success() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[cfg(target_os = "macos")]
+fn host_mem_bytes() -> Option<u64> {
+    let mut bytes = 0u64;
+    let mut len = std::mem::size_of::<u64>();
+    // SAFETY: the name is a C string and `bytes`/`len` match a u64 sysctl slot.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"hw.memsize".as_ptr(),
+            std::ptr::from_mut(&mut bytes).cast::<std::ffi::c_void>(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || len != std::mem::size_of::<u64>() {
+        return None;
+    }
+    Some(bytes)
+}
+
+#[cfg(target_os = "macos")]
+struct CachedGpus {
+    at: std::time::Instant,
+    gpus: Vec<GpuInfo>,
+}
+
+#[cfg(target_os = "macos")]
+fn gpu_cache() -> &'static std::sync::Mutex<Option<CachedGpus>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedGpus>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(target_os = "macos")]
+fn fresh_gpu_cache() -> Option<Vec<GpuInfo>> {
+    let guard = gpu_cache().lock().unwrap_or_else(|err| err.into_inner());
+    let cached = guard.as_ref()?;
+    (cached.at.elapsed() < std::time::Duration::from_secs(1)).then(|| cached.gpus.clone())
+}
+
+#[cfg(target_os = "macos")]
+fn store_gpu_cache(gpus: &[GpuInfo]) {
+    let mut guard = gpu_cache().lock().unwrap_or_else(|err| err.into_inner());
+    *guard = Some(CachedGpus {
+        at: std::time::Instant::now(),
+        gpus: gpus.to_vec(),
+    });
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn parse_macos_ioreg_gpus(text: &str, host_mem_bytes: Option<u64>) -> Vec<GpuInfo> {
+    let mut gpus = Vec::new();
+    for (class_name, body) in accelerator_blocks(text) {
+        if let Some(gpu) = gpu_from_block(&class_name, &body, host_mem_bytes) {
+            gpus.push(gpu);
+        }
+    }
+    number_gpus(&mut gpus);
+    gpus
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn accelerator_blocks(text: &str) -> Vec<(String, String)> {
+    let mut blocks = Vec::new();
+    let mut class_name = String::new();
+    let mut body = String::new();
+    let mut open = false;
+    for line in text.lines() {
+        if let Some(name) = class_from_header(line) {
+            push_block(&mut blocks, &class_name, &body, open);
+            class_name = name;
+            body.clear();
+            open = true;
+        } else if open {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    push_block(&mut blocks, &class_name, &body, open);
+    blocks
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn push_block(blocks: &mut Vec<(String, String)>, class_name: &str, body: &str, open: bool) {
+    if open && !class_name.is_empty() {
+        blocks.push((class_name.to_owned(), body.to_owned()));
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn class_from_header(line: &str) -> Option<String> {
+    let rest = line.split("<class ").nth(1)?;
+    let name = rest.split([',', '>']).next()?.trim();
+    (!name.is_empty() && !name.contains(' ')).then(|| name.to_owned())
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn gpu_from_block(class_name: &str, body: &str, host_mem: Option<u64>) -> Option<GpuInfo> {
+    if !is_gpu_block(class_name, body) {
+        return None;
+    }
+    let driver = driver_name(body, class_name);
+    let name = model_name(body, class_name);
+    let vendor = macos_vendor(&driver, &name).to_owned();
+    let unified = apple_silicon(&driver, &name);
+    let vram_total = vram_total_bytes(body, unified, host_mem);
+    let vram_used = vram_used_bytes(body, unified);
+    Some(GpuInfo {
+        vendor,
+        name,
+        driver: sanitize(&driver),
+        busy_pct: parse_busy(body),
+        vram_used,
+        vram_total,
+        gtt_used: dict_u64(body, "Alloc system memory"),
+        ..GpuInfo::default()
+    })
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn is_gpu_block(class_name: &str, body: &str) -> bool {
+    looks_like_gpu(class_name, body) && !is_user_client(class_name) && has_gpu_metrics(body)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn is_user_client(class_name: &str) -> bool {
+    let lower = class_name.to_ascii_lowercase();
+    lower.contains("userclient") || lower.contains("context") || lower.contains("queue")
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn looks_like_gpu(class_name: &str, body: &str) -> bool {
+    let driver = dict_string(body, "IOClass").unwrap_or_default();
+    let blob = format!(
+        "{} {}",
+        class_name.to_ascii_lowercase(),
+        driver.to_ascii_lowercase()
+    );
+    ["agx", "accelerator", "radeon", "intel", "amd"]
+        .iter()
+        .any(|needle| blob.contains(needle))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn has_gpu_metrics(body: &str) -> bool {
+    dict_string(body, "model").is_some()
+        || dict_value(body, "Device Utilization %").is_some()
+        || dict_value(body, "VRAM,totalMB").is_some()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn driver_name(body: &str, class_name: &str) -> String {
+    dict_string(body, "IOClass").unwrap_or_else(|| sanitize(class_name))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn model_name(body: &str, class_name: &str) -> String {
+    dict_string(body, "model").unwrap_or_else(|| sanitize(class_name))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_vendor(driver: &str, model: &str) -> &'static str {
+    let blob = format!(
+        "{} {}",
+        driver.to_ascii_lowercase(),
+        model.to_ascii_lowercase()
+    );
+    const VENDORS: &[(&str, &str)] = &[
+        ("apple", "Apple"),
+        ("agx", "Apple"),
+        ("amd", "AMD"),
+        ("radeon", "AMD"),
+        ("intel", "Intel"),
+    ];
+    VENDORS
+        .iter()
+        .find(|(needle, _)| blob.contains(needle))
+        .map(|(_, vendor)| *vendor)
+        .unwrap_or("GPU")
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn vram_total_bytes(body: &str, unified: bool, host_mem: Option<u64>) -> Option<u64> {
+    if let Some(mib) = dict_u64(body, "VRAM,totalMB") {
+        return mib.checked_mul(1024 * 1024);
+    }
+    if unified {
+        return host_mem.and_then(unified_ceiling);
+    }
+    None
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn vram_used_bytes(body: &str, unified: bool) -> Option<u64> {
+    if let Some(bytes) = dict_u64(body, "vramUsedBytes") {
+        return Some(bytes);
+    }
+    // Only Apple Silicon unified memory maps "In use system memory" to GPU VRAM usage.
+    unified
+        .then(|| dict_u64(body, "In use system memory"))
+        .flatten()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn unified_ceiling(bytes: u64) -> Option<u64> {
+    bytes.checked_mul(3).map(|total| total / 4)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn apple_silicon(driver: &str, model: &str) -> bool {
+    let driver = driver.to_ascii_lowercase();
+    driver.contains("agx") || model.to_ascii_lowercase().starts_with("apple")
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn parse_busy(text: &str) -> Option<f64> {
+    let raw = dict_value(text, "Device Utilization %")?;
+    let number: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_digit() || *ch == '.' || *ch == '-')
+        .collect();
+    let value = number.parse::<f64>().ok()?;
+    value.is_finite().then_some(value.clamp(0.0, 100.0))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn dict_u64(text: &str, key: &str) -> Option<u64> {
+    let raw = dict_value(text, key)?.trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("n/a") {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn dict_string(text: &str, key: &str) -> Option<String> {
+    let value = dict_value(text, key)?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(sanitize(value))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn dict_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut rest = text;
+    while let Some(index) = rest.find(&needle) {
+        let after = rest[index + needle.len()..].trim_start();
+        if let Some(value) = after.strip_prefix('=') {
+            return Some(raw_ioreg_token(value.trim_start()));
+        }
+        let next = index + needle.len();
+        if next >= rest.len() {
+            break;
+        }
+        rest = &rest[next..];
+    }
+    None
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn raw_ioreg_token(after: &str) -> &str {
+    if let Some(rest) = after.strip_prefix('"') {
+        let end = rest.find('"').unwrap_or(rest.len());
+        return &rest[..end];
+    }
+    let end = after
+        .find(|ch: char| ch == ',' || ch == '}' || ch.is_whitespace())
+        .unwrap_or(after.len());
+    &after[..end]
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn number_gpus(gpus: &mut [GpuInfo]) {
+    for (index, gpu) in gpus.iter_mut().enumerate() {
+        gpu.index = index;
+        gpu.card = format!("accel{index}");
+    }
 }
 
 pub(super) fn to_samples(gpus: &[GpuInfo]) -> Vec<GpuSample> {
@@ -405,6 +752,7 @@ mod tests {
             needs_nvidia_fallback: true,
         }];
         merge_nvidia_fallback(&mut probed, &rows);
+        assert!(probed[0].needs_nvidia_fallback);
         let gpu = &probed[0].info;
         assert_eq!(gpu.name, "NVIDIA RTX B");
         assert_eq!(gpu.busy_pct, Some(77.0));
@@ -419,5 +767,171 @@ mod tests {
     fn pci_slots_compare_across_sysfs_and_nvidia_smi_domain_widths() {
         assert!(same_pci_slot("0000:0a:00.0", "00000000:0A:00.0"));
         assert!(!same_pci_slot("0000:0a:00.0", "00000000:0b:00.0"));
+    }
+
+    #[test]
+    fn parses_apple_m4_unified_memory_and_skips_bare_accelerator() {
+        let host = 16u64 * 1024 * 1024 * 1024;
+        let text = "\
++-o IOAccelerator  <class IOAccelerator, id 0x100000100, registered, matched, active, busy 0 (0 ms), retain 8>
+  | {
+  |   \"IOClass\" = \"IOAccelerator\"
+  | }
++-o AGXAcceleratorG16G  <class AGXAcceleratorG16G, id 0x100000200, registered, matched, active, busy 0 (10 ms), retain 40>
+  | {
+  |   \"IOClass\" = \"AGXAcceleratorG16G\"
+  |   \"model\" = \"Apple M4\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=27,\"In use system memory\"=1610612736,\"Alloc system memory\"=3221225472}
+  | }
+";
+        let gpus = parse_macos_ioreg_gpus(text, Some(host));
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].index, 0);
+        assert_eq!(gpus[0].card, "accel0");
+        assert_eq!(gpus[0].vendor, "Apple");
+        assert_eq!(gpus[0].name, "Apple M4");
+        assert_eq!(gpus[0].driver, "AGXAcceleratorG16G");
+        assert_eq!(gpus[0].busy_pct, Some(27.0));
+        assert_eq!(gpus[0].vram_used, Some(1_610_612_736));
+        assert_eq!(gpus[0].gtt_used, Some(3_221_225_472));
+        assert_eq!(gpus[0].vram_total, Some(host * 3 / 4));
+        assert_eq!(gpus[0].pci_slot, "");
+    }
+
+    #[test]
+    fn parses_discrete_amd_and_intel_vram_without_unified_ceiling() {
+        let host = 64u64 * 1024 * 1024 * 1024;
+        let text = "\
++-o AMDRadeonAccelerator  <class AMDRadeonAccelerator, id 0x100000300, registered, matched, active, busy 0 (3 ms), retain 20>
+  | {
+  |   \"IOClass\" = \"AMDRadeonX6000_AMDAccel2\"
+  |   \"model\" = \"AMD Radeon Pro 5500M\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=41,\"VRAM,totalMB\"=8192,\"In use system memory\"=1048576,\"Alloc system memory\"=2097152}
+  | }
++-o IntelAccelerator  <class IntelAccelerator, id 0x100000400, registered, matched, active, busy 0 (1 ms), retain 12>
+  | {
+  |   \"IOClass\" = \"IntelAccelerator\"
+  |   \"model\" = \"Intel UHD Graphics 630\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=4,\"In use system memory\"=4096,\"Alloc system memory\"=8192}
+  | }
+";
+        let gpus = parse_macos_ioreg_gpus(text, Some(host));
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].vendor, "AMD");
+        assert_eq!(gpus[0].name, "AMD Radeon Pro 5500M");
+        assert_eq!(gpus[0].driver, "AMDRadeonX6000_AMDAccel2");
+        assert_eq!(gpus[0].card, "accel0");
+        assert_eq!(gpus[0].busy_pct, Some(41.0));
+        assert_eq!(gpus[0].vram_used, None);
+        assert_eq!(gpus[0].gtt_used, Some(2_097_152));
+        assert_eq!(gpus[0].vram_total, Some(8192 * 1024 * 1024));
+        assert_ne!(gpus[0].vram_total, Some(host * 3 / 4));
+        assert_eq!(gpus[1].index, 1);
+        assert_eq!(gpus[1].card, "accel1");
+        assert_eq!(gpus[1].vendor, "Intel");
+        assert_eq!(gpus[1].name, "Intel UHD Graphics 630");
+        assert_eq!(gpus[1].driver, "IntelAccelerator");
+        assert_eq!(gpus[1].busy_pct, Some(4.0));
+        assert_eq!(gpus[1].vram_used, None);
+        assert_eq!(gpus[1].gtt_used, Some(8192));
+        assert_eq!(gpus[1].vram_total, None);
+
+        let with_vram = "\
++-o AMDRadeonAccelerator  <class AMDRadeonAccelerator, id 0x1>
+  | {
+  |   \"IOClass\" = \"AMDRadeonX6000\"
+  |   \"model\" = \"AMD Radeon Pro 5500M\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=22,\"VRAM,totalMB\"=8192,\"vramUsedBytes\"=2147483648,\"Alloc system memory\"=524288}
+  | }
+";
+        let gpus = parse_macos_ioreg_gpus(with_vram, Some(host));
+        assert_eq!(gpus[0].vram_used, Some(2_147_483_648));
+        assert_eq!(gpus[0].vram_total, Some(8192 * 1024 * 1024));
+    }
+
+    #[test]
+    fn parses_multiline_stats_and_leaves_total_absent_without_host_memory() {
+        let text = "\
++-o AGXAccelerator  <class AGXAccelerator, id 0x9, registered, matched, active, busy 0, retain 2>
+  | {
+  |   \"IOClass\" = \"AGXAccelerator\"
+  |   \"model\" = \"Apple M4\"
+  |   \"PerformanceStatistics\" = {
+  |     \"Device Utilization %\" = 8
+  |     \"In use system memory\" = 100
+  |     \"Alloc system memory\" = 200
+  |   }
+  | }
+";
+        let gpus = parse_macos_ioreg_gpus(text, None);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].vendor, "Apple");
+        assert_eq!(gpus[0].name, "Apple M4");
+        assert_eq!(gpus[0].driver, "AGXAccelerator");
+        assert_eq!(gpus[0].busy_pct, Some(8.0));
+        assert_eq!(gpus[0].vram_used, Some(100));
+        assert_eq!(gpus[0].gtt_used, Some(200));
+        assert_eq!(gpus[0].vram_total, None);
+    }
+
+    #[test]
+    fn malformed_ioreg_metrics_are_absent_and_empty_text_is_empty() {
+        let host = 8u64 * 1024 * 1024 * 1024;
+        let text = "\
++-o AGXAccelerator  <class AGXAccelerator, id 0x1, registered, matched, active, busy 0, retain 1>
+  | {
+  |   \"IOClass\" = \"AGXAccelerator\"
+  |   \"model\" = \"Apple M4\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=\"150%\",\"In use system memory\"=\"nope\",\"Alloc system memory\"=0,\"VRAM,totalMB\"=\"N/A\"}
+  | }
+not a registry object
+";
+        let gpus = parse_macos_ioreg_gpus(text, Some(host));
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].busy_pct, Some(100.0));
+        assert_eq!(gpus[0].vram_used, None);
+        assert_eq!(gpus[0].gtt_used, Some(0));
+        assert_eq!(gpus[0].vram_total, Some(host * 3 / 4));
+        assert!(parse_macos_ioreg_gpus("", Some(host)).is_empty());
+        assert!(parse_macos_ioreg_gpus("garbage", None).is_empty());
+    }
+
+    #[test]
+    fn quoted_discrete_vram_overrides_the_apple_silicon_ceiling() {
+        let host = 16u64 * 1024 * 1024 * 1024;
+        let text = "\
++-o AGXAccelerator  <class AGXAccelerator, id 0x1, registered, matched, active, busy 0, retain 1>
+  | {
+  |   \"IOClass\" = \"AGXAccelerator\"
+  |   \"model\" = \"Apple M4\"
+  |   \"PerformanceStatistics\" = {\"Device Utilization %\"=\"1\",\"VRAM,totalMB\"=4096,\"In use system memory\"=2,\"Alloc system memory\"=3}
+  | }
+";
+        let gpus = parse_macos_ioreg_gpus(text, Some(host));
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].busy_pct, Some(1.0));
+        assert_eq!(gpus[0].vram_total, Some(4096 * 1024 * 1024));
+        assert_eq!(gpus[0].vram_used, Some(2));
+        assert_eq!(gpus[0].gtt_used, Some(3));
+    }
+
+    #[test]
+    fn macos_ioreg_ignores_agx_user_client_children() {
+        let sample = r#"
++-o AGXAcceleratorG16G  <class AGXAcceleratorG16G, id 0x1000004c8, registered, matched, active>
+  |   "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=478593024,"Device Utilization %"=12,"In use system memory"=11075584}
+  |   "model" = "Apple M4"
+  |   "IOClass" = "AGXAcceleratorG16G"
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000be5, !registered>
+  +-o AGXDeviceUserClient  <class AGXDeviceUserClient, id 0x100000be6, !registered>
+"#;
+        let gpus = parse_macos_ioreg_gpus(sample, Some(16 << 30));
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].name, "Apple M4");
+        assert_eq!(gpus[0].driver, "AGXAcceleratorG16G");
+        assert_eq!(gpus[0].busy_pct, Some(12.0));
+        assert_eq!(gpus[0].vram_used, Some(11_075_584));
+        assert_eq!(gpus[0].gtt_used, Some(478_593_024));
+        assert_eq!(gpus[0].vram_total, Some(12 << 30));
     }
 }

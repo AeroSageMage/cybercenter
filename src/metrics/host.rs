@@ -1,7 +1,11 @@
 //! One host sample per second. History, CPU baselines and device baselines share a monotonic clock.
+#[cfg(target_os = "linux")]
+use super::linux as platform;
+#[cfg(target_os = "macos")]
+use super::macos as platform;
 use super::{
-    linux::{self, Counters, CpuSnapshot, DeviceCounters},
     tasks::TaskSampler,
+    types::{Counters, CpuSnapshot, DeviceCounters},
 };
 use crate::model::{Point, Snapshot, now};
 use std::{collections::VecDeque, sync::Arc, time::Instant};
@@ -247,7 +251,7 @@ impl Devices {
                         .map(|ms_per_s| (ms_per_s * 0.1).clamp(0.0, 100.0)),
                     temp_c: self
                         .read_temperature
-                        .then(|| linux::disk_temperature_c(name))
+                        .then(|| platform::disk_temperature_c(name))
                         .flatten(),
                 }
             })
@@ -329,12 +333,12 @@ impl Metrics {
             .sampled_at
             .replace(instant)
             .map_or(0., |prev| instant.duration_since(prev).as_secs_f64());
-        let cpu = linux::cpu();
+        let cpu = platform::cpu();
         let usage = cpu
             .aggregate
             .zip(self.cpu.aggregate)
             .and_then(|(c, p)| c.usage(p));
-        let core_freqs = linux::core_frequencies();
+        let core_freqs = platform::core_frequencies();
         let cores = cpu
             .cores
             .iter()
@@ -357,9 +361,9 @@ impl Metrics {
             .interrupts
             .zip(self.cpu.interrupts)
             .and_then(|(c, p)| delta_rate(c, p, dt));
-        let (interfaces, network) = self.net.sample(linux::network(), dt);
-        let (disks, disk) = self.disk.sample(linux::disk(), dt);
-        let memory = linux::memory();
+        let (interfaces, network) = self.net.sample(platform::network(), dt);
+        let (disks, disk) = self.disk.sample(platform::disk(), dt);
+        let memory = platform::memory();
         let gpus = super::gpu::collect_gpus();
         let (processes, tasks) = self.tasks.sample(with_tasks, dt);
         let sample = Sample {
@@ -379,22 +383,22 @@ impl Metrics {
             .as_ref()
             .is_none_or(|(t, _)| instant.duration_since(*t).as_secs() >= 10)
         {
-            self.hardware = Some((instant, linux::hardware()));
+            self.hardware = Some((instant, platform::hardware()));
         }
         let hardware = self
             .hardware
             .as_ref()
             .map(|(_, v)| v.clone())
             .unwrap_or_default();
-        let (pressure, pressure_full) = linux::pressures();
+        let (pressure, pressure_full) = platform::pressures();
         let host = Host {
             hardware,
             identity: self
                 .identity
-                .get_or_insert_with(|| Arc::new(linux::identity()))
+                .get_or_insert_with(|| Arc::new(platform::identity()))
                 .clone(),
-            uptime: linux::uptime(),
-            load: linux::load_average(),
+            uptime: platform::uptime(),
+            load: platform::load_average(),
             processes,
             runnable: cpu.runnable,
             blocked: cpu.blocked,
@@ -410,7 +414,7 @@ impl Metrics {
             history: self.history.iter().cloned().collect(),
         };
         self.cpu = cpu;
-        host.snapshot("linux-procfs", now())
+        host.snapshot(platform::SOURCE_LABEL, now())
     }
 }
 fn push_sample(history: &mut VecDeque<Arc<Sample>>, sample: Sample) {

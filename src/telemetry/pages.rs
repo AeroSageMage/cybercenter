@@ -42,7 +42,7 @@ pub(super) fn memory_page(
     let top_h = ((u32::from(body.height) * 52) / 100).clamp(6, 16) as u16;
     let (chart_r, ledger_r) = split(rows(body, 0, top_h), 58);
     draw_memory_history(buf, chart_r, h, ctrl, s.ascii);
-    draw_memory_ledger(buf, ledger_r, h, s.ascii);
+    draw_memory_ledger(buf, ledger_r, h, s.demo);
     let bot = rows(body, top_h + 1, body.height.saturating_sub(top_h + 1));
     if bot.height >= 4 {
         let (procs_r, psi_r) = if bot.width >= 92 {
@@ -105,9 +105,24 @@ fn draw_memory_history(buf: &mut Buffer, r: Rect, h: &Host, ctrl: TelemetryCtrl,
     }
 }
 
-fn draw_memory_ledger(buf: &mut Buffer, r: Rect, h: &Host, _ascii: bool) {
+fn memory_ledger_source(demo: bool) -> &'static str {
+    // Demo (and every Linux build) keeps the fixture label. Live macOS uses vm_stat.
+    if cfg!(target_os = "linux") || demo {
+        "/proc/meminfo"
+    } else {
+        "mach vm_stat"
+    }
+}
+
+fn draw_memory_ledger(buf: &mut Buffer, r: Rect, h: &Host, demo: bool) {
     let m = h.memory;
-    section(buf, r, "KERNEL MEMORY LEDGER", "/proc/meminfo", TEAL);
+    section(
+        buf,
+        r,
+        "KERNEL MEMORY LEDGER",
+        memory_ledger_source(demo),
+        TEAL,
+    );
     let entries: [(&str, String, Color); 10] = [
         ("Available", bytes(m.available), MINT),
         ("Active", bytes(m.active), TEXT),
@@ -195,13 +210,7 @@ pub(super) fn gpu_page(buf: &mut Buffer, r: Rect, h: &Host, ctrl: TelemetryCtrl,
         return;
     }
     if h.gpus.is_empty() {
-        section(buf, r, "GPU TELEMETRY", "NO DRM GPU DETECTED", AMBER);
-        write(
-            buf,
-            row(r, 2),
-            "No /sys/class/drm/card* hardware telemetry sensors available on this host.",
-            fg(MUTED),
-        );
+        draw_empty_gpu(buf, r);
         return;
     }
     let idx = ctrl.gpu_idx % h.gpus.len();
@@ -251,6 +260,19 @@ pub(super) fn gpu_page(buf: &mut Buffer, r: Rect, h: &Host, ctrl: TelemetryCtrl,
             s.ascii,
         );
     }
+}
+
+fn empty_gpu_detail() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "No IOAccelerator GPU telemetry sensors available on this host."
+    } else {
+        "No /sys/class/drm/card* hardware telemetry sensors available on this host."
+    }
+}
+
+fn draw_empty_gpu(buf: &mut Buffer, r: Rect) {
+    section(buf, r, "GPU TELEMETRY", "NO DRM GPU DETECTED", AMBER);
+    write(buf, row(r, 2), empty_gpu_detail(), fg(MUTED));
 }
 
 fn meter_color(value: Option<f64>, high: f64, warn: f64, normal: Color) -> Color {

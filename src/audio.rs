@@ -1,7 +1,8 @@
 //! Two short in-memory audio windows. Each owner joins its capture thread on close.
 use capta::{ErrorKind, Options};
+#[cfg(target_os = "linux")]
+use std::process::Command;
 use std::{
-    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -143,6 +144,7 @@ fn open_device(
     .map_err(|error| error.kind())
 }
 
+#[cfg(target_os = "linux")]
 fn open_monitor(
     lane: &Arc<Mutex<Lane>>,
     tx: &mpsc::Sender<Event>,
@@ -162,6 +164,62 @@ fn open_monitor(
     Err(primary_err)
 }
 
+#[cfg(target_os = "macos")]
+fn open_monitor(
+    lane: &Arc<Mutex<Lane>>,
+    tx: &mpsc::Sender<Event>,
+) -> Result<capta::Capture, ErrorKind> {
+    let devices = capta::devices().map_err(|e| e.kind())?;
+    let pairs: Vec<(&str, &str)> = devices
+        .iter()
+        .map(|d| (d.name.as_str(), d.id.as_str()))
+        .collect();
+    let mut last_err = ErrorKind::NoDevice;
+    for id in macos_loopback_ids(&pairs) {
+        match open_device(1, Some(id), lane, tx) {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_loopback_rank(name: &str) -> Option<u8> {
+    let n = name.to_ascii_lowercase();
+    if n.contains("blackhole")
+        || n.contains("loopback")
+        || n.contains("soundflower")
+        || n.contains("background music")
+    {
+        Some(0)
+    } else if n.contains("virtual") && !n.contains("microphone") && !n.contains("mic") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_loopback_ids(devices: &[(&str, &str)]) -> Vec<String> {
+    let mut primary = Vec::new();
+    let mut fallback = Vec::new();
+    for &(name, id) in devices {
+        match macos_loopback_rank(name) {
+            Some(0) if !primary.iter().any(|seen| seen == id) => primary.push(id.to_owned()),
+            Some(1) if !fallback.iter().any(|seen| seen == id) => fallback.push(id.to_owned()),
+            _ => {}
+        }
+    }
+    for id in fallback {
+        if !primary.contains(&id) {
+            primary.push(id);
+        }
+    }
+    primary
+}
+
+#[cfg(target_os = "linux")]
 fn pactl_output(args: &[&str]) -> Option<String> {
     let output = Command::new("pactl").args(args).output().ok()?;
     if !output.status.success() {
@@ -170,12 +228,14 @@ fn pactl_output(args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+#[cfg(target_os = "linux")]
 fn resolved_monitor_devices() -> Vec<String> {
     let sink = pactl_output(&["get-default-sink"]).unwrap_or_default();
     let sources = pactl_output(&["list", "short", "sources"]).unwrap_or_default();
     monitor_candidates(&sink, &sources)
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn monitor_candidates(default_sink: &str, sources: &str) -> Vec<String> {
     let mut out = Vec::new();
     let sink = default_sink.trim();
@@ -190,6 +250,7 @@ fn monitor_candidates(default_sink: &str, sources: &str) -> Vec<String> {
     out
 }
 
+#[cfg(any(test, target_os = "linux"))]
 fn parse_monitor_sources(sources: &str) -> Vec<String> {
     sources
         .lines()
@@ -296,6 +357,23 @@ mod tests {
         assert_eq!(lane.meters(), (0.5, 0.5));
         lane.push(&[0.; N]);
         assert_eq!(lane.meters(), (0., 0.));
+    }
+
+    #[test]
+    fn macos_loopback_device_matching_picks_virtual_inputs_only() {
+        let devices = [
+            ("MacBook Pro Microphone", "mic"),
+            ("Krisp Virtual Microphone", "vmic"),
+            ("Virtual Audio Bus", "vbus"),
+            ("BlackHole 2ch", "bh"),
+            ("Loopback Audio", "lb"),
+        ];
+        assert_eq!(macos_loopback_ids(&devices), vec!["bh", "lb", "vbus"]);
+        assert_eq!(macos_loopback_rank("Soundflower (2ch)"), Some(0));
+        assert_eq!(macos_loopback_rank("VIRTUAL 1"), Some(1));
+        assert_eq!(macos_loopback_rank("OBS Virtual Mic"), None);
+        assert_eq!(macos_loopback_rank("Built-in Input"), None);
+        assert!(macos_loopback_ids(&[("Speaker", "sp")]).is_empty());
     }
 
     #[test]

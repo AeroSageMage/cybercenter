@@ -1,43 +1,14 @@
-use super::{CpuLoad, Identity, Memory};
+use super::{
+    Identity, Memory,
+    types::{Counters, CpuCounters, CpuSnapshot, DeviceCounters},
+};
 use crate::model::sanitize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
 };
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct CpuCounters {
-    total: u64,
-    idle: u64,
-    kernel: u64,
-    wait: u64,
-}
-impl CpuCounters {
-    pub(super) fn usage(self, old: Self) -> Option<CpuLoad> {
-        let dt = self.total.checked_sub(old.total)?;
-        if dt == 0 {
-            return None;
-        }
-        let idle = self.idle.checked_sub(old.idle)?;
-        let wait = self.wait.checked_sub(old.wait)?;
-        let kernel = self.kernel.checked_sub(old.kernel)?;
-        let pct = |n: u64| 100. * n.min(dt) as f64 / dt as f64;
-        Some(CpuLoad {
-            busy: pct(dt.checked_sub(idle + wait)?),
-            kernel: pct(kernel),
-            wait: pct(wait),
-        })
-    }
-}
-#[derive(Default)]
-pub(super) struct CpuSnapshot {
-    pub aggregate: Option<CpuCounters>,
-    pub cores: BTreeMap<u32, CpuCounters>,
-    pub switches: Option<u64>,
-    pub interrupts: Option<u64>,
-    pub runnable: Option<u64>,
-    pub blocked: Option<u64>,
-}
+pub(super) const SOURCE_LABEL: &str = "linux-procfs";
 fn cpu_times(mut words: std::str::SplitWhitespace<'_>) -> Option<CpuCounters> {
     // Linux already includes guest and guest_nice in user and nice.
     let user: u64 = words.next()?.parse().ok()?;
@@ -50,12 +21,12 @@ fn cpu_times(mut words: std::str::SplitWhitespace<'_>) -> Option<CpuCounters> {
     let softirq = field()?;
     let steal = field()?;
     let kernel = system + irq + softirq;
-    Some(CpuCounters {
-        total: user + nice + idle + wait + kernel + steal,
+    Some(CpuCounters::new(
+        user + nice + idle + wait + kernel + steal,
         idle,
         kernel,
         wait,
-    })
+    ))
 }
 fn parse_cpu(text: &str) -> CpuSnapshot {
     let mut out = CpuSnapshot::default();
@@ -213,19 +184,6 @@ pub(super) fn pressures() -> ([Option<f64>; 3], [Option<f64>; 3]) {
     ];
     (some, full)
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Counters {
-    pub read: u64,
-    pub write: u64,
-    pub ops_read: u64,
-    pub ops_write: u64,
-    pub errors: Option<u64>,
-    pub io_ms: u64,
-    pub link_mbps: Option<u32>,
-    pub up: Option<bool>,
-}
-pub(super) type DeviceCounters = BTreeMap<String, Counters>;
-
 fn net_link_meta(name: &str) -> (Option<u32>, Option<bool>) {
     let base = std::path::Path::new("/sys/class/net").join(name);
     let speed = fs::read_to_string(base.join("speed"))

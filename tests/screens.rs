@@ -338,9 +338,51 @@ fn parse_shm_placements(wire: &str) -> Vec<(usize, usize, String)> {
             }
         }
         let name = String::from_utf8(decode_b64(payload)).unwrap();
-        out.push((w, h, format!("/dev/shm{name}")));
+        out.push((w, h, name));
     }
     out
+}
+
+#[cfg(target_os = "macos")]
+fn read_shm_payload(name: &str) -> std::io::Result<Vec<u8>> {
+    let c_name = std::ffi::CString::new(name).unwrap();
+    let fd = unsafe { libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        let err = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(err);
+    }
+    let len = usize::try_from(st.st_size).unwrap_or(0);
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            len,
+            libc::PROT_READ,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        let err = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(err);
+    }
+    let out = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len).to_vec() };
+    unsafe {
+        let _ = libc::munmap(ptr, len);
+        libc::close(fd);
+    }
+    Ok(out)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_shm_payload(name: &str) -> std::io::Result<Vec<u8>> {
+    std::fs::read(format!("/dev/shm{name}"))
 }
 
 fn verify_shm_frame(wire: &str, min_slots: usize, label: &str) {
@@ -350,19 +392,31 @@ fn verify_shm_frame(wire: &str, min_slots: usize, label: &str) {
         "{label}: expected >={min_slots} GPU slots, got {}",
         placements.len()
     );
-    for (pw, ph, path) in placements {
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{label} missing {path}: {e}"));
-        assert_eq!(bytes.len(), pw * ph * 4);
-        let first: [u8; 4] = bytes[..4].try_into().unwrap();
+    for (pw, ph, name) in placements {
+        let bytes =
+            read_shm_payload(&name).unwrap_or_else(|e| panic!("{label} missing {name}: {e}"));
+        let expected = pw * ph * 4;
+        // Darwin rounds POSIX shm `st_size` up to the VM page size (16 KiB on Apple Silicon).
+        #[cfg(target_os = "macos")]
         assert!(
-            bytes.as_chunks::<4>().0.iter().any(|&px| px != first),
-            "{label} {path} rendered blank solid color"
+            bytes.len() >= expected,
+            "{label} {name}: got {} < {expected}",
+            bytes.len()
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(bytes.len(), expected);
+        let pixels = &bytes[..expected];
+        let first: [u8; 4] = pixels[..4].try_into().unwrap();
+        assert!(
+            pixels.as_chunks::<4>().0.iter().any(|&px| px != first),
+            "{label} {name} rendered blank solid color"
         );
     }
 }
 
 #[test]
 fn control_wall_kitty_shm_keeps_all_widgets_intact() {
+    #[cfg(not(target_os = "macos"))]
     if !std::path::Path::new("/dev/shm").is_dir() {
         return;
     }

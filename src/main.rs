@@ -1,16 +1,17 @@
-#[cfg(not(target_os = "linux"))]
-compile_error!("CYBERCENTER supports Linux only");
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!("CYBERCENTER supports Linux and macOS only");
 
 use cybercenter::{
     app,
     config::{Config, Options},
 };
+use std::io::Write;
 
 fn main() -> std::process::ExitCode {
     match start() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("cybercenter: {e}");
+            let _ = writeln!(std::io::stderr(), "cybercenter: {e}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -19,7 +20,7 @@ fn start() -> Result<(), String> {
     let options = Options::parse(std::env::args().skip(1))?;
     if options.help {
         print!(
-            "CYBERCENTER — Linux terminal control wall\n\nUsage: cybercenter [--demo | --live] [--config PATH] [--fps 1..60] [--seed N] [--ascii] [--theme NAME] [--layout NAME]\n\nTab or Up/Down select  1–0 fullscreen  Enter / Esc focus  P widget library\nY cycle theme  W cycle layout  X CRT scanlines  B signal reactivity\nS widget settings  G settings home  F1–F12 dashboard\n[ / ] or R dashboards  L auto-rotate  PgUp / PgDn overflow\n: or Ctrl+K commands  M mesh model (12)  Drag 3D orbit  Space pause\nLeft/Right telemetry, scope mode, city or target  +/- zoom  V map/radar/list  T tour/reset\nI source inspector  A / C display  ? help  Q exit\n\nThemes: phosphor_mint, amber_crt, arctic_radar, crimson_ops, ultraviolet\nLayouts: control_desk, command_grid, dual_scope, cinema\nConfig: $XDG_CONFIG_HOME/cybercenter/config.toml (default ~/.config)\nCredentials: Settings → Providers, or CYBERCENTER_FINNHUB_TOKEN / CYBERCENTER_OPENSKY_CLIENT_ID / CYBERCENTER_OPENSKY_CLIENT_SECRET\n"
+            "CYBERCENTER — Linux & macOS terminal control wall\n\nUsage: cybercenter [--demo | --live] [--config PATH] [--fps 1..60] [--seed N] [--ascii] [--theme NAME] [--layout NAME]\n\nTab or Up/Down select  1–0 fullscreen  Enter / Esc focus  P widget library\nY cycle theme  W cycle layout  X CRT scanlines  B signal reactivity\nS widget settings  G settings home  F1–F12 dashboard\n[ / ] or R dashboards  L auto-rotate  PgUp / PgDn overflow\n: or Ctrl+K commands  M mesh model (12)  Drag 3D orbit  Space pause\nLeft/Right telemetry, scope mode, city or target  +/- zoom  V map/radar/list  T tour/reset\nI source inspector  A / C display  ? help  Q exit\n\nThemes: phosphor_mint, amber_crt, arctic_radar, crimson_ops, ultraviolet\nLayouts: control_desk, command_grid, dual_scope, cinema\nConfig: $XDG_CONFIG_HOME/cybercenter/config.toml (default ~/.config)\nCredentials: Settings → Providers, or CYBERCENTER_FINNHUB_TOKEN / CYBERCENTER_OPENSKY_CLIENT_ID / CYBERCENTER_OPENSKY_CLIENT_SECRET\n"
         );
         return Ok(());
     }

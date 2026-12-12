@@ -6,9 +6,7 @@ use ratatui::layout::Rect;
 use std::{
     cell::RefCell,
     collections::VecDeque,
-    fs::OpenOptions,
     io::{self, Write},
-    os::unix::fs::OpenOptionsExt,
     time::{Duration, Instant},
 };
 
@@ -103,11 +101,18 @@ fn detect_mode() -> GpuMode {
     }
     let remote =
         std::env::var_os("SSH_TTY").is_some() || std::env::var_os("SSH_CONNECTION").is_some();
-    if shm_cap && !remote && std::path::Path::new("/dev/shm").is_dir() {
+    if shm_cap && !remote && shm_supported() {
         GpuMode::KittyShm
     } else {
         GpuMode::KittyDirect
     }
+}
+
+fn shm_supported() -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
+    std::path::Path::new("/dev/shm").is_dir()
 }
 
 fn detect_cell_pixels(cols: u16, rows: u16) -> (u16, u16) {
@@ -344,7 +349,7 @@ fn prune_old_shm(st: &mut KittyState, now: Instant) {
             && now.saturating_duration_since(*created) >= min_age;
         if old_enough || st.shm_files.len() > SHM_HARD_CAP {
             if let Some((_, _, path)) = st.shm_files.pop_front() {
-                let _ = std::fs::remove_file(path);
+                release_shm(&path);
             }
         } else {
             break;
@@ -445,15 +450,15 @@ fn emit_slot_shm(
     pid: u32,
     seq: u64,
 ) -> io::Result<bool> {
-    let shm_name = format!("/cc-holo-{pid}-{i}-{seq}");
-    let path = format!("/dev/shm{shm_name}");
-    if write_shm_file(&path, &st.slots[i].fb.rgba[..bytes_len]).is_err() {
+    let name = shm_name(pid, i, seq);
+    if write_shm(&name, &st.slots[i].fb.rgba[..bytes_len]).is_err() {
         return Ok(false);
     }
     // Never unlink mid-frame: the terminal reads & shm_unlinks asynchronously after stdout flush.
-    st.shm_files.push_back((st.frame_gen, Instant::now(), path));
+    st.shm_files
+        .push_back((st.frame_gen, Instant::now(), shm_record(&name)));
     let mut name_b64 = String::with_capacity(64);
-    encode_base64(shm_name.as_bytes(), &mut name_b64);
+    encode_base64(name.as_bytes(), &mut name_b64);
     write!(
         out,
         "\x1b_Ga=T,t=s,f=32,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2;{name_b64}\x1b\\",
@@ -489,7 +494,7 @@ pub fn cleanup_on_exit(out: &mut impl Write) {
                 emit_clear = true;
             }
             for (_, _, path) in st.shm_files.drain(..) {
-                let _ = std::fs::remove_file(path);
+                release_shm(&path);
             }
             st.prev_mask = 0;
             st.used_mask = 0;
@@ -500,8 +505,48 @@ pub fn cleanup_on_exit(out: &mut impl Write) {
     }
 }
 
+/// POSIX shm name, always 30 bytes. macOS `PSHMNAMLEN` is 31 including the trailing NUL.
+fn shm_name(pid: u32, slot: usize, seq: u64) -> String {
+    format!("/c{pid:08x}{:04x}{seq:016x}", slot & 0xffff)
+}
+
+fn shm_record(name: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        name.to_owned()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        format!("/dev/shm{name}")
+    }
+}
+
+fn write_shm(name: &str, data: &[u8]) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        write_shm_posix(name, data)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        write_shm_file(&shm_record(name), data)
+    }
+}
+
+fn release_shm(record: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = shm_unlink_name(record);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = std::fs::remove_file(record);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn write_shm_file(path: &str, data: &[u8]) -> io::Result<()> {
-    let mut f = OpenOptions::new()
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
@@ -512,6 +557,105 @@ fn write_shm_file(path: &str, data: &[u8]) -> io::Result<()> {
         return Err(err);
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_shm_posix(name: &str, data: &[u8]) -> io::Result<()> {
+    let fd = shm_open_exclusive(name)?;
+    if let Err(err) = resize_shm(fd, data.len()).and_then(|()| map_and_write_shm(fd, data)) {
+        return Err(fail_shm(fd, name, err));
+    }
+    close_fd(fd);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn shm_open_exclusive(name: &str) -> io::Result<libc::c_int> {
+    let c_name = std::ffi::CString::new(name)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    // `shm_open` is variadic in libc 0.2; pass mode as `c_uint` so arm64/x86_64 varargs stay defined.
+    let fd = unsafe {
+        libc::shm_open(
+            c_name.as_ptr(),
+            libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
+            0o600 as libc::c_uint,
+        )
+    };
+    if fd < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(fd)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn resize_shm(fd: libc::c_int, len: usize) -> io::Result<()> {
+    let Ok(len) = libc::off_t::try_from(len) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "shm length exceeds off_t",
+        ));
+    };
+    if unsafe { libc::ftruncate(fd, len) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn map_and_write_shm(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
+    if data.is_empty() {
+        return Ok(());
+    }
+    // Darwin XNU POSIX shm descriptors reject `write(2)` (ENOTSUP/EINVAL); populate via `mmap`.
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            data.len(),
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was truncated to `data.len()` and `mmap` succeeded for `data.len()` bytes.
+    unsafe {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.cast::<u8>(), data.len());
+        let _ = libc::munmap(ptr, data.len());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn shm_unlink_name(name: &str) -> io::Result<()> {
+    let c_name = std::ffi::CString::new(name)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    if unsafe { libc::shm_unlink(c_name.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn close_fd(fd: libc::c_int) {
+    loop {
+        if unsafe { libc::close(fd) } == 0 {
+            return;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return;
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn fail_shm(fd: libc::c_int, name: &str, err: io::Error) -> io::Error {
+    close_fd(fd);
+    let _ = shm_unlink_name(name);
+    err
 }
 
 fn write_direct_chunks(
@@ -701,8 +845,64 @@ mod tests {
     }
 
     #[test]
+    fn shm_name_stays_within_macos_pshmnamlen_for_large_ids() {
+        let name = shm_name(u32::MAX, usize::MAX, u64::MAX);
+        assert!(name.len() <= 30, "len {}", name.len());
+        assert!(name.is_ascii());
+        assert!(name.starts_with('/'));
+        assert!(!name[1..].contains('/'));
+        assert!(shm_name(1, 0, 1).len() <= 30);
+        assert_eq!(
+            name,
+            format!("/c{:08x}{:04x}{:016x}", u32::MAX, 0xffff, u64::MAX)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn read_shm_record(name: &str) -> io::Result<Vec<u8>> {
+        let c_name = std::ffi::CString::new(name).unwrap();
+        let fd = unsafe { libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut st) } != 0 {
+            let err = io::Error::last_os_error();
+            close_fd(fd);
+            return Err(err);
+        }
+        let len = usize::try_from(st.st_size).unwrap_or(0);
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            let err = io::Error::last_os_error();
+            close_fd(fd);
+            return Err(err);
+        }
+        let out = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len).to_vec() };
+        unsafe {
+            let _ = libc::munmap(ptr, len);
+        }
+        close_fd(fd);
+        Ok(out)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn read_shm_record(path: &str) -> io::Result<Vec<u8>> {
+        std::fs::read(path)
+    }
+
+    #[test]
     fn shm_flush_preserves_all_slots_in_frame_and_cleans_up() {
-        if !std::path::Path::new("/dev/shm").is_dir() {
+        if !shm_supported() {
             return;
         }
         let caps = GpuCaps {
@@ -721,22 +921,28 @@ mod tests {
         flush_pending(&mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.matches("a=T,t=s,f=32,").count(), 24);
-        let paths: Vec<String> = KITTY.with(|cell| {
+        let records: Vec<String> = KITTY.with(|cell| {
             cell.borrow()
                 .shm_files
                 .iter()
                 .map(|(_, _, p)| p.clone())
                 .collect()
         });
-        assert_eq!(paths.len(), 24);
-        for p in &paths {
-            let meta = std::fs::metadata(p).unwrap_or_else(|e| panic!("missing {p}: {e}"));
-            assert_eq!(meta.len(), 20 * 40 * 4);
+        assert_eq!(records.len(), 24);
+        for rec in &records {
+            let bytes = read_shm_record(rec).unwrap_or_else(|e| panic!("missing {rec}: {e}"));
+            let expected = 20 * 40 * 4;
+            // Darwin rounds POSIX shm `st_size` up to the VM page size (16 KiB on Apple Silicon).
+            #[cfg(target_os = "macos")]
+            assert!(bytes.len() >= expected, "got {} < {expected}", bytes.len());
+            #[cfg(not(target_os = "macos"))]
+            assert_eq!(bytes.len(), expected);
+            assert_eq!(&bytes[..4], &[120, 240, 180, 255]);
         }
         let mut exit_buf = Vec::new();
         cleanup_on_exit(&mut exit_buf);
-        for p in &paths {
-            assert!(!std::path::Path::new(p).exists(), "leaked {p}");
+        for rec in &records {
+            assert!(read_shm_record(rec).is_err(), "leaked {rec}");
         }
     }
 }
