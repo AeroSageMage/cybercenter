@@ -1,0 +1,47 @@
+# Cybercenter configuration version 2. An empty dashboard collection is
+# initialized in memory with the default twelve widget positions and written
+# as stable dashboard/widget IDs on the first successful save. A wireframe
+# widget accepts mesh = "trefoil", "torus", "mobius", "klein", "lorenz",
+# "harmonic_sphere", "tesseract", "double_helix", "dyson_core", "black_hole",
+# "hyperboloid", or "hopf_fibration".
+# Themes: "phosphor_mint", "amber_crt", "arctic_radar", "crimson_ops", "ultraviolet"
+# Dashboard layouts: "control_desk", "command_grid", "dual_scope", "cinema"
+version = 2
+dashboards = []
+fps = 30
+ascii = false
+animation = true
+reduced_color = false
+theme = "phosphor_mint"
+crt_scanlines = false
+fx_transitions = true
+audio_reactive = true
+ticker = true
+
+# These values seed a new dashboard and preserve values from legacy configs.
+# Once dashboards are saved, feed lists and refresh values belong to each
+# widget instance and are edited in that widget's Settings section.
+symbols = ["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "SPY"]
+cities = [
+  { name = "San Francisco", lat = 37.77, lon = -122.42 },
+  { name = "London", lat = 51.51, lon = -0.13 },
+  { name = "Tokyo", lat = 35.68, lon = 139.69 },
+]
+
+# Empty means all objects from the upstream Visual group. Entries may match a
+# NORAD catalog number or part of an object name.
+satellites = []
+
+# Automatic rotation switches complete dashboards, never individual widgets.
+[rotation]
+enabled = true
+seconds = 12
+
+# Seconds; provider minimums are enforced even if a shorter value is saved.
+[refresh]
+stocks = 30
+satellites = 21600
+flights = 120
+weather = 900
+threats = 900
+solar = 300

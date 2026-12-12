@@ -1,0 +1,26 @@
+ ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
+
+ ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
+ │ PROCESS CONTROL                 SORT CPU DESC   V Sort  T Flip  ↑/↓ Select │
+ │   PID    ST THR  COMMAND                           CPU %   MEM %      RSS  │
+ │ ▸  1482  R   12  render-worker       ▰▰▰▰▰▰▰▰▰▰▰  127.8%   6.5%   2.1 GiB  │
+ │    3641  R   16  rustc               ▰▰▰▰▰▰▰····   86.5%   4.5%   1.4 GiB  │
+ │    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  │
+ │    2227  S    6  indexer             ▰▰▰········   33.8%   1.6%   540 MiB  │
+ │    1814  S    9  ghostty             ▰▰·········   22.6%   1.3%   412 MiB  │
+ │     912  S    4  postgres            ▰··········   15.0%   2.2%   720 MiB  │
+ │     936  S    5  pipewire            ▰··········   11.3%   0.3%  96.0 MiB  │
+ │    4112  R    4  cybercenter         ▰··········    7.5%   0.0%  14.0 MiB  │
+ │     614  S    2  wireguard-d         ···········    5.6%   0.1%  28.0 MiB  │
+ │     421  S    1  journald            ···········    3.8%   0.2%  64.0 MiB  │
+ │ SELECTED PROCESS                     PID 1482  PPID 1  STATE R  THREADS 12 │
+ │  CMD  /usr/bin/render-worker --threads=12 --vk-queue=async                 │
+ │  CPU 127.8%   RSS 2.1 GiB (6.53% of host)   Host procs 186 (4 runnable, 1… │
+ ┃  Interrupts 9.7k/s   Context switches 3.3k/s                               ┃
+ ┗━━────────────────────────────────────────────────────────────────────────━━┛
+────────────────────────────────────────────────────────────────────────────────
+ : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+
+Styled buffer FNV: c2d7e33739ba964f

@@ -1,0 +1,26 @@
+ ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
+
+ ┌ CHANNELS ────────────┐ ┏━━ ▸ 05 WIREFRAME ────────────────────── [SYNTH] ━━┓
+ │    ┌ COMMAND LINE ──────────────────────────────────────── 16 matches ┐11° ┃
+ │ 01 │                                                                  │  · │
+ │    │  : channel▏                                                      │    │
+ │ 02 │                                                                  │    │
+ │    │   Inspect channel source                                      I  │    │
+ │ 03 │   Channel settings                                            S  │  · │
+ │    │   Next channel page                                        PgDn  │    │
+ │ 04 │ ▸ Previous channel page                                    PgUp  │    │
+ │    │   Channel 01  MARKET TAPE                                  Jump  │    │
+ │▸05 │   Channel 02  WEATHER                                      Jump  │  + │
+ │    │   Channel 03  SOLAR ACTIVITY                               Jump  │    │
+ │ 06 │   Channel 04  AUDIO ANALYZER                               Jump  │    │
+ │    │   Channel 05  WIREFRAME                                    Jump  │    │
+ │    │   Channel 06  ORBITAL OBJECTS                              Jump  │  · │
+ │    │   Channel 07  AIR TRAFFIC                                  Jump  │    │
+ │    │                                                                  │    │
+ │    │ ↑↓ Select   Enter Run   Esc Close                                │    │
+ │ PgU└──────────────────────────────────────────────────────────────────┘ 14 ┃
+ └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
+────────────────────────────────────────────────────────────────────────────────
+ : Commands  Tab Channel  Enter Focus  Y Theme  W Layout  X CRT           ▸ RUN
+
+Styled buffer FNV: 30fc142d48880b87

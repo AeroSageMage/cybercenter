@@ -1,0 +1,26 @@
+┌ WIDGET LIBRARY ────────────────────────────────────────────────── CHANNEL 05 ┐
+│                                                                              │
+│  / s▏                                                                        │
+│                                                                              │
+│   ORBITAL OBJECTS         ┌ PREVIEW ────────────────────────────────── SIM ┐ │
+│   AIR TRAFFIC             │ Source reports and C2 families                 │ │
+│ ▸ NETWORK THREATS         │                                                │ │
+│   MARKET TAPE             │SOURCES         REPORTS         C2 ONLINE       │ │
+│   SOLAR ACTIVITY          │6               333             5               │ │
+│   LUNAR PHASE             │                                                │ │
+│   SYSTEM TELEMETRY        │SANS ISC  /  REPORT VOLUME                      │ │
+│   EVENT STREAM            │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━━━ 142│ │
+│   CIPHER STREAM           │02  198.51.100.8      ━━━━━━━━━━━━━━········· 87│ │
+│   BANNERS                 │03  203.0.113.7       ━━━━━━━━━·············· 53│ │
+│   PROCESS TREE            │04  192.0.2.21        ━━━━··················· 24│ │
+│   MANUAL                  │05  203.0.113.19      ━━━···················· 18│ │
+│   FILE INDEX              │FEODO  /  C2 INDICATORS                         │ │
+│   TRANSFERS               │18 listed   5 online                            │ │
+│   ASCII ART               │Emotet               ━━━━━━━━━━━━━············ 9│ │
+│   STARFIELD               │QakBot               ━━━━━━━━················· 6│ │
+│   PLASMA                  └────────────────────────────────────────────────┘ │
+│                                                                              │
+│ ↑↓ Select   Enter Replace   Esc Back                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+Styled buffer FNV: 508344ef8786ad7f

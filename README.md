@@ -1,0 +1,224 @@
+<div align="center">
+
+<h1>C Y B E R C E N T E R</h1>
+
+<p><strong>A native HiDPI Linux terminal control wall.</strong><br>
+Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio DSP, and 27 live &amp; procedural channels — packed into one ~4 MiB static Rust binary.<br>
+By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
+
+<p>
+  <a href="https://github.com/Alex9001/cybercenter/releases/download/v1.0.0/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_43s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 43s 1080p Showcase Video"></a>
+  <a href="https://github.com/Alex9001/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/Alex9001/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-8b5cf6?style=for-the-badge" alt="License MPL-2.0"></a>
+</p>
+
+<p>
+  <a href="https://github.com/Alex9001/cybercenter/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/Alex9001/cybercenter/ci.yml?branch=main&amp;label=CI" alt="CI status"></a>
+  <a href="https://github.com/Alex9001/cybercenter/releases"><img src="https://img.shields.io/github/downloads/Alex9001/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
+  <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
+  <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
+  <img src="https://img.shields.io/badge/Graphics-Kitty_GPU_%2B_Braille-06b6d4" alt="Kitty Graphics Protocol and Braille">
+  <a href="https://cyberfracture.com"><img src="https://img.shields.io/badge/CYBERFRACTURE.COM-111827?style=flat" alt="CYBERFRACTURE.COM"></a>
+</p>
+
+<a href="docs/cybercenter-showcase.mp4">
+  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter live animated showcase — Control Wall, 3D Wireframes, Orbital Sat Recon, ICBM Threat Radar, and Phosphor Theme Wipes">
+</a>
+
+<p>
+  <sub>
+    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 43-second 1080p @ 30 FPS showcase video (in-repo MP4)</a></strong>
+    &nbsp;·&nbsp;
+    <a href="https://github.com/Alex9001/cybercenter/releases/download/v1.0.0/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
+  </sub>
+</p>
+
+</div>
+
+---
+
+## Why Cybercenter?
+
+Most terminal dashboards choose between **theatrical eye candy** (fake shell loops) or **plain text tables** (functional but flat). **Cybercenter** fuses both into a single deterministic Rust executable with its own bespoke dual-tier graphics engine (**HOLOCORE**):
+
+| Pillar | What Cybercenter Ships |
+| --- | --- |
+| **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` locally; streaming `f=24` direct over SSH) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on any terminal or `tmux`. |
+| **Zero-Key Live Global Feeds** | Works immediately on first run with real keyless feeds: **Yahoo Finance** intraday OHLC candlesticks, **CelesTrak** SGP4 orbital mechanics, **OpenSky + automatic keyless `adsb.lol`** airspace radar, **SANS ISC + GeoIP + Feodo C2** threat telemetry, **Open-Meteo** 7-day forecasts, and **NOAA SWPC** solar X-ray/Kp space weather. |
+| **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`), `Net & I/O`, and sortable interactive `Tasks` views with HDR gradient curves, radial GPU dials, per-core blade waveforms, PSI stall metrics, and multi-sensor thermals. |
+| **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio microphone & desktop output monitor capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
+| **One Static Binary, Zero Bloat** | Single stripped static Linux `musl` binary (~4 MiB), zero runtime dependencies, zero telemetry, zero external widget subprocesses, atomic `0600` credential storage, and `strace`-verified zero network syscalls in `--demo` mode. |
+
+---
+
+## Live Motion Tour
+
+### Orbital Mechanics, Global Airspace & ICBM Threat Intercept
+
+<p align="center">
+  <a href="docs/cybercenter-showcase.mp4">
+    <img src="docs/reel-geospatial.webp" width="100%" alt="Cybercenter Orbital Objects with Tactical Sat Recon static lock, Air Traffic map projections, and Network Threats ICBM ballistic arcs">
+  </a>
+</p>
+
+- **Orbital Objects (`SGP4`):** Propagates live CelesTrak TLE orbits over a rotating 3D orthographic Earth with pass radar, target dwell lock, and a top-right **Tactical SAT RECON** 3D spacecraft schematic + dossier card featuring randomized CRT static-acquisition transitions on every target switch (plus an abridged recon inset right inside the main Control Wall).
+- **Air Traffic (6 Projections):** Live global aircraft vectors via OpenSky (or keyless `adsb.lol` automatic fallback) switchable on the fly across **Mercator**, **Equirectangular**, **Orthographic 3D**, **Azimuthal Polar**, **Mollweide**, and **Sinusoidal** map projections with centered target crosshairs.
+- **Network Threats (ICBM Intercept):** Aspect-locked global ballistic threat radar plotting animated incoming threat arcs from live GeoIP-resolved SANS ISC top attackers and Feodo Tracker C2 botnet families directly onto your configured observer location.
+
+---
+
+### Beyond-`btop` 6-Page System Telemetry
+
+<p align="center">
+  <a href="docs/cybercenter-showcase.mp4">
+    <img src="docs/reel-telemetry.webp" width="100%" alt="Cybercenter 6-page System Telemetry: Overview, Cores, Memory, GPU radial gauges, Net and Disk I/O, and live Tasks">
+  </a>
+</p>
+
+Press `←` / `→` inside **System Telemetry** to step through six purpose-built hardware pages:
+
+1. **Overview** — Pixel-digit CPU utilization, 60-second kernel/user/I/O-wait curve, per-core blade sparklines with live frequencies, segmented RAM/cache/swap bar, PSI stall pressure, inline GPU strip, thermals, and mirrored RX/TX + Disk Read/Write streams.
+2. **Cores** — High-density per-core matrix with live individual load waveforms, core temperatures (`Tctl`/`Tccd*`/`coretemp`), policy frequencies, and interrupt/context-switch telemetry.
+3. **Memory** — Active, page cache, reclaimable, buffers, shared, ZRAM, and swap breakdown with live allocation history and Linux PSI memory pressure.
+4. **GPU** — Dual HiDPI radial gauges for **Compute %** & **VRAM %**, core/memory clocks, edge/hotspot temps, live wattage vs TDP headroom, fan RPM, multi-GPU roster switching (`V`), and 60s dual HDR history charts.
+5. **Net & I/O** — Mirrored shared-scale throughput charts plus per-interface RX/TX rates, NVMe/SATA drive temperatures, and mounted filesystem capacities.
+6. **Tasks** — Interactive live process control sorted by `CPU`, `MEM`, `PID`, `Threads`, or `Name` with selected command-line inspection.
+
+---
+
+### Audio DSP, 3D/4D Wireframes, Solar HDR & GPU Shaders
+
+<p align="center">
+  <a href="docs/cybercenter-showcase.mp4">
+    <img src="docs/reel-dsp-shaders.webp" width="100%" alt="Cybercenter boiling HDR Sun, 7-mode Audio Analyzer DSP, 8 HD Plasma shaders, 6 Starfields, and Matrix rain">
+  </a>
+</p>
+
+- **Audio Analyzer (7 Modes):** `Waveform`, `512-pt FFT Spectrum` (8 kHz Nyquist + peak hold + beat detector), `L×R XY Phase Goniometer`, `64-Band HDR Waterfall Spectrogram`, `360° Radial Polar`, `Dual VU + RTA`, and `18-Slice 3D Wave Terrain`.
+- **3D/4D Wireframe Engine (12 Models, `M` to cycle, mouse-drag to orbit):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
+- **HD GPU Visualizers:** **8 Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), **6 Starfield Engines** (`Deep Space`, `Spiral Galaxy`, `Meteor Shower`, `Nebula Cluster`, `Pulsar Array`, `Warp Tunnel`), **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`), plus an animated boiling HDR **Solar Disc** and **Lunar Phase Observatory**.
+
+---
+
+## All 27 Built-In Channels
+
+Press `P` on any tile to replace it with any of Cybercenter's 27 channels, or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
+
+| Category | Channels | Highlights |
+| --- | --- | --- |
+| **Live Global Feeds** *(8)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Market Tape**, **Weather**, **Solar Activity**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection airspace, ICBM threat radar, Yahoo Finance OHLC candlesticks + EMA/volume, 7-day GPU weather cards, GOES X-ray + Kp + HDR Sun, authoritative lunar phase + Alt/Az. |
+| **Live Local Ops & Probes** *(6)* | **System Telemetry**, **Audio Analyzer**, **World Pulse**, **Custom Probe**, **Process Tree**, **Event Stream** | 6-page hardware monitor, 7-mode PipeWire/PulseAudio DSP, cross-channel anomaly pulse bus & live top ticker, user-defined HTTP/JSON/RTT latency probe with secret redaction, live `/proc` process tree, live local event stream. |
+| **Host Indices & Telemetry** *(3)* | **File Index**, **Transfers**, **Manual** | Live filesystem index, active host transfer rates, built-in interactive reference manual. |
+| **Generative & Holographic** *(10)* | **Wireframe**, **Plasma**, **Starfield**, **Matrix**, **Code Rain**, **Hex Dump**, **Cipher Stream**, **Randomart**, **Banners**, **ASCII Art** | 12 3D/4D meshes, 8 HD fluid shaders, 6 starfields, 6 Matrix modes, procedural code/hex/cipher streams, randomart, kinetic banners, and animated ASCII spacecraft. |
+
+---
+
+## Themes & Desk Layouts
+
+Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle **CRT Scanlines** (`X`), and switch **4 Responsive Layouts** (`W`):
+
+| Phosphor Themes (`Y` / `--theme`) | Desk Layouts (`W` / `--layout`) |
+| --- | --- |
+| `phosphor_mint` — Classic emerald-cyan oscilloscope | `control_desk` — Asymmetric hero stage + 5 live peripheral instruments |
+| `amber_crt` — Warm vintage amber vector phosphor | `command_grid` — Balanced 6-up operations matrix |
+| `arctic_radar` — High-contrast ice-blue naval tactical | `dual_scope` — Side-by-side dual instrument comparison |
+| `crimson_ops` — Night-vision tactical red alert | `cinema` — Edge-to-edge focused presentation stage |
+| `ultraviolet` — Synthwave neon violet & magenta | `1`–`0` / `Enter` — Dedicated full-screen page for any selected channel |
+
+---
+
+## Quick Start
+
+### Option 1 — Prebuilt Static Linux Binaries (Recommended)
+
+Zero dependencies, statically linked with `musl`. Grab the latest binary for `x86_64` or `aarch64` from [**GitHub Releases**](https://github.com/Alex9001/cybercenter/releases/latest):
+
+```bash
+# Linux x86_64
+curl -fLO https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-x86_64-unknown-linux-musl
+chmod +x cybercenter-x86_64-unknown-linux-musl
+./cybercenter-x86_64-unknown-linux-musl
+```
+
+### Option 2 — Build from Source (Rust 1.99+, Linux)
+
+```bash
+git clone https://github.com/Alex9001/cybercenter.git
+cd cybercenter
+cargo build --release
+./target/release/cybercenter
+```
+
+### Common Launch Flags
+
+```bash
+cybercenter                                  # Live mode (keyless feeds + local host + audio)
+cybercenter --demo                           # 100% offline deterministic showcase mode
+cybercenter --theme amber_crt --layout command_grid
+cybercenter --fps 60                         # Target 1..60 FPS (default 30)
+cybercenter --ascii                          # Strict 7-bit ASCII / universal terminal fallback
+cybercenter --config /path/to/config.toml    # Custom configuration file
+```
+
+> [!TIP]
+> **HiDPI GPU Graphics** activate automatically in **Ghostty 1.4+, Kitty, WezTerm, and Konsole**. Set `CYBERCENTER_GPU=0` to force Unicode Braille/half-block mode, or pass `--ascii` for pure 7-bit ASCII.
+
+---
+
+## Interactive Controls
+
+| Scope | Keys | Action |
+| --- | --- | --- |
+| **Navigation** | `Tab` / `Shift+Tab` / `↑` `↓` | Select channel on desk |
+| **Focus** | `Enter` / `Esc` / `1`–`0` | Toggle fullscreen focus on selected (or numbered) channel |
+| **Dashboards** | `[` / `]` · `F1`–`F12` · `L` | Switch dashboards · Jump directly · Toggle auto-rotate |
+| **Visuals** | `Y` · `W` · `X` · `B` | Cycle phosphor theme · Cycle desk layout · CRT scanlines · Signal reactivity |
+| **Instruments** | `←` / `→` · `+` / `-` · `V` · `T` | Step page/mode/target/city · Zoom · Switch view (Map/Radar/List/GPU) · Tour/Reset |
+| **3D & Shaders** | `M` · Mouse Drag | Cycle 12 wireframe models / 6 airspace projections / shader modes · Orbit 3D camera |
+| **Customize** | `P` · `S` · `G` · `:` / `Ctrl+K` | Replace channel · Widget settings · Settings home · Command palette |
+| **System** | `Space` · `I` · `A` / `C` · `?` · `Q` | Pause · Source inspector · ASCII / monochrome · Help overlay · Quit |
+
+---
+
+## Live Providers & Optional Credentials
+
+Cybercenter works live **with zero API keys**. Optional tokens unlock higher rate limits or authenticated overlays and can be configured directly inside the in-app **Settings → Providers** UI (`G`) or via environment variables:
+
+| Channel | Default Keyless Live Feed | Optional Upgrade / Env Vars | Minimum Refresh |
+| --- | --- | --- | --- |
+| **Market Tape** | Yahoo Finance v8 intraday OHLC & quotes | `CYBERCENTER_FINNHUB_TOKEN` *(Finnhub real-time quote overlay)* | `30s` |
+| **Orbital Objects** | CelesTrak `GROUP=VISUAL` + NORAD/name SGP4 TLEs | None required | `6h` |
+| **Air Traffic** | OpenSky Network + automatic keyless `adsb.lol` fallback | `CYBERCENTER_OPENSKY_CLIENT_ID` & `CYBERCENTER_OPENSKY_CLIENT_SECRET` | `120s` |
+| **Network Threats** | SANS ISC top attackers + `ip-api.com` GeoIP + abuse.ch Feodo C2 | None required | `15m` |
+| **Weather** | Open-Meteo 7-day forecasts & current conditions | None required | `15m` |
+| **Solar Activity** | NOAA SWPC GOES X-Ray flux, Kp index & solar wind | None required | `5m` |
+| **Custom Probe** | User-configured HTTP/HTTPS JSON & RTT latency monitor | Configured per-widget in `S` Settings *(query/userinfo secrets auto-redacted)* | Configurable |
+
+- **Configuration:** `$XDG_CONFIG_HOME/cybercenter/config.toml` (default `~/.config/cybercenter/config.toml`) — see [config.example.toml](config.example.toml).
+- **Credentials:** Saved atomically with `0600` permissions in `$XDG_CONFIG_HOME/cybercenter/credentials.toml`.
+- **Cache:** `$XDG_CACHE_HOME/cybercenter/` (bounded disk cache, automatically purged when credentials are removed).
+
+---
+
+## Development & Verification
+
+```bash
+# Format, Clippy (-D warnings), all unit/integration/screen tests, and Lizard CCN <= 10 gate
+./scripts/check.sh
+
+# PTY lifecycle, resize, signal restoration, RSS/CPU, and optional strace zero-network demo check
+python3 scripts/pty_check.py target/release/cybercenter --strace
+
+# Build stripped static x86_64 + aarch64 Linux musl release artifacts + SHA256SUMS
+./scripts/release.sh
+```
+
+See [docs/validation.md](docs/validation.md) for verification notes and [docs/hollywood-checklist.md](docs/hollywood-checklist.md) for attribution boundaries.
+
+---
+
+## License & Copyright
+
+**Copyright © 2026 ALEKSANDR ORESKIN and [CYBERFRACTURE.COM](https://cyberfracture.com).**
+
+Cybercenter is free and open-source software licensed under the **Mozilla Public License Version 2.0 (MPL-2.0)**. See [LICENSE](LICENSE) for the full license text and [NOTICE](NOTICE) for third-party attributions (SunCalc BSD-2-Clause formulas, Natural Earth public-domain coastlines, and visual concept inspiration from Hollywood).

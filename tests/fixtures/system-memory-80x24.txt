@@ -1,0 +1,26 @@
+ ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
+
+ ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
+ │ MEMORY ARCHITECTURE                           13.9 GiB / 32.0 GiB  (43.3%) │
+ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰···························· │
+ │ ■ Active 7.2 GiB  ■ Anon 11.7 GiB  ■ Cache 5.5 GiB  ■ Shmem 1.3 GiB        │
+ │                                                                            │
+ │ MEMORY & PAGE CACHE HISTORY                KERNEL MEMORY LEDGER            │
+ │ 100 ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⠉ ⠁ ⠁ ⠉ ⠁ ⠁ ⠉ ⠁ ⠁ ⠉  Available              18.1 GiB │
+ │     ⠁     ⠁     ⠁     ⠈     ⠈     ⠈     ⠈  Active                  7.2 GiB │
+ │     ⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠑  Inactive                7.2 GiB │
+ │ 0   ⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉  AnonPages              11.7 GiB │
+ │ −60s                                  now  Page Cache              5.5 GiB │
+ │                                                                            │
+ │ TOP MEMORY CONSUMERS            SORT MEM DESC   V Sort  T Flip  ↑/↓ Select │
+ │   PID    ST THR  COMMAND                           CPU %   MEM %      RSS  │
+ │ ▸  1482  R   12  render-worker       ▰▰▰▰▰▰▰▰▰▰▰  127.8%   6.5%   2.1 GiB  │
+ │    3641  R   16  rustc               ▰▰▰▰▰▰▰····   86.5%   4.5%   1.4 GiB  │
+ ┃    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  ┃
+ ┗━━────────────────────────────────────────────────────────────────────────━━┛
+────────────────────────────────────────────────────────────────────────────────
+ : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+
+Styled buffer FNV: b31e5ef7250a3c57

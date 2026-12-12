@@ -1,0 +1,404 @@
+use cybercenter::{
+    config::Config,
+    credentials::SavedCredentials,
+    model::Mode,
+    settings::Settings,
+    ui::{Screen, ViewState, draw},
+};
+use ratatui::{Terminal, backend::TestBackend};
+use std::collections::BTreeMap;
+
+fn view() -> ViewState {
+    let mut config = Config::default();
+    config.ensure_dashboards();
+    config.dashboards.push(config.dashboards[0].duplicate());
+    let mut signals = cybercenter::signals::SignalBus::default();
+    signals.seed_demo_pulses(1_791_072_001);
+    signals.space.kp = 4.5;
+    signals.host.vitality = 0.42;
+    ViewState {
+        tick: 30,
+        seed: 42,
+        selected: 4,
+        secondary: 5,
+        paused: false,
+        ascii: false,
+        reduced_color: false,
+        mode: Mode::Demo,
+        config,
+        dashboard: 0,
+        capacity: 6,
+        screen: Screen::Dashboard,
+        notice: String::new(),
+        telemetry_pages: Default::default(),
+        telemetry_ctrls: Default::default(),
+        scope_modes: Default::default(),
+        plasma_modes: Default::default(),
+        plasma_salts: Default::default(),
+        starfield_modes: Default::default(),
+        starfield_salts: Default::default(),
+        matrix_modes: Default::default(),
+        matrix_salts: Default::default(),
+        air_projections: Default::default(),
+        orbit_cameras: Default::default(),
+        tracking: Default::default(),
+        audio: Default::default(),
+        signals,
+    }
+}
+fn fixture(width: u16, height: u16, kind: &str) -> String {
+    let mut state = view();
+    state.capacity = cybercenter::ui::capacity(width, height);
+    if let Some(panel) = cybercenter::scenes::PANELS
+        .iter()
+        .find(|panel| panel.config_key() == kind)
+    {
+        state.config.dashboards[0].widgets[4].kind = *panel;
+        state.screen = Screen::Fullscreen;
+    }
+    if let Some(view) = kind.strip_prefix("system-") {
+        state.config.dashboards[0].widgets[4].kind = cybercenter::scenes::Kind::System;
+        let id = state.widget().id.clone();
+        let page = match view {
+            "cpu" => cybercenter::telemetry::Page::Cpu,
+            "memory" => cybercenter::telemetry::Page::Memory,
+            "gpu" => cybercenter::telemetry::Page::Gpu,
+            "tasks" => cybercenter::telemetry::Page::Tasks,
+            _ => cybercenter::telemetry::Page::Io,
+        };
+        state.telemetry_pages.insert(id, page);
+        state.screen = Screen::Fullscreen;
+    }
+    state.screen = match kind {
+        "commands" => Screen::Commands {
+            query: "channel".into(),
+            cursor: 3,
+        },
+        "picker" => Screen::Picker {
+            query: "s".into(),
+            cursor: 2,
+        },
+        "settings" => Screen::Settings(Box::new(Settings::new(
+            &state.config,
+            &SavedCredentials::default(),
+            0,
+            Some(0),
+        ))),
+        "fullscreen" => Screen::Fullscreen,
+        "inspector" => Screen::Inspector,
+        "help" => Screen::Help,
+        _ => state.screen,
+    };
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|f| draw(f, &state, &BTreeMap::new()))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut text: String = buffer
+        .content
+        .chunks(width as usize)
+        .map(|row| {
+            let line: String = row.iter().map(|cell| cell.symbol()).collect();
+            format!("{}\n", line.trim_end())
+        })
+        .collect();
+    let hash = buffer
+        .content
+        .iter()
+        .fold(0xcbf29ce484222325u64, |mut hash, cell| {
+            for b in format!(
+                "{}|{:?}|{:?}|{:?}",
+                cell.symbol(),
+                cell.fg,
+                cell.bg,
+                cell.modifier
+            )
+            .bytes()
+            {
+                hash = (hash ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+            hash
+        });
+    text.push_str(&format!("\nStyled buffer FNV: {hash:016x}\n"));
+    text
+}
+#[test]
+fn deterministic_screen_fixtures() {
+    for (width, height) in [(80, 24), (160, 50)] {
+        for kind in [
+            "dashboard",
+            "picker",
+            "commands",
+            "scope",
+            "system",
+            "system-cpu",
+            "system-memory",
+            "system-gpu",
+            "system-io",
+            "system-tasks",
+            "weather",
+            "solar",
+            "settings",
+            "fullscreen",
+            "satellites",
+            "flights",
+            "threats",
+            "stocks",
+            "moon",
+            "pulse_log",
+            "probe",
+            "starfield",
+            "plasma",
+        ] {
+            let path = format!("tests/fixtures/{kind}-{width}x{height}.txt");
+            let actual = fixture(width, height, kind);
+            if std::env::var_os("UPDATE_SCREEN_FIXTURES").is_some() {
+                std::fs::write(&path, &actual).unwrap();
+            }
+            assert_eq!(actual, std::fs::read_to_string(&path).unwrap(), "{path}");
+        }
+    }
+}
+#[test]
+fn all_screens_tolerate_tiny_terminals() {
+    for (width, height) in [(1, 1), (8, 3), (19, 7), (40, 12), (39, 35), (54, 18)] {
+        for kind in [
+            "dashboard",
+            "picker",
+            "commands",
+            "scope",
+            "system",
+            "system-cpu",
+            "system-memory",
+            "system-gpu",
+            "system-io",
+            "system-tasks",
+            "weather",
+            "solar",
+            "settings",
+            "fullscreen",
+            "inspector",
+            "help",
+            "satellites",
+            "flights",
+            "threats",
+            "stocks",
+            "moon",
+            "pulse_log",
+            "probe",
+        ] {
+            fixture(width, height, kind);
+        }
+    }
+}
+
+#[test]
+fn fullscreen_dedicated_pages_render_at_wide_and_ultrawide() {
+    for (width, height) in [(160, 50), (240, 45)] {
+        for kind in ["stocks", "threats", "moon", "pulse_log", "probe", "weather"] {
+            let rendered = fixture(width, height, kind);
+            assert!(!rendered.trim().is_empty(), "{kind} {width}x{height}");
+        }
+    }
+    let stocks = fixture(160, 50, "stocks");
+    assert!(stocks.contains("MARKET DESK"));
+    assert!(stocks.contains("RELATIVE PERFORMANCE"));
+    let threats = fixture(240, 45, "threats");
+    assert!(threats.contains("GLOBAL THREAT VECTORS"));
+    assert!(threats.contains("HOST"));
+    let moon = fixture(160, 50, "moon");
+    assert!(moon.contains("LUNAR OBSERVATORY"));
+    let pulse = fixture(160, 50, "pulse_log");
+    assert!(pulse.contains("LIVE SPECTRUM"));
+    let probe = fixture(160, 50, "probe");
+    assert!(probe.contains("PROBE DIAGNOSTICS"));
+    let weather = fixture(160, 50, "weather");
+    assert!(weather.contains("ALL STATIONS"));
+    let sats = fixture(160, 50, "satellites");
+    assert!(sats.contains("SAT RECON"));
+    assert!(sats.contains("TARGET DOSSIER"));
+    let flights = fixture(160, 50, "flights");
+    assert!(flights.contains("Mercator"));
+    assert!(flights.contains("Ortho 3D"));
+    let starfield = fixture(160, 50, "starfield");
+    assert!(starfield.contains("Deep"));
+    assert!(starfield.contains("Galaxy"));
+    assert!(starfield.contains("Warp"));
+    let matrix = fixture(160, 50, "matrix");
+    assert!(matrix.contains("Classic"));
+    assert!(matrix.contains("Binary"));
+    assert!(matrix.contains("Ghost"));
+    let dash = fixture(160, 50, "dashboard");
+    assert!(dash.contains("OHLC"));
+    assert!(dash.contains("AUDIO ANALYZER"));
+    assert!(dash.contains("RECON"));
+    let scope = fixture(160, 50, "scope");
+    assert!(scope.contains("Waterfall"));
+    assert!(scope.contains("Radial"));
+    assert!(scope.contains("3D Wave"));
+}
+
+#[test]
+fn themes_layouts_and_new_modes_render_deterministically() {
+    for theme in cybercenter::palette::ThemeId::ALL {
+        let mut state = view();
+        state.config.theme = theme;
+        state.config.crt_scanlines = true;
+        state.capacity = 12;
+        let mut a = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        let mut b = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        a.draw(|f| draw(f, &state, &BTreeMap::new())).unwrap();
+        b.draw(|f| draw(f, &state, &BTreeMap::new())).unwrap();
+        assert_eq!(a.backend().buffer(), b.backend().buffer());
+    }
+    let mut state = view();
+    state.capacity = 12;
+    for layout in [
+        cybercenter::layout::DeskLayout::ControlDesk,
+        cybercenter::layout::DeskLayout::CommandGrid,
+        cybercenter::layout::DeskLayout::DualScope,
+        cybercenter::layout::DeskLayout::Cinema,
+    ] {
+        state.config.dashboards[0].layout = layout;
+        let mut term = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        term.draw(|f| draw(f, &state, &BTreeMap::new())).unwrap();
+    }
+}
+
+#[test]
+fn telemetry_all_six_pages_and_modes_render() {
+    let ov = fixture(160, 50, "system");
+    assert!(ov.contains("CORE MATRIX"));
+    assert!(ov.contains("GPU 0"));
+    assert!(ov.contains("NETWORK STREAM"));
+    let cpu = fixture(160, 50, "system-cpu");
+    assert!(cpu.contains("BLADES"));
+    assert!(cpu.contains("BUSIEST PROCESSES"));
+    let mem = fixture(160, 50, "system-memory");
+    assert!(mem.contains("MEMORY ARCHITECTURE"));
+    assert!(mem.contains("KERNEL MEMORY LEDGER"));
+    assert!(mem.contains("TOP MEMORY CONSUMERS"));
+    let gpu = fixture(160, 50, "system-gpu");
+    assert!(gpu.contains("GPU 1/2"));
+    assert!(gpu.contains("HARDWARE SENSORS"));
+    assert!(gpu.contains("GPU ROSTER"));
+    let io = fixture(160, 50, "system-io");
+    assert!(io.contains("NETWORK INTERFACES"));
+    assert!(io.contains("BLOCK DEVICES"));
+    assert!(io.contains("STORAGE MOUNTS"));
+    let tasks = fixture(160, 50, "system-tasks");
+    assert!(tasks.contains("PROCESS CONTROL"));
+    assert!(tasks.contains("SELECTED PROCESS"));
+    assert!(tasks.contains("Interrupts"));
+}
+
+fn decode_b64(input: &str) -> Vec<u8> {
+    let val = |b: u8| match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    for chunk in input.as_bytes().chunks(4) {
+        let a = val(chunk[0]).unwrap();
+        let b = val(chunk[1]).unwrap();
+        out.push((a << 2) | (b >> 4));
+        if let Some(c) = chunk.get(2).and_then(|&x| val(x)) {
+            out.push((b << 4) | (c >> 2));
+            if let Some(d) = chunk.get(3).and_then(|&x| val(x)) {
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    out
+}
+
+fn parse_shm_placements(wire: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for seg in wire.split("\x1b_G").skip(1) {
+        let Some(body) = seg.split("\x1b\\").next() else {
+            continue;
+        };
+        let Some((hdr, payload)) = body.split_once(';') else {
+            continue;
+        };
+        if !hdr.contains("a=T,t=s,f=32,") {
+            continue;
+        }
+        let mut w = 0usize;
+        let mut h = 0usize;
+        for kv in hdr.split(',') {
+            if let Some(v) = kv.strip_prefix("s=") {
+                w = v.parse().unwrap();
+            } else if let Some(v) = kv.strip_prefix("v=") {
+                h = v.parse().unwrap();
+            }
+        }
+        let name = String::from_utf8(decode_b64(payload)).unwrap();
+        out.push((w, h, format!("/dev/shm{name}")));
+    }
+    out
+}
+
+fn verify_shm_frame(wire: &str, min_slots: usize, label: &str) {
+    let placements = parse_shm_placements(wire);
+    assert!(
+        placements.len() >= min_slots,
+        "{label}: expected >={min_slots} GPU slots, got {}",
+        placements.len()
+    );
+    for (pw, ph, path) in placements {
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{label} missing {path}: {e}"));
+        assert_eq!(bytes.len(), pw * ph * 4);
+        let first: [u8; 4] = bytes[..4].try_into().unwrap();
+        assert!(
+            bytes.as_chunks::<4>().0.iter().any(|&px| px != first),
+            "{label} {path} rendered blank solid color"
+        );
+    }
+}
+
+#[test]
+fn control_wall_kitty_shm_keeps_all_widgets_intact() {
+    if !std::path::Path::new("/dev/shm").is_dir() {
+        return;
+    }
+    use cybercenter::holo::kitty::{
+        GpuCaps, GpuMode, cleanup_on_exit, flush_pending, set_runtime_caps,
+    };
+    use cybercenter::layout::DeskLayout;
+    set_runtime_caps(GpuCaps {
+        mode: GpuMode::KittyShm,
+        cell_w: 10,
+        cell_h: 20,
+    });
+    let cases = [
+        (160, 50, DeskLayout::ControlDesk, 2, 6, 4),
+        (160, 50, DeskLayout::ControlDesk, 4, 8, 5),
+        (160, 50, DeskLayout::CommandGrid, 2, 7, 3),
+        (240, 65, DeskLayout::CommandGrid, 4, 10, 5),
+    ];
+    for (w, h, layout, sel, min_cold, min_warm) in cases {
+        let mut state = view();
+        state.selected = sel;
+        state.config.dashboards[0].layout = layout;
+        state.capacity = cybercenter::ui::capacity(w, h);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let empty = BTreeMap::new();
+        for frame_i in 0..4u64 {
+            state.tick += 1;
+            term.draw(|f| draw(f, &state, &empty)).unwrap();
+            let mut wire = Vec::new();
+            flush_pending(&mut wire).unwrap();
+            let min_slots = if frame_i == 0 { min_cold } else { min_warm };
+            let label = format!("{w}x{h} {layout:?} sel={sel} frame={frame_i}");
+            verify_shm_frame(&String::from_utf8(wire).unwrap(), min_slots, &label);
+        }
+        let mut sink = Vec::new();
+        cleanup_on_exit(&mut sink);
+    }
+    set_runtime_caps(GpuCaps::default());
+}

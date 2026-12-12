@@ -1,0 +1,52 @@
+
+
+
+
+                  ┌ CYBERCENTER / SETTINGS ──────────────────────────────────────────────────────────────────────────────────────────────────┐
+                  │ SECTIONS                      1 MARKET TAPE                                                                              │
+                  │ Home                         01/02  Control wall                                                                         │
+                  │ Dashboards                                                                                                               │
+                  │ Display                      ▸ Custom title                                                                              │
+                  │ Rotation                       Accent color             cyan                                                             │
+                  │ Finnhub provider               Animation                On                                                               │
+                  │ OpenSky provider               Animation speed          1                                                                │
+                  │  1 MARKET TAPE                 Symbols (CSV)            AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, SPY                   │
+                  │  2 WEATHER                     Refresh seconds          30                                                               │
+                  │  3 SOLAR ACTIVITY              Finnhub provider →                                                                        │
+                  │  4 AUDIO ANALYZER                                                                                                        │
+                  │  5 WIREFRAME                                                                                                             │
+                  │  6 ORBITAL OBJECTS                                                                                                       │
+                  │  7 AIR TRAFFIC                                                                                                           │
+                  │  8 NETWORK THREATS                                                                                                       │
+                  │  9 SYSTEM TELEMETRY                                                                                                      │
+                  │ 10 MATRIX                                                                                                                │
+                  │ 11 STARFIELD                                                                                                             │
+                  │ 12 PLASMA                                                                                                                │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │                                                                                                                          │
+                  │ ←/→ Section   ↑/↓ Field   Enter Edit                                                                                     │
+                  │ [/] Dashboard   Ctrl+S Save   Esc Back                                                                                   │
+                  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+Styled buffer FNV: e6e14d228db42237

@@ -1,0 +1,539 @@
+use super::{Acquired, FeedError, get, post, snapshot};
+use crate::model::{Aircraft, Point, sanitize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
+
+const VECTOR_LIMIT: usize = 4000;
+const FEET_TO_METERS: f64 = 0.3048;
+const KNOTS_TO_METERS_PER_SECOND: f64 = 0.514_444;
+
+struct Token {
+    value: String,
+    expires: u64,
+    identity: String,
+}
+static TOKEN: OnceLock<Mutex<Option<Token>>> = OnceLock::new();
+static ACTIVE_IDENTITY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static TOKEN_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn fetch(
+    agent: &ureq::Agent,
+    credentials: Option<(&str, &str)>,
+    observer: Option<(f64, f64)>,
+) -> Result<Acquired, FeedError> {
+    let error = match opensky(agent, credentials) {
+        Ok((raw, remaining, retry)) => {
+            match opensky_acquired(&raw, remaining, retry, credentials.is_some(), observer) {
+                Ok(acquired) => return Ok(acquired),
+                Err(error) => error,
+            }
+        }
+        Err(error) => error,
+    };
+    adsb_fallback(agent, observer, error)
+}
+
+fn opensky(
+    agent: &ureq::Agent,
+    credentials: Option<(&str, &str)>,
+) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
+    let token = credentials
+        .as_ref()
+        .map(|(id, secret)| access_token(agent, id, secret))
+        .transpose()?;
+    let response = states(agent, token.as_deref());
+    match response {
+        Err(error) if token.is_some() && error.message.contains("authentication expired") => {
+            retry_authenticated(agent, credentials)
+        }
+        other => other,
+    }
+}
+
+fn opensky_acquired(
+    raw: &str,
+    remaining: Option<u64>,
+    retry: Option<u64>,
+    authenticated: bool,
+    observer: Option<(f64, f64)>,
+) -> Result<Acquired, FeedError> {
+    let mut snap = parse_with_observer(raw, observer)?;
+    let delay = if authenticated { 120 } else { 900 };
+    let delay = if remaining.is_some_and(|n| n < 20) {
+        3600
+    } else {
+        delay
+    };
+    snap.fetched = crate::model::now();
+    Ok(Acquired {
+        snapshot: snap,
+        satellite_json: None,
+        min_delay: Some(delay.max(retry.unwrap_or(0))),
+    })
+}
+
+fn adsb_fallback(
+    agent: &ureq::Agent,
+    observer: Option<(f64, f64)>,
+    opensky_error: FeedError,
+) -> Result<Acquired, FeedError> {
+    match adsb(agent, observer) {
+        Ok(mut acquired) => {
+            let retry = opensky_error.retry_after.unwrap_or(0);
+            acquired.min_delay = Some(acquired.min_delay.unwrap_or(0).max(retry));
+            Ok(acquired)
+        }
+        Err(fallback_error) => Err(FeedError {
+            message: format!(
+                "OpenSky failed: {}; adsb.lol fallback failed: {}",
+                opensky_error.message, fallback_error.message
+            ),
+            retry_after: opensky_error.retry_after,
+        }),
+    }
+}
+
+fn adsb(agent: &ureq::Agent, observer: Option<(f64, f64)>) -> Result<Acquired, FeedError> {
+    let (lat, lon) = observer.unwrap_or((39.74, -104.99));
+    let local_url = format!("https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/250");
+    let local = get(agent, &local_url, 4 * 1024 * 1024).and_then(|(raw, _, _)| parse_adsb(&raw));
+    let military = get(agent, "https://api.adsb.lol/v2/mil", 4 * 1024 * 1024)
+        .and_then(|(raw, _, _)| parse_adsb(&raw));
+    if let (Err(error), Err(_)) = (&local, &military) {
+        return Err(FeedError::new(&error.message));
+    }
+    let mut points = Vec::new();
+    let mut observed = 0;
+    for response in [local, military].into_iter().flatten() {
+        let (extra, time) = response;
+        observed = observed.max(time);
+        merge_points(&mut points, extra);
+    }
+    let mut snap = snapshot("flights", "adsb.lol", observed);
+    snap.lines
+        .push(format!("TRACKING {:>5} AIRCRAFT", points.len()));
+    snap.points = points;
+    Ok(Acquired {
+        snapshot: snap,
+        satellite_json: None,
+        min_delay: Some(15),
+    })
+}
+
+fn merge_points(points: &mut Vec<Point>, extra: Vec<Point>) {
+    let mut seen: HashSet<String> = points.iter().map(point_key).collect();
+    for point in extra {
+        if points.len() >= VECTOR_LIMIT {
+            break;
+        }
+        if seen.insert(point_key(&point)) {
+            points.push(point);
+        }
+    }
+}
+
+fn point_key(point: &Point) -> String {
+    point
+        .aircraft
+        .as_ref()
+        .map(|aircraft| aircraft.icao.clone())
+        .filter(|icao| !icao.is_empty())
+        .unwrap_or_else(|| point.label.clone())
+}
+
+fn parse_adsb(raw: &str) -> Result<(Vec<Point>, u64), FeedError> {
+    let json: Value = serde_json::from_str(raw).map_err(|e| FeedError::new(e.to_string()))?;
+    let rows = json["ac"]
+        .as_array()
+        .ok_or_else(|| FeedError::new("adsb.lol aircraft missing"))?;
+    let observed = (json["now"].as_f64().unwrap_or(0.0) / 1000.0).max(0.0) as u64;
+    Ok((
+        rows.iter()
+            .filter_map(adsb_point)
+            .take(VECTOR_LIMIT)
+            .collect(),
+        observed,
+    ))
+}
+
+fn adsb_point(row: &Value) -> Option<Point> {
+    let lat = row["lat"].as_f64()?;
+    let lon = row["lon"].as_f64()?;
+    let icao = sanitize(row["hex"].as_str().unwrap_or("").trim());
+    let flight = row["flight"].as_str().map(str::trim).unwrap_or("");
+    let registration = sanitize(row["r"].as_str().unwrap_or("").trim());
+    let aircraft_type = sanitize(row["t"].as_str().unwrap_or("").trim());
+    let label = if flight.is_empty() {
+        if registration.is_empty() {
+            icao.clone()
+        } else {
+            registration.clone()
+        }
+    } else {
+        sanitize(flight)
+    };
+    let speed_ms = row["gs"]
+        .as_f64()
+        .map(|knots| knots * KNOTS_TO_METERS_PER_SECOND);
+    let on_ground = row["alt_baro"].as_str() == Some("ground");
+    Some(Point {
+        lat,
+        lon,
+        label,
+        value: speed_ms.unwrap_or_default(),
+        aircraft: Some(std::sync::Arc::new(Aircraft {
+            icao,
+            country: aircraft_details(&registration, &aircraft_type),
+            altitude_m: adsb_altitude(row),
+            heading: row["track"].as_f64(),
+            speed_ms,
+            on_ground: Some(on_ground),
+        })),
+        ..Point::default()
+    })
+}
+
+fn aircraft_details(registration: &str, aircraft_type: &str) -> String {
+    match (registration.is_empty(), aircraft_type.is_empty()) {
+        (false, false) => format!("{registration} {aircraft_type}"),
+        (false, true) => registration.into(),
+        (true, false) => aircraft_type.into(),
+        (true, true) => String::new(),
+    }
+}
+
+fn adsb_altitude(row: &Value) -> Option<f64> {
+    row["alt_baro"]
+        .as_f64()
+        .or_else(|| row["alt_geom"].as_f64())
+        .map(|feet| feet * FEET_TO_METERS)
+}
+
+fn access_token(agent: &ureq::Agent, id: &str, secret: &str) -> Result<String, FeedError> {
+    let expected = identity(id, secret);
+    if !identity_is_active(&expected)? {
+        return Err(FeedError::new("OpenSky credentials changed"));
+    }
+    let epoch = TOKEN_EPOCH.load(Ordering::Acquire);
+    let lock = TOKEN.get_or_init(|| Mutex::new(None));
+    if let Some(cached) = cached_token(lock, &expected)? {
+        return Ok(cached);
+    }
+    let mut fresh = obtain_token(agent, id, secret)?;
+    if TOKEN_EPOCH.load(Ordering::Acquire) != epoch || !identity_is_active(&expected)? {
+        return Err(FeedError::new("OpenSky credentials changed"));
+    }
+    fresh.identity = expected;
+    install_token(lock, fresh, epoch)
+}
+
+fn cached_token(lock: &Mutex<Option<Token>>, identity: &str) -> Result<Option<String>, FeedError> {
+    let token = lock
+        .lock()
+        .map_err(|_| FeedError::new("OpenSky token lock poisoned"))?;
+    Ok(token
+        .as_ref()
+        .filter(|t| t.expires > crate::model::now() + 30 && t.identity == identity)
+        .map(|t| t.value.clone()))
+}
+
+fn install_token(
+    lock: &Mutex<Option<Token>>,
+    fresh: Token,
+    epoch: u64,
+) -> Result<String, FeedError> {
+    let value = fresh.value.clone();
+    let mut token = lock
+        .lock()
+        .map_err(|_| FeedError::new("OpenSky token lock poisoned"))?;
+    if TOKEN_EPOCH.load(Ordering::Acquire) != epoch {
+        return Err(FeedError::new("OpenSky credentials changed"));
+    }
+    *token = Some(fresh);
+    Ok(value)
+}
+
+fn retry_authenticated(
+    agent: &ureq::Agent,
+    credentials: Option<(&str, &str)>,
+) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
+    let (id, secret) = credentials.ok_or_else(|| FeedError::new("OpenSky credentials missing"))?;
+    if let Some(lock) = TOKEN.get() {
+        let mut token = lock
+            .lock()
+            .map_err(|_| FeedError::new("OpenSky token lock poisoned"))?;
+        if token
+            .as_ref()
+            .is_some_and(|t| t.identity == identity(id, secret))
+        {
+            *token = None;
+        }
+    }
+    let token = access_token(agent, id, secret)?;
+    states(agent, Some(&token))
+}
+
+fn obtain_token(agent: &ureq::Agent, id: &str, secret: &str) -> Result<Token, FeedError> {
+    let body = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={}",
+        encode(id),
+        encode(secret)
+    );
+    let (raw, _, _) = post(
+        agent,
+        "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token",
+        "application/x-www-form-urlencoded",
+        body,
+        16384,
+    )?;
+    let json: Value = serde_json::from_str(&raw).map_err(|e| FeedError::new(e.to_string()))?;
+    let value = json["access_token"]
+        .as_str()
+        .ok_or_else(|| FeedError::new("OpenSky token missing"))?
+        .to_owned();
+    let expires = crate::model::now().saturating_add(json["expires_in"].as_u64().unwrap_or(1800));
+    Ok(Token {
+        value,
+        expires,
+        identity: String::new(),
+    })
+}
+
+fn identity(id: &str, secret: &str) -> String {
+    format!("{id}\0{secret}")
+}
+
+fn identity_is_active(expected: &str) -> Result<bool, FeedError> {
+    let lock = ACTIVE_IDENTITY.get_or_init(|| Mutex::new(None));
+    let active = lock
+        .lock()
+        .map_err(|_| FeedError::new("OpenSky identity lock poisoned"))?;
+    Ok(active.as_deref() == Some(expected))
+}
+
+pub(super) fn invalidate_token(credentials: Option<(&str, &str)>) {
+    TOKEN_EPOCH.fetch_add(1, Ordering::AcqRel);
+    let active = credentials.map(|(id, secret)| identity(id, secret));
+    if let Ok(mut current) = ACTIVE_IDENTITY.get_or_init(|| Mutex::new(None)).lock() {
+        *current = active;
+    }
+    if let Some(lock) = TOKEN.get()
+        && let Ok(mut token) = lock.lock()
+    {
+        *token = None;
+    }
+}
+
+fn states(
+    agent: &ureq::Agent,
+    token: Option<&str>,
+) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
+    let url = "https://opensky-network.org/api/states/all";
+    if let Some(token) = token {
+        let response = agent
+            .get(url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .call()
+            .map_err(|error| super::http_error(error, None))?;
+        super::finish_response(response, 8 * 1024 * 1024)
+    } else {
+        get(agent, url, 8 * 1024 * 1024)
+    }
+}
+
+#[cfg(test)]
+fn parse(raw: &str) -> Result<crate::model::Snapshot, FeedError> {
+    parse_with_observer(raw, None)
+}
+
+fn parse_with_observer(
+    raw: &str,
+    observer: Option<(f64, f64)>,
+) -> Result<crate::model::Snapshot, FeedError> {
+    let json: Value = serde_json::from_str(raw).map_err(|e| FeedError::new(e.to_string()))?;
+    let rows = json["states"]
+        .as_array()
+        .ok_or_else(|| FeedError::new("OpenSky states missing"))?;
+    let mut snap = snapshot(
+        "flights",
+        "OpenSky state vectors",
+        json["time"].as_u64().unwrap_or(0),
+    );
+    for row in prioritized_rows(rows, observer) {
+        if let Some(point) = opensky_point(row) {
+            snap.points.push(point);
+        }
+    }
+    snap.lines
+        .push(format!("TRACKING {:>5} AIRCRAFT", snap.points.len()));
+    Ok(snap)
+}
+
+fn prioritized_rows(rows: &[Value], observer: Option<(f64, f64)>) -> Vec<&Value> {
+    let mut rows: Vec<_> = rows
+        .iter()
+        .filter(|row| opensky_position(row).is_some())
+        .collect();
+    rows.sort_by_key(|row| priority(row, observer));
+    rows.truncate(VECTOR_LIMIT);
+    rows
+}
+
+fn priority(row: &Value, observer: Option<(f64, f64)>) -> (u8, u64) {
+    let airborne_rank = match row[8].as_bool() {
+        Some(false) => 0,
+        None => 1,
+        Some(true) => 2,
+    };
+    let distance = observer
+        .zip(opensky_position(row))
+        .map(|(observer, position)| distance(observer, position))
+        .unwrap_or(f64::MAX);
+    (airborne_rank, distance.max(0.0).to_bits())
+}
+
+fn opensky_position(row: &Value) -> Option<(f64, f64)> {
+    row.get(6)
+        .and_then(Value::as_f64)
+        .zip(row.get(5).and_then(Value::as_f64))
+}
+
+fn distance((lat_a, lon_a): (f64, f64), (lat_b, lon_b): (f64, f64)) -> f64 {
+    let lat_a = lat_a.to_radians();
+    let lat_b = lat_b.to_radians();
+    let delta_lat = lat_b - lat_a;
+    let delta_lon = (lon_b - lon_a + 180.0).rem_euclid(360.0) - 180.0;
+    let delta_lon = delta_lon.to_radians();
+    let a = (delta_lat / 2.0).sin().powi(2)
+        + lat_a.cos() * lat_b.cos() * (delta_lon / 2.0).sin().powi(2);
+    6371.0 * 2.0 * a.sqrt().atan2((1.0 - a).max(0.0).sqrt())
+}
+
+fn opensky_point(row: &Value) -> Option<Point> {
+    let (lat, lon) = opensky_position(row)?;
+    let icao = row[0].as_str().unwrap_or("").trim();
+    let label = row[1]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(icao);
+    let speed_ms = row[9].as_f64();
+    Some(Point {
+        lat,
+        lon,
+        label: sanitize(label),
+        value: speed_ms.unwrap_or_default(),
+        aircraft: Some(std::sync::Arc::new(Aircraft {
+            icao: sanitize(icao),
+            country: sanitize(row[2].as_str().unwrap_or("")),
+            altitude_m: row[13].as_f64().or_else(|| row[7].as_f64()),
+            heading: row[10].as_f64(),
+            speed_ms,
+            on_ground: row[8].as_bool(),
+        })),
+        ..Point::default()
+    })
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vector_fixture() {
+        let snap = parse(r#"{"time":1700000000,"states":[["abc","TEST",null,null,null,-122.3,37.8,null,null,220.0],["def",null,null,null,null,null,null]]}"#).unwrap();
+        assert_eq!(snap.points.len(), 1);
+        assert_eq!(snap.points[0].lat, 37.8);
+    }
+
+    #[test]
+    fn blank_callsign_and_missing_speed_keep_identity_and_units() {
+        let snap=parse(r#"{"time":1,"states":[["42aa10","  ","France",null,null,2.3,48.8,9900,false,null,135,null,null,10075]]}"#).unwrap();
+        let p = &snap.points[0];
+        let a = p.aircraft.as_ref().unwrap();
+        assert_eq!(p.label, "42aa10");
+        assert_eq!(a.speed_ms, None);
+        assert_eq!(a.altitude_m, Some(10075.));
+        assert_eq!(a.heading, Some(135.));
+    }
+
+    #[test]
+    fn observer_priority_prefers_airborne_then_proximity() {
+        let raw = r#"{"time":1,"states":[
+            ["aaa","FAR AIR",null,null,null,0.0,0.0,null,false,200],
+            ["bbb","NEAR GROUND",null,null,null,-104.0,39.7,null,true,220],
+            ["ccc","NEAR AIR",null,null,null,-105.0,39.8,null,false,230]
+        ]}"#;
+        let snap = parse_with_observer(raw, Some((39.74, -104.99))).unwrap();
+        assert_eq!(snap.points[0].label, "NEAR AIR");
+        assert_eq!(snap.points[1].label, "FAR AIR");
+        assert_eq!(snap.points[2].label, "NEAR GROUND");
+    }
+
+    #[test]
+    fn adsb_fixture_converts_units_and_preserves_aircraft_details() {
+        let raw = r#"{"now":1700000000000,"ac":[{
+            "hex":"abc123","flight":"UAL123  ","r":"N123UA","t":"B738",
+            "lat":39.8,"lon":-104.8,"alt_baro":33000,"gs":450.0,"track":270.5
+        },{
+            "hex":"ground","flight":"GND","lat":39.7,"lon":-104.9,"alt_baro":"ground","gs":2.0
+        }]}"#;
+        let (points, observed) = parse_adsb(raw).unwrap();
+        assert_eq!(observed, 1700000000);
+        assert_eq!(points.len(), 2);
+        let first = &points[0];
+        let aircraft = first.aircraft.as_ref().unwrap();
+        assert_eq!(first.label, "UAL123");
+        assert_eq!(aircraft.icao, "abc123");
+        assert_eq!(aircraft.country, "N123UA B738");
+        assert!((aircraft.altitude_m.unwrap() - 10058.4).abs() < 0.01);
+        assert!((aircraft.speed_ms.unwrap() - 231.5).abs() < 0.1);
+        assert_eq!(aircraft.heading, Some(270.5));
+        assert_eq!(aircraft.on_ground, Some(false));
+        assert_eq!(points[1].aircraft.as_ref().unwrap().on_ground, Some(true));
+    }
+
+    #[test]
+    fn adsb_merge_deduplicates_transponder_ids() {
+        let raw = r#"{"now":1,"ac":[{"hex":"abc","flight":"ONE","lat":1.0,"lon":2.0}]}"#;
+        let (first, _) = parse_adsb(raw).unwrap();
+        let (second, _) = parse_adsb(raw).unwrap();
+        let mut points = first;
+        merge_points(&mut points, second);
+        assert_eq!(points.len(), 1);
+    }
+
+    #[test]
+    fn credential_change_invalidates_cached_token() {
+        invalidate_token(Some(("old-client", "old-secret")));
+        let lock = TOKEN.get_or_init(|| Mutex::new(None));
+        *lock.lock().unwrap() = Some(Token {
+            value: "cached".into(),
+            expires: crate::model::now() + 600,
+            identity: identity("old-client", "old-secret"),
+        });
+        let before = TOKEN_EPOCH.load(Ordering::Acquire);
+        invalidate_token(Some(("new-client", "new-secret")));
+        assert!(TOKEN_EPOCH.load(Ordering::Acquire) > before);
+        assert!(lock.lock().unwrap().is_none());
+    }
+}

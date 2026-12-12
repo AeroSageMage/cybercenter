@@ -1,0 +1,1375 @@
+mod gpu;
+mod reticle;
+
+use crate::{
+    holo::{
+        self,
+        braille::{self, BrailleGrid},
+        kitty, palette_hash, sig_hash,
+    },
+    model::{Point, Snapshot},
+    orbit::{EARTH_KM, Vec3, add, cross, direction, dot, scale},
+    scenes::{Kind, SceneState},
+    theme::{self, AMBER, BAR, CORAL, EDGE, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, row, write},
+    tracking::{DWELL, Tracking},
+};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Position, Rect},
+    style::Color,
+};
+use std::{f64::consts::TAU, sync::OnceLock};
+
+pub(super) struct Vertex {
+    pub(super) lat: f64,
+    pub(super) lon: f64,
+    pub(super) mercator_y: f64,
+    pub(super) xyz: Vec3,
+}
+pub(super) struct CoastRing {
+    pub(super) verts: Vec<Vertex>,
+    pub(super) center: Vec3,
+    pub(super) sin_rad: f64,
+}
+
+fn build_ring(verts: Vec<Vertex>) -> CoastRing {
+    let mut sum = [0.0; 3];
+    for v in &verts {
+        sum[0] += v.xyz[0];
+        sum[1] += v.xyz[1];
+        sum[2] += v.xyz[2];
+    }
+    let len = crate::orbit::norm(sum);
+    if len < 1e-6 {
+        return CoastRing {
+            verts,
+            center: [1.0, 0.0, 0.0],
+            sin_rad: 1.0,
+        };
+    }
+    let center = scale(sum, 1.0 / len);
+    let min_dot = verts
+        .iter()
+        .map(|v| dot(v.xyz, center))
+        .fold(1.0_f64, f64::min)
+        .clamp(-1.0, 1.0);
+    let sin_rad = if min_dot <= 0.0 {
+        1.0
+    } else {
+        (1.0 - min_dot * min_dot).sqrt()
+    };
+    CoastRing {
+        verts,
+        center,
+        sin_rad,
+    }
+}
+
+fn decimate_coasts(min_step_deg: f64) -> Vec<CoastRing> {
+    coasts()
+        .iter()
+        .filter(|ring| ring.verts.len() >= 4)
+        .map(|ring| {
+            let mut out = Vec::with_capacity(ring.verts.len() / 2 + 2);
+            let mut last: Option<&Vertex> = None;
+            for v in &ring.verts {
+                if last
+                    .is_none_or(|p| (v.lat - p.lat).abs() + (v.lon - p.lon).abs() >= min_step_deg)
+                {
+                    out.push(Vertex {
+                        lat: v.lat,
+                        lon: v.lon,
+                        mercator_y: v.mercator_y,
+                        xyz: v.xyz,
+                    });
+                    last = Some(v);
+                }
+            }
+            if let (Some(first), Some(end)) = (out.first(), out.last())
+                && (first.lat - end.lat).abs() + (first.lon - end.lon).abs() < 8.0
+            {
+                out.push(Vertex {
+                    lat: first.lat,
+                    lon: first.lon,
+                    mercator_y: first.mercator_y,
+                    xyz: first.xyz,
+                });
+            }
+            build_ring(out)
+        })
+        .collect()
+}
+
+fn coasts() -> &'static [CoastRing] {
+    static COASTS: OnceLock<Vec<CoastRing>> = OnceLock::new();
+    COASTS.get_or_init(|| {
+        include_str!("../assets/coastlines.txt")
+            .lines()
+            .map(|ring| {
+                let verts = ring
+                    .split_whitespace()
+                    .filter_map(|pair| {
+                        let (a, b) = pair.split_once(',')?;
+                        let lon = a.parse::<f64>().ok()? / 10.;
+                        let lat = b.parse::<f64>().ok()? / 10.;
+                        Some(Vertex {
+                            lat,
+                            lon,
+                            mercator_y: mercator_y(lat),
+                            xyz: direction(lat, lon),
+                        })
+                    })
+                    .collect();
+                build_ring(verts)
+            })
+            .collect()
+    })
+}
+
+pub(super) fn coasts_lod(sub_w: usize, zoom: f64) -> &'static [CoastRing] {
+    static FINE: OnceLock<Vec<CoastRing>> = OnceLock::new();
+    static MEDIUM: OnceLock<Vec<CoastRing>> = OnceLock::new();
+    static COARSE: OnceLock<Vec<CoastRing>> = OnceLock::new();
+    if sub_w < 160 && zoom < 1.6 {
+        COARSE.get_or_init(|| decimate_coasts(2.2))
+    } else if zoom <= 2.2 && sub_w < 600 {
+        MEDIUM.get_or_init(|| decimate_coasts(1.1))
+    } else if zoom <= 1.8 {
+        FINE.get_or_init(|| decimate_coasts(0.65))
+    } else {
+        coasts()
+    }
+}
+
+/// Exposes bounding-sphere culled coastline `Vec3` rings for `holo::geo` planetary globe.
+pub(crate) fn globe_coast_rings() -> &'static [(Vec3, f64, Vec<Vec3>)] {
+    static RINGS: OnceLock<Vec<(Vec3, f64, Vec<Vec3>)>> = OnceLock::new();
+    RINGS.get_or_init(|| {
+        decimate_coasts(0.85)
+            .into_iter()
+            .map(|r| {
+                let pts = r.verts.into_iter().map(|v| v.xyz).collect();
+                (r.center, r.sin_rad, pts)
+            })
+            .collect()
+    })
+}
+
+pub(crate) fn globe_graticule_rings() -> &'static [Vec<Vec3>] {
+    globe_graticules()
+}
+
+pub(super) struct AstroOverlayCache {
+    utc_min: u32,
+    kp_bucket: u8,
+    pub(super) term_ll: Vec<(f64, f64)>,
+    pub(super) term_xyz: Vec<Vec3>,
+    pub(super) aurora_ll: Vec<Vec<(f64, f64)>>,
+    pub(super) aurora_xyz: Vec<Vec<Vec3>>,
+}
+
+pub(super) fn with_astro_overlays<R>(
+    utc: u64,
+    kp: f64,
+    f: impl FnOnce(&AstroOverlayCache) -> R,
+) -> R {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Option<AstroOverlayCache>> = const { std::cell::RefCell::new(None) };
+    }
+    let utc_min = (utc / 60) as u32;
+    let kp_bucket = (kp.clamp(0.0, 9.0) * 2.0).round() as u8;
+    CACHE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let stale = borrow
+            .as_ref()
+            .is_none_or(|c| c.utc_min != utc_min || c.kp_bucket != kp_bucket);
+        if stale {
+            let term_ll = crate::astro::terminator_points(utc, 72);
+            let term_xyz = term_ll.iter().map(|&(la, lo)| direction(la, lo)).collect();
+            let aurora_ll = if kp > 0.1 {
+                crate::astro::aurora_ovals(kp, utc, 48).to_vec()
+            } else {
+                Vec::new()
+            };
+            let aurora_xyz = aurora_ll
+                .iter()
+                .map(|ring| ring.iter().map(|&(la, lo)| direction(la, lo)).collect())
+                .collect();
+            *borrow = Some(AstroOverlayCache {
+                utc_min,
+                kp_bucket,
+                term_ll,
+                term_xyz,
+                aurora_ll,
+                aurora_xyz,
+            });
+        }
+        f(borrow.as_ref().unwrap())
+    })
+}
+fn longitude(deg: f64) -> f64 {
+    (deg + 180.).rem_euclid(360.) - 180.
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Camera {
+    pub(super) lat: f64,
+    pub(super) lon: f64,
+    pub(super) zoom: f64,
+}
+fn camera(
+    points: &[Point],
+    i: usize,
+    tick: u64,
+    track: &Tracking,
+    locked: bool,
+    mercator: bool,
+) -> (Camera, f32) {
+    let target = &points[i];
+    let zoom = track.scale(tick, locked);
+    let elapsed = tick % DWELL;
+    if locked || tick < DWELL || elapsed >= 48 {
+        return (
+            Camera {
+                lat: target.lat,
+                lon: target.lon,
+                zoom,
+            },
+            1.0,
+        );
+    }
+    let previous = &points[(i + points.len() - 1) % points.len()];
+    let u = elapsed as f64 / 48.;
+    let t = u * u * (3. - 2. * u);
+    let lat = if mercator {
+        let y0 = mercator_y(previous.lat);
+        let y1 = mercator_y(target.lat);
+        (y0 + (y1 - y0) * t).sinh().atan().to_degrees()
+    } else {
+        previous.lat + (target.lat - previous.lat) * t
+    };
+    (
+        Camera {
+            lat,
+            lon: longitude(previous.lon + longitude(target.lon - previous.lon) * t),
+            zoom,
+        },
+        t as f32,
+    )
+}
+pub(super) fn globe_graticules() -> &'static [Vec<Vec3>] {
+    static GRAT: OnceLock<Vec<Vec<Vec3>>> = OnceLock::new();
+    GRAT.get_or_init(|| {
+        let mut rings = Vec::new();
+        for lat in [-60., -30., 0., 30., 60.] {
+            rings.push(
+                (-90..=90)
+                    .step_by(3)
+                    .map(|i| direction(lat, i as f64 * 2.))
+                    .collect(),
+            );
+        }
+        for k in 0..12 {
+            rings.push(
+                (-45..=45)
+                    .step_by(3)
+                    .map(|i| direction(i as f64 * 2., k as f64 * 30.))
+                    .collect(),
+            );
+        }
+        rings
+    })
+}
+
+pub(super) struct Globe {
+    pub(super) east: Vec3,
+    pub(super) north: Vec3,
+    pub(super) front: Vec3,
+    pub(super) center: (f64, f64),
+    pub(super) radius: f64,
+}
+impl Globe {
+    pub(super) fn new_dims(width: f64, height: f64, camera: Camera) -> Self {
+        let lat = (camera.lat + 8. / camera.zoom).clamp(-89., 89.);
+        let lon = camera.lon - 22. / camera.zoom;
+        let front = direction(lat, lon);
+        let east = direction(0., lon + 90.);
+        Self {
+            east,
+            north: cross(front, east),
+            front,
+            center: (width / 2., height / 2.),
+            radius: width.min(height).max(1.) * 0.365 * camera.zoom,
+        }
+    }
+    fn new(grid: &BrailleGrid, camera: Camera) -> Self {
+        Self::new_dims(grid.width(), grid.height(), camera)
+    }
+    pub(super) fn focus(&mut self, position: Vec3) {
+        self.center.0 -= dot(position, self.east) * self.radius;
+        self.center.1 += dot(position, self.north) * self.radius;
+    }
+    pub(super) fn project(&self, v: Vec3) -> Option<(f64, f64)> {
+        let x = dot(v, self.east);
+        let y = dot(v, self.north);
+        if dot(v, self.front) < 0. && x * x + y * y <= 1.000001 {
+            return None;
+        }
+        Some((
+            self.center.0 + x * self.radius,
+            self.center.1 - y * self.radius,
+        ))
+    }
+    fn path(
+        &self,
+        grid: &mut BrailleGrid,
+        points: impl Iterator<Item = Vec3>,
+        color: Color,
+        priority: u8,
+    ) {
+        let mut prev: Option<(f64, f64)> = None;
+        for v in points {
+            let Some(p) = self.project(v) else {
+                prev = None;
+                continue;
+            };
+            if let Some(a) = prev {
+                if (p.0 - a.0).abs() + (p.1 - a.1).abs() < 1.2 {
+                    continue;
+                }
+                grid.line(a, p, color, priority);
+            }
+            prev = Some(p);
+        }
+    }
+    fn earth(&self, grid: &mut BrailleGrid, utc: Option<u64>, kp: f64) {
+        grid.ring(self.center, self.radius, TEAL, 2);
+        for ring in globe_graticules() {
+            self.path(grid, ring.iter().copied(), GRID, 0);
+        }
+        let rings = coasts_lod(
+            grid.width() as usize,
+            self.radius / grid.width().min(grid.height()).max(1.) / 0.365,
+        );
+        for ring in rings {
+            if dot(ring.center, self.front) < -ring.sin_rad - 0.02 {
+                continue;
+            }
+            self.path(grid, ring.verts.iter().map(|v| v.xyz), TEAL, 2);
+        }
+        if let Some(clock) = utc {
+            self.overlays(grid, clock, kp);
+        }
+    }
+
+    fn overlays(&self, grid: &mut BrailleGrid, utc: u64, kp: f64) {
+        with_astro_overlays(utc, kp, |ov| {
+            self.path(grid, ov.term_xyz.iter().copied(), EDGE, 1);
+            if !ov.aurora_xyz.is_empty() {
+                let color = if kp >= 5.0 { CORAL } else { MINT };
+                for ring in &ov.aurora_xyz {
+                    self.path(grid, ring.iter().copied(), color, 3);
+                }
+            }
+        });
+    }
+
+    fn orbit(&self, grid: &mut BrailleGrid, point: &Point, selected: bool) {
+        let Some(o) = &point.orbit else {
+            return;
+        };
+        let u = direction(point.lat, point.lon);
+        let v = cross(o.normal, u);
+        let (ink, pri) = if selected { (AMBER, 4) } else { (EDGE, 1) };
+        let curve = (0..=120).map(|j| {
+            let (s, c) = (TAU * j as f64 / 120.).sin_cos();
+            let d = add(scale(u, c), scale(v, s));
+            scale(
+                d,
+                o.semilatus_km / (EARTH_KM * (1. + dot(o.eccentricity, d))),
+            )
+        });
+        self.path(grid, curve, ink, pri);
+    }
+}
+#[cfg(test)]
+fn orbital(grid: &mut BrailleGrid, points: &[Point], i: usize, c: Camera) -> Option<Position> {
+    let globe = make_globe(grid, points, i, c);
+    globe.earth(grid, None, 0.0);
+    orbital_overlays(grid, &globe, points, i)
+}
+
+fn make_globe(grid: &BrailleGrid, points: &[Point], i: usize, c: Camera) -> Globe {
+    let mut globe = Globe::new(grid, c);
+    if let Some(o) = &points[i].orbit {
+        let apogee = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
+        globe.radius /= (apogee / (1.15 * EARTH_KM)).max(1.);
+    }
+    globe.focus(scale(
+        direction(c.lat, c.lon),
+        1. + points[i].value / EARTH_KM,
+    ));
+    globe
+}
+
+fn orbital_overlays(
+    grid: &mut BrailleGrid,
+    globe: &Globe,
+    points: &[Point],
+    i: usize,
+) -> Option<Position> {
+    if grid.height() > 32. {
+        for j in 1..points.len().min(3) {
+            globe.orbit(grid, &points[(i + j) % points.len()], false);
+        }
+    }
+    globe.orbit(grid, &points[i], true);
+    let project =
+        |p: &Point| globe.project(scale(direction(p.lat, p.lon), 1. + p.value / EARTH_KM));
+    for p in points {
+        if let Some((x, y)) = project(p) {
+            grid.dot(x, y, MINT, 4);
+        }
+    }
+    project(&points[i]).and_then(|xy| grid.cell_at(xy))
+}
+fn mercator_y(lat: f64) -> f64 {
+    lat.clamp(-89.9, 89.9).to_radians().tan().asinh()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Projection {
+    Geographic,
+    #[cfg(test)]
+    Mercator,
+}
+impl Projection {
+    fn northing(self, lat: f64) -> f64 {
+        match self {
+            Self::Geographic => lat,
+            #[cfg(test)]
+            Self::Mercator => mercator_y(lat),
+        }
+    }
+}
+pub(super) struct World {
+    pub(super) projection: Projection,
+    pub(super) lon: f64,
+    pub(super) northing: f64,
+    pub(super) sx: f64,
+    pub(super) sy: f64,
+    pub(super) w: f64,
+    pub(super) h: f64,
+}
+impl World {
+    pub(super) fn new_dims(width: f64, height: f64, c: Camera, projection: Projection) -> Self {
+        let zoom = c.zoom;
+        let h = (height - 1.).max(1.);
+        let w = (width - 1.).max(1.);
+        let span_y = match projection {
+            Projection::Geographic => 180.,
+            #[cfg(test)]
+            Projection::Mercator => TAU,
+        };
+        Self {
+            projection,
+            lon: c.lon,
+            northing: projection.northing(c.lat),
+            sx: w * zoom / 360.,
+            sy: h * zoom / span_y,
+            w,
+            h,
+        }
+    }
+    #[cfg(test)]
+    fn new(grid: &BrailleGrid, c: Camera, projection: Projection) -> Self {
+        Self::new_dims(grid.width(), grid.height(), c, projection)
+    }
+    pub(super) fn xy(&self, lat: f64, lon: f64) -> (f64, f64) {
+        self.project(self.projection.northing(lat), lon)
+    }
+    pub(super) fn project(&self, northing: f64, lon: f64) -> (f64, f64) {
+        (
+            self.w / 2. + longitude(lon - self.lon) * self.sx,
+            self.h / 2. - (northing - self.northing) * self.sy,
+        )
+    }
+    fn base(&self, grid: &mut BrailleGrid) {
+        for lon in (-180..180).step_by(30) {
+            let (x, _) = self.xy(0., lon as f64);
+            grid.grid_vline(x, GRID, 4);
+        }
+        for lat in (-60..=60).step_by(30) {
+            let (_, y) = self.xy(lat as f64, 0.);
+            grid.grid_hline(y, GRID, 4);
+        }
+        let zoom = (self.sx * 360. / self.w.max(1.)).max(0.1);
+        let rings = coasts_lod(grid.width() as usize, zoom);
+        let seam = self.sx * 180.;
+        for ring in rings {
+            let mut prev: Option<(f64, f64)> = None;
+            for v in &ring.verts {
+                let northing = match self.projection {
+                    Projection::Geographic => v.lat,
+                    #[cfg(test)]
+                    Projection::Mercator => v.mercator_y,
+                };
+                let p = self.project(northing, v.lon);
+                if let Some(a) = prev {
+                    let dx = (p.0 - a.0).abs();
+                    if dx >= seam {
+                        prev = Some(p);
+                        continue;
+                    }
+                    if dx + (p.1 - a.1).abs() < 1.2 {
+                        continue;
+                    }
+                    grid.line(a, p, TEAL, 2);
+                }
+                prev = Some(p);
+            }
+        }
+    }
+}
+#[cfg(test)]
+fn air(grid: &mut BrailleGrid, points: &[Point], i: usize, c: Camera) -> Option<Position> {
+    let world = World::new(grid, c, Projection::Mercator);
+    world.base(grid);
+    air_overlays(grid, &world, points, i)
+}
+
+#[cfg(test)]
+fn air_overlays(
+    grid: &mut BrailleGrid,
+    world: &World,
+    points: &[Point],
+    i: usize,
+) -> Option<Position> {
+    for p in points {
+        let (x, y) = world.xy(p.lat, p.lon);
+        grid.dot(x, y, MUTED, 3);
+    }
+    let p = &points[i];
+    let xy = world.xy(p.lat, p.lon);
+    let anchor = grid.cell_at(xy)?;
+    if let Some(deg) = p.aircraft.as_deref().and_then(|a| a.heading) {
+        let (s, c) = deg.to_radians().sin_cos();
+        let length = (grid.height() / 3.).clamp(6., 15.);
+        grid.line(xy, (xy.0 + s * length, xy.1 - c * length), AMBER, 4);
+    }
+    Some(anchor)
+}
+
+pub(crate) fn render(buf: &mut Buffer, r: Rect, kind: Kind, state: &SceneState, s: &Snapshot) {
+    let track = state.tracking.cloned().unwrap_or_default();
+    let (i, locked) = track.selection(s, state.tick);
+    let Some(p) = s.points.get(i) else {
+        write(buf, r, "No matching objects in response", fg(MUTED));
+        return;
+    };
+    let orbital_view = kind == Kind::Satellites;
+    let use_mercator_slew =
+        !orbital_view && state.air_projection == crate::map_proj::AirProjection::Mercator;
+    let (camera, slew) = camera(&s.points, i, state.tick, &track, locked, use_mercator_slew);
+    header(buf, r, kind, i, s.points.len(), locked, camera.zoom);
+    let show_proj_tabs = !orbital_view && r.width >= 34 && r.height >= 10;
+    if show_proj_tabs {
+        crate::map_proj::draw_tabs(buf, row(r, 1), state.air_projection, state.ascii);
+    }
+    let top_rows = 1 + u16::from(show_proj_tabs);
+    let side = r.width >= 90 && r.height >= 12;
+    let hint = r.width >= 38 && r.height >= 10;
+    let bottom = if side { 0 } else { 2 };
+    let body = Rect::new(
+        r.x,
+        r.y + top_rows,
+        r.width,
+        r.height.saturating_sub(top_rows + bottom + u16::from(hint)),
+    );
+    let abridged = orbital_view && !side && body.width >= 34 && body.height >= 6;
+    let side_w = if side {
+        if orbital_view && body.width >= 96 {
+            32
+        } else {
+            30
+        }
+    } else if abridged {
+        ((u32::from(body.width) * 38) / 100).clamp(14, 19) as u16
+    } else {
+        0
+    };
+    let map = Rect {
+        width: body.width.saturating_sub(side_w),
+        ..body
+    };
+    draw_map_plot(buf, map, orbital_view, state, &s.points, i, camera, slew);
+    if side {
+        let side_r = Rect::new(
+            map.right() + 1,
+            body.y,
+            side_w.saturating_sub(1),
+            body.height,
+        );
+        if orbital_view {
+            crate::sat_card::render(buf, side_r, p, state);
+        } else {
+            details(buf, side_r, p, kind);
+        }
+    } else {
+        if abridged {
+            let abr_r = Rect::new(
+                map.right() + 1,
+                body.y,
+                side_w.saturating_sub(1),
+                body.height,
+            );
+            crate::sat_card::render_abridged(buf, abr_r, p, state);
+        }
+        let comp_r = Rect::new(
+            r.x,
+            body.bottom(),
+            r.width,
+            bottom.min(r.height.saturating_sub(top_rows)),
+        );
+        compact(buf, comp_r, p, kind);
+    }
+    if hint {
+        draw_map_hint(buf, r, orbital_view, state.ascii);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_map_plot(
+    buf: &mut Buffer,
+    map: Rect,
+    orbital_view: bool,
+    state: &SceneState,
+    points: &[Point],
+    i: usize,
+    camera: Camera,
+    slew: f32,
+) {
+    if map.is_empty() {
+        return;
+    }
+    let kp = state.signals.map_or(0.0, |sig| f64::from(sig.space.kp));
+    let p = &points[i];
+    let sig = sig_hash(&[
+        if orbital_view { 301 } else { 302 },
+        if orbital_view {
+            0
+        } else {
+            u64::from(state.air_projection.index())
+        },
+        i as u64,
+        (camera.lat * 10000.0).round() as i64 as u64,
+        (camera.lon * 10000.0).round() as i64 as u64,
+        (camera.zoom * 10000.0).round() as u64,
+        (p.lat * 10000.0).round() as i64 as u64,
+        (p.lon * 10000.0).round() as i64 as u64,
+        (slew * 1000.0).round() as u64,
+        state.clock / 60,
+        palette_hash(theme::pal()) as u64,
+    ]);
+    let gpu_drawn = kitty::render_panel_raw(map, sig, |fb| {
+        if orbital_view {
+            gpu::render_orbital_gpu(fb, points, i, camera, state.clock, kp, slew);
+        } else {
+            gpu::render_air_gpu(
+                fb,
+                points,
+                i,
+                camera,
+                state.air_projection,
+                state.clock,
+                kp,
+                slew,
+            );
+        }
+    });
+    if gpu_drawn {
+        holo::register_rect(map);
+        if slew >= 0.98
+            && let Some(anchor) =
+                compute_anchor_only(map, orbital_view, state.air_projection, points, i, camera)
+        {
+            reticle::draw_label_only(buf, map, anchor, p);
+        }
+        return;
+    }
+    let target = braille::with_braille(map, buf, state.ascii, state.reduced_color, |grid| {
+        if orbital_view {
+            let globe = make_globe(grid, points, i, camera);
+            let utc_opt = (!state.reduced_color).then_some(state.clock);
+            globe.earth(grid, utc_opt, kp);
+            orbital_overlays(grid, &globe, points, i)
+        } else {
+            let proj = crate::map_proj::AirProj::new(
+                grid.width(),
+                grid.height(),
+                camera.lat,
+                camera.lon,
+                camera.zoom,
+                state.air_projection,
+            );
+            draw_air_braille(
+                grid,
+                &proj,
+                camera.zoom,
+                state.clock,
+                kp,
+                state.reduced_color,
+            );
+            air_proj_overlays(grid, &proj, points, i)
+        }
+    });
+    if let Some(anchor) = target {
+        reticle::draw(buf, map, anchor, p, state.ascii);
+    }
+}
+
+fn draw_air_braille(
+    grid: &mut BrailleGrid,
+    proj: &crate::map_proj::AirProj,
+    zoom: f64,
+    utc: u64,
+    kp: f64,
+    reduced: bool,
+) {
+    proj.draw_frame_braille(grid);
+    for ring in coasts_lod(grid.width() as usize, zoom) {
+        if !proj.is_hemisphere_visible(ring.center, ring.sin_rad) {
+            continue;
+        }
+        let mut prev: Option<((f64, f64), f64)> = None;
+        for v in &ring.verts {
+            let Some(p) = proj.project_vertex(v.lat, v.lon, v.mercator_y, v.xyz) else {
+                prev = None;
+                continue;
+            };
+            if let Some((a, prev_lon)) = prev {
+                if proj.crosses_seam(prev_lon, v.lon) || proj.seam_jump(a, p) {
+                    prev = Some((p, v.lon));
+                    continue;
+                }
+                if (p.0 - a.0).abs() + (p.1 - a.1).abs() < 1.2 {
+                    continue;
+                }
+                grid.line(a, p, TEAL, 2);
+            }
+            prev = Some((p, v.lon));
+        }
+    }
+    if !reduced {
+        with_astro_overlays(utc, kp, |ov| {
+            draw_proj_poly_braille(grid, proj, &ov.term_ll, EDGE, 1);
+            let color = if kp >= 5.0 { CORAL } else { MINT };
+            for ring in &ov.aurora_ll {
+                draw_proj_poly_braille(grid, proj, ring, color, 3);
+            }
+        });
+    }
+}
+
+fn draw_proj_poly_braille(
+    grid: &mut BrailleGrid,
+    proj: &crate::map_proj::AirProj,
+    coords: &[(f64, f64)],
+    color: Color,
+    priority: u8,
+) {
+    let mut prev: Option<((f64, f64), f64)> = None;
+    for &(lat, lon) in coords {
+        let Some(p) = proj.project(lat.clamp(-85.0, 85.0), lon) else {
+            prev = None;
+            continue;
+        };
+        if let Some((a, prev_lon)) = prev
+            && !proj.crosses_seam(prev_lon, lon)
+            && !proj.seam_jump(a, p)
+        {
+            grid.line(a, p, color, priority);
+        }
+        prev = Some((p, lon));
+    }
+}
+
+fn air_proj_overlays(
+    grid: &mut BrailleGrid,
+    proj: &crate::map_proj::AirProj,
+    points: &[Point],
+    i: usize,
+) -> Option<Position> {
+    for p in points {
+        if let Some((x, y)) = proj.project(p.lat, p.lon) {
+            grid.dot(x, y, MUTED, 3);
+        }
+    }
+    let p = &points[i];
+    let xy = proj.project(p.lat, p.lon)?;
+    let anchor = grid.cell_at(xy)?;
+    if let Some(deg) = p.aircraft.as_deref().and_then(|a| a.heading) {
+        let (s, c) = deg.to_radians().sin_cos();
+        let length = (grid.height() / 3.).clamp(6., 15.);
+        grid.line(xy, (xy.0 + s * length, xy.1 - c * length), AMBER, 4);
+    }
+    Some(anchor)
+}
+
+fn compute_anchor_only(
+    map: Rect,
+    orbital_view: bool,
+    air_proj: crate::map_proj::AirProjection,
+    points: &[Point],
+    i: usize,
+    camera: Camera,
+) -> Option<Position> {
+    let w = f64::from(map.width) * 2.0;
+    let h = f64::from(map.height) * 4.0;
+    let xy = if orbital_view {
+        let mut globe = Globe::new_dims(w, h, camera);
+        if let Some(o) = &points[i].orbit {
+            let apogee = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
+            globe.radius /= (apogee / (1.15 * EARTH_KM)).max(1.);
+        }
+        globe.focus(scale(
+            direction(camera.lat, camera.lon),
+            1. + points[i].value / EARTH_KM,
+        ));
+        globe.project(scale(
+            direction(points[i].lat, points[i].lon),
+            1. + points[i].value / EARTH_KM,
+        ))?
+    } else {
+        let proj =
+            crate::map_proj::AirProj::new(w, h, camera.lat, camera.lon, camera.zoom, air_proj);
+        proj.project(points[i].lat, points[i].lon)?
+    };
+    let (rx, ry) = (xy.0.round(), xy.1.round());
+    if !(0.0..w).contains(&rx) || !(0.0..h).contains(&ry) {
+        return None;
+    }
+    Some(Position::new(
+        map.x + (rx as u16) / 2,
+        map.y + (ry as u16) / 4,
+    ))
+}
+
+fn draw_map_hint(buf: &mut Buffer, r: Rect, orbital_view: bool, ascii: bool) {
+    let arrows = if ascii { "</>" } else { "←/→" };
+    let guide = if r.width >= 58 {
+        if orbital_view {
+            format!("{arrows} Target   +/- Zoom   V Radar/List   T Tour")
+        } else {
+            format!("{arrows} Target   +/- Zoom   M Proj   V List   T Tour")
+        }
+    } else if orbital_view {
+        format!("{arrows} Pick  +/- Zoom  V View  T Tour")
+    } else {
+        format!("{arrows} Pick  +/-  M Proj  V List  T Tour")
+    };
+    write(buf, row(r, r.height - 1), &guide, fg(MUTED));
+}
+pub(crate) struct ThreatTrajectory {
+    pub code: String,
+    pub count: usize,
+    pub phase: f64,
+    pub status: &'static str,
+}
+
+pub(crate) fn aspect_locked_map_rect(area: Rect) -> Rect {
+    if area.width < 8 || area.height < 4 {
+        return area;
+    }
+    let max_w = ((f64::from(area.height) * 4.2).round() as u16).max(8);
+    let max_h = ((f64::from(area.width) / 3.6).ceil() as u16).max(4);
+    let w = area.width.min(max_w);
+    let h = area.height.min(max_h);
+    Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    )
+}
+
+pub(crate) fn threat_attack_map(
+    buf: &mut Buffer,
+    area: Rect,
+    countries: &std::collections::BTreeMap<String, usize>,
+    host: (&str, f64, f64),
+    tick: u64,
+    ascii: bool,
+) -> Vec<ThreatTrajectory> {
+    if area.is_empty() {
+        return Vec::new();
+    }
+    let map_rect = aspect_locked_map_rect(area);
+    let cam = Camera {
+        lat: 10.0,
+        lon: 0.0,
+        zoom: 1.0,
+    };
+    let origins = sorted_origins(countries);
+    let sig = sig_hash(&[
+        303,
+        tick,
+        origins.len() as u64,
+        (host.1 * 100.0).round() as i64 as u64,
+        (host.2 * 100.0).round() as i64 as u64,
+        palette_hash(theme::pal()) as u64,
+    ]);
+    let gpu_drawn = kitty::render_panel_raw(map_rect, sig, |fb| {
+        gpu::render_threats_gpu(fb, &origins, (host.1, host.2), tick);
+    });
+    let vw = f64::from(map_rect.width) * 2.0;
+    let vh = f64::from(map_rect.height) * 4.0;
+    let world = World::new_dims(vw, vh, cam, Projection::Geographic);
+    let host_xy = world.xy(host.1, host.2);
+    let mut trajectories = Vec::with_capacity(origins.len());
+    let mut warheads = Vec::new();
+    let mut origin_pins = Vec::new();
+    for (idx, (code, count, lat, lon)) in origins.iter().enumerate() {
+        let (olat, olon) = separate_origin(*lat, *lon, host.1, host.2);
+        let start = world.xy(olat, olon);
+        let phase = (tick as f64 * 0.015 + idx as f64 * 0.27) % 1.24;
+        if phase <= 1.0 {
+            warheads.push(icbm_point(start, host_xy, phase, vh));
+        }
+        origin_pins.push((start, code.clone()));
+        trajectories.push(ThreatTrajectory {
+            code: code.clone(),
+            count: *count,
+            phase: phase.min(1.0),
+            status: icbm_status(phase),
+        });
+    }
+    if gpu_drawn {
+        holo::register_rect(map_rect);
+        stamp_threat_labels_gpu(buf, map_rect, host_xy, host.0, &origin_pins);
+    } else {
+        braille::with_braille(map_rect, buf, ascii, holo::reduced_color_flag(), |grid| {
+            world.base(grid);
+            for (idx, (start, _)) in origin_pins.iter().enumerate() {
+                let phase = (tick as f64 * 0.015 + idx as f64 * 0.27) % 1.24;
+                draw_icbm_arc_braille(grid, *start, host_xy, phase);
+            }
+            grid.ring(host_xy, 3.0, MINT, 3);
+        });
+        stamp_threat_markers(
+            buf,
+            map_rect,
+            host_xy,
+            host.0,
+            &origin_pins,
+            &warheads,
+            ascii,
+        );
+    }
+    trajectories
+}
+
+fn sorted_origins(
+    countries: &std::collections::BTreeMap<String, usize>,
+) -> Vec<(String, usize, f64, f64)> {
+    let mut list: Vec<_> = countries
+        .iter()
+        .filter_map(|(code, &count)| {
+            let (lat, lon) = country_position(code)?;
+            Some((code.clone(), count, lat, lon))
+        })
+        .collect();
+    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    list.truncate(12);
+    list
+}
+
+pub(super) fn separate_origin(lat: f64, lon: f64, hlat: f64, hlon: f64) -> (f64, f64) {
+    if (lat - hlat).hypot(longitude(lon - hlon)) < 10.0 {
+        ((lat + 8.0).clamp(-70.0, 75.0), longitude(lon + 22.0))
+    } else {
+        (lat, lon)
+    }
+}
+
+pub(super) fn icbm_point(a: (f64, f64), b: (f64, f64), t: f64, max_h: f64) -> (f64, f64) {
+    let dist = (b.0 - a.0).hypot(b.1 - a.1);
+    let mid_y = 0.5 * (a.1 + b.1);
+    let headroom = (mid_y - max_h * 0.04).max(4.0);
+    let max_lift = (max_h * 0.42).min(headroom).max(1.0);
+    let lift = (dist * 0.30).clamp(max_lift.min(6.0), max_lift);
+    let x = a.0 + (b.0 - a.0) * t;
+    let y = a.1 + (b.1 - a.1) * t - 4.0 * lift * t * (1.0 - t);
+    (x, y)
+}
+
+fn icbm_status(phase: f64) -> &'static str {
+    if phase >= 0.92 {
+        "IMPACT!"
+    } else if phase >= 0.65 {
+        "TERMINAL"
+    } else if phase >= 0.28 {
+        "APOGEE"
+    } else {
+        "BOOST"
+    }
+}
+
+fn draw_icbm_arc_braille(
+    grid: &mut BrailleGrid,
+    start: (f64, f64),
+    target: (f64, f64),
+    phase: f64,
+) {
+    let steps = 28usize;
+    let h = grid.height();
+    for step in (0..=steps).step_by(2) {
+        let p = icbm_point(start, target, step as f64 / steps as f64, h);
+        grid.dot(p.0, p.1, EDGE, 1);
+    }
+    let head = phase.min(1.0);
+    let mut prev = start;
+    for step in 1..=steps {
+        let t = step as f64 / steps as f64;
+        if t > head {
+            break;
+        }
+        let next = icbm_point(start, target, t, h);
+        let age = head - t;
+        let (ink, pri) = if age < 0.14 {
+            (AMBER, 4)
+        } else if age < 0.42 {
+            (CORAL, 3)
+        } else {
+            (EDGE, 2)
+        };
+        grid.line(prev, next, ink, pri);
+        prev = next;
+    }
+    if phase > 0.90 {
+        let ring_r = 2.0 + ((phase - 0.90) / 0.34).clamp(0.0, 1.0) * 8.0;
+        grid.ring(target, ring_r, if phase < 1.06 { CORAL } else { AMBER }, 4);
+    }
+}
+
+fn plot_to_cell(r: Rect, xy: (f64, f64)) -> Option<(u16, u16)> {
+    let (x, y) = xy;
+    if r.is_empty()
+        || !(0.0..2.0 * f64::from(r.width)).contains(&x)
+        || !(0.0..4.0 * f64::from(r.height)).contains(&y)
+    {
+        return None;
+    }
+    Some((r.x + (x as u16) / 2, r.y + (y as u16) / 4))
+}
+
+fn stamp_threat_labels_gpu(
+    buf: &mut Buffer,
+    r: Rect,
+    host_xy: (f64, f64),
+    host_name: &str,
+    origins: &[((f64, f64), String)],
+) {
+    let pal = theme::pal();
+    for (xy, code) in origins {
+        if let Some((cx, cy)) = plot_to_cell(r, *xy)
+            && r.width >= 50
+            && cx + 3 < r.right()
+        {
+            write(buf, Rect::new(cx + 1, cy, 3, 1), code, fg(pal.muted));
+        }
+    }
+    if let Some((hx, hy)) = plot_to_cell(r, host_xy)
+        && r.width >= 44
+        && hx + 3 < r.right()
+    {
+        let tag = format!("HOST {}", host_name.chars().take(18).collect::<String>());
+        let w = (tag.len() as u16).min(r.right().saturating_sub(hx + 3));
+        write(buf, Rect::new(hx + 3, hy, w, 1), &tag, bold(pal.primary));
+    }
+}
+
+fn stamp_threat_markers(
+    buf: &mut Buffer,
+    r: Rect,
+    host_xy: (f64, f64),
+    host_name: &str,
+    origins: &[((f64, f64), String)],
+    warheads: &[(f64, f64)],
+    ascii: bool,
+) {
+    stamp_threat_origins(buf, r, origins, ascii);
+    stamp_threat_warheads(buf, r, warheads, ascii);
+    stamp_threat_host(buf, r, host_xy, host_name, ascii);
+}
+
+fn stamp_threat_origins(buf: &mut Buffer, r: Rect, origins: &[((f64, f64), String)], ascii: bool) {
+    let glyph = if ascii { '^' } else { '▲' };
+    let pal = theme::pal();
+    for (xy, code) in origins {
+        let Some((cx, cy)) = plot_to_cell(r, *xy) else {
+            continue;
+        };
+        buf[(cx, cy)].set_char(glyph).set_style(bold(pal.alert));
+        if r.width >= 50 && cx + 3 < r.right() {
+            write(buf, Rect::new(cx + 1, cy, 3, 1), code, fg(pal.muted));
+        }
+    }
+}
+
+fn stamp_threat_warheads(buf: &mut Buffer, r: Rect, warheads: &[(f64, f64)], ascii: bool) {
+    let glyph = if ascii { '*' } else { '◆' };
+    let warn = theme::pal().warn;
+    for &xy in warheads {
+        if let Some((cx, cy)) = plot_to_cell(r, xy) {
+            buf[(cx, cy)].set_char(glyph).set_style(bold(warn));
+        }
+    }
+}
+
+fn stamp_threat_host(buf: &mut Buffer, r: Rect, host_xy: (f64, f64), host_name: &str, ascii: bool) {
+    let Some((hx, hy)) = plot_to_cell(r, host_xy) else {
+        return;
+    };
+    let primary = theme::pal().primary;
+    buf[(hx, hy)]
+        .set_char(if ascii { '+' } else { '⊕' })
+        .set_style(bold(primary));
+    let tag = format!(" HOST {}", host_name.chars().take(18).collect::<String>());
+    if r.width >= 44 && hx + 1 < r.right() {
+        let w = (tag.len() as u16).min(r.right().saturating_sub(hx + 1));
+        write(buf, Rect::new(hx + 1, hy, w, 1), &tag, bold(primary));
+    }
+}
+
+fn header(buf: &mut Buffer, r: Rect, kind: Kind, i: usize, total: usize, locked: bool, zoom: f64) {
+    let orbital_view = kind == Kind::Satellites;
+    let name = if orbital_view {
+        "ORBITAL VIEW"
+    } else {
+        "WORLD AIRSPACE"
+    };
+    let mode = if locked { "LOCK" } else { "TOUR" };
+    let line = theme::row(r, 0);
+    let status = format!("{mode}  {:.1}x ", zoom);
+    theme::fill(buf, line, BAR);
+    write(
+        buf,
+        line,
+        &format!(" {name}   {}/{}", i + 1, total),
+        bold(TEAL),
+    );
+    if r.width >= 37 {
+        theme::right(buf, line, &status, fg(TEXT));
+    }
+}
+fn compact(buf: &mut Buffer, r: Rect, p: &Point, kind: Kind) {
+    let value = if kind == Kind::Satellites {
+        format!("ALT {:.1} km", p.value)
+    } else {
+        format!("{} m/s", speed(p))
+    };
+    let w = r.width.saturating_sub(value.len() as u16 + 2);
+    theme::ellipsize(
+        buf,
+        Rect {
+            width: w,
+            ..row(r, 0)
+        },
+        &p.label,
+        bold(AMBER),
+    );
+    theme::right(buf, row(r, 0), &value, fg(TEXT));
+    let second = if let Some(o) = &p.orbit {
+        format!(
+            "#{}   {:.1} min   {:.1}° inc",
+            o.norad,
+            o.period_min,
+            o.normal[2].clamp(-1., 1.).acos().to_degrees()
+        )
+    } else {
+        let coord = format!("{:+.2}°   {:+.2}°", p.lat, p.lon);
+        if let Some(a) = &p.aircraft
+            && r.width >= 45
+        {
+            format!(
+                "{coord}   ALT {} m   HDG {}°",
+                number(a.altitude_m, 0),
+                number(a.heading, 0)
+            )
+        } else {
+            coord
+        }
+    };
+    write(buf, row(r, 1), &second, fg(MUTED));
+}
+pub(crate) fn speed(p: &Point) -> String {
+    match &p.aircraft {
+        Some(a) => number(a.speed_ms, 1),
+        None => format!("{:.1}", p.value),
+    }
+}
+pub(crate) fn number(value: Option<f64>, digits: usize) -> String {
+    value
+        .map(|v| format!("{v:.digits$}"))
+        .unwrap_or_else(|| "—".into())
+}
+fn details(buf: &mut Buffer, r: Rect, p: &Point, kind: Kind) {
+    write(buf, row(r, 1), "TRACKED OBJECT", fg(MUTED));
+    theme::ellipsize(buf, row(r, 2), &p.label, bold(AMBER));
+    let mut pairs = vec![
+        ("Latitude", format!("{:+.2}°", p.lat)),
+        ("Longitude", format!("{:+.2}°", p.lon)),
+    ];
+    if kind == Kind::Satellites {
+        pairs.push(("Altitude", format!("{:.1} km", p.value)));
+        if let Some(o) = &p.orbit {
+            pairs.extend([
+                ("NORAD", o.norad.to_string()),
+                (
+                    "Inclination",
+                    format!("{:.1}°", o.normal[2].clamp(-1., 1.).acos().to_degrees()),
+                ),
+                ("Period", format!("{:.1} min", o.period_min)),
+                ("Path", "Osculating orbit".into()),
+            ]);
+        } else {
+            pairs.push(("Path", "Unavailable".into()));
+        }
+    } else {
+        pairs.push(("Speed", format!("{} m/s", speed(p))));
+        if let Some(a) = &p.aircraft {
+            pairs.extend([
+                ("ICAO24", a.icao.to_uppercase()),
+                ("Altitude", format!("{} m", number(a.altitude_m, 0))),
+                ("Heading", format!("{}°", number(a.heading, 0))),
+                ("Origin", a.country.clone()),
+                (
+                    "State",
+                    match a.on_ground {
+                        Some(true) => "On ground",
+                        Some(false) => "Airborne",
+                        None => "Unknown",
+                    }
+                    .into(),
+                ),
+            ]);
+        }
+    }
+    let stride = if r.height >= 21 { 2 } else { 1 };
+    for (j, (label, value)) in pairs.iter().enumerate() {
+        let line = row(r, 4 + j as u16 * stride);
+        write(buf, line, label, fg(MUTED));
+        theme::right(buf, line, value, fg(TEXT));
+    }
+}
+
+pub(crate) fn country_position(country: &str) -> Option<(f64, f64)> {
+    static POSITIONS: OnceLock<std::collections::BTreeMap<&str, (f64, f64)>> = OnceLock::new();
+    POSITIONS
+        .get_or_init(|| {
+            include_str!("../assets/countries.txt")
+                .lines()
+                .filter_map(|line| {
+                    let mut fields = line.split_ascii_whitespace();
+                    Some((
+                        fields.next()?,
+                        (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?),
+                    ))
+                })
+                .collect()
+        })
+        .get(country)
+        .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracking_keeps_the_object_at_map_center_across_zoom_and_resize() {
+        let points = [Point {
+            lat: 78.2,
+            lon: 179.8,
+            value: 35_786.,
+            ..Point::default()
+        }];
+        for area in [Rect::new(7, 3, 47, 15), Rect::new(11, 4, 76, 20)] {
+            let center = Position::new(area.x + area.width / 2, area.y + area.height / 2);
+            for zoom in [1., 2., 4., 8.] {
+                let c = Camera {
+                    lat: points[0].lat,
+                    lon: points[0].lon,
+                    zoom,
+                };
+                let mut grid = BrailleGrid::default();
+                grid.begin(area);
+                assert_eq!(air(&mut grid, &points, 0, c), Some(center));
+                grid.begin(area);
+                assert_eq!(orbital(&mut grid, &points, 0, c), Some(center));
+            }
+        }
+    }
+
+    #[test]
+    fn zoom_wraps_date_line_and_orbit_plane_contains_target() {
+        let mut grid = BrailleGrid::default();
+        grid.begin(Rect::new(0, 0, 80, 20));
+        let world = World::new(
+            &grid,
+            Camera {
+                lat: 0.,
+                lon: 179.,
+                zoom: 4.,
+            },
+            Projection::Mercator,
+        );
+        assert!((world.xy(2., -179.).0 - world.xy(2., 179.).0 - 2. * world.sx).abs() < 1e-8);
+        let p = crate::orbit::demo(1, 42, 70);
+        let o = p.orbit.as_ref().unwrap();
+        let d = direction(p.lat, p.lon);
+        assert!(dot(d, o.normal).abs() < 1e-8);
+        assert!((o.semilatus_km / (1. + dot(o.eccentricity, d)) - EARTH_KM - p.value).abs() < 1e-6);
+    }
+
+    #[test]
+    fn threat_attack_map_locks_ultrawide_aspect_and_moves_warheads() {
+        let locked = aspect_locked_map_rect(Rect::new(0, 0, 280, 30));
+        assert!(locked.width < 140, "ultrawide map must stay aspect-locked");
+        assert!(locked.x > 60, "locked map must be horizontally centered");
+        let counts = std::collections::BTreeMap::from([
+            ("RU".into(), 14usize),
+            ("CN".into(), 9),
+            ("DE".into(), 6),
+            ("BR".into(), 4),
+        ]);
+        for (w, h, ascii) in [(1, 1, false), (80, 20, true), (240, 40, false)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            let a = threat_attack_map(
+                &mut buf,
+                area,
+                &counts,
+                ("Denver", 39.74, -104.99),
+                20,
+                ascii,
+            );
+            let b = threat_attack_map(
+                &mut buf,
+                area,
+                &counts,
+                ("Denver", 39.74, -104.99),
+                50,
+                ascii,
+            );
+            if ascii {
+                assert!(buf.content.iter().all(|c| c.symbol().is_ascii()));
+            }
+            if w >= 40 {
+                assert_eq!(a.len(), 4);
+                assert_ne!(a[0].phase, b[0].phase);
+            }
+        }
+    }
+}
