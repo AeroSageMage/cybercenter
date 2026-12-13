@@ -7,7 +7,7 @@ Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</c
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
-  <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_36s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 36s 1080p Showcase Video"></a>
+  <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_40s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 40s 1080p Showcase Video"></a>
   <a href="https://github.com/Alex9001/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/Alex9001/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-8b5cf6?style=for-the-badge" alt="License MPL-2.0"></a>
 </p>
@@ -27,7 +27,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 
 <p>
   <sub>
-    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 36-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
+    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 40-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
     &nbsp;·&nbsp;
     <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
     &nbsp;·&nbsp;
