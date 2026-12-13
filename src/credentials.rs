@@ -90,15 +90,13 @@ impl SavedCredentials {
 }
 
 pub fn credentials_path() -> PathBuf {
-    let root = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"));
-    root.join("cybercenter/credentials.toml")
+    crate::config::config_root().join("cybercenter/credentials.toml")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -127,7 +125,7 @@ mod tests {
     }
 
     #[test]
-    fn save_uses_private_permissions() {
+    fn save_overwrites_and_on_unix_uses_private_permissions() {
         let root =
             std::env::temp_dir().join(format!("cybercenter-credentials-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -138,18 +136,36 @@ mod tests {
         };
         crate::config::atomic_write(&file, toml::to_string(&saved).unwrap().as_bytes(), true)
             .unwrap();
-        assert_eq!(
-            fs::metadata(file.parent().unwrap())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o700
-        );
-        assert_eq!(
-            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        let replacement = SavedCredentials {
+            finnhub_token: Some("replacement-token".into()),
+            opensky_client_id: Some("client-id".into()),
+            ..SavedCredentials::default()
+        };
+        crate::config::atomic_write(
+            &file,
+            toml::to_string(&replacement).unwrap().as_bytes(),
+            true,
+        )
+        .unwrap();
+        let contents = fs::read_to_string(&file).unwrap();
+        assert!(contents.contains("replacement-token"));
+        assert!(contents.contains("client-id"));
+        assert!(!contents.contains("token-value"));
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                fs::metadata(file.parent().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
         let _ = fs::remove_dir_all(root);
     }
 

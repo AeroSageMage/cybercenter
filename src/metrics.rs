@@ -1,4 +1,4 @@
-//! Host metrics from Linux procfs/sysfs or macOS Mach, and lunar phase helpers.
+//! Host metrics from Linux procfs/sysfs, macOS Mach or Windows Win32, and lunar phase helpers.
 //!
 //! Moon phase and illumination formulas are based on SunCalc by Volodymyr
 //! Agafonkin, licensed under BSD-2-Clause; see the full notice in NOTICE:
@@ -11,9 +11,11 @@ pub mod gpu;
 mod host;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(not(target_os = "windows"))]
 mod macos;
 mod tasks;
 mod types;
+mod windows;
 pub use gpu::{GpuInfo, GpuSample};
 pub use host::*;
 

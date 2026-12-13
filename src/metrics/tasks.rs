@@ -9,6 +9,7 @@ struct Counter {
     start: u64,
     ticks: u64,
 }
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 struct Process {
     name: String,
     state: char,
@@ -94,6 +95,165 @@ fn mach_ticks_to_ns(ticks: u64, numer: u32, denom: u32) -> Option<u64> {
     }
     ticks.checked_mul(u64::from(numer))?.checked_div(denom)
 }
+
+/// One-core CPU percent from Windows kernel + user time in 100 ns ticks.
+#[cfg(any(test, target_os = "windows"))]
+fn windows_cpu_pct(curr_100ns: u64, prev_100ns: u64, dt: f64) -> Option<f64> {
+    Some(100. * delta_rate(curr_100ns, prev_100ns, dt)? / 10_000_000.)
+}
+
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+};
+
+#[cfg(target_os = "windows")]
+struct HandleGuard(HANDLE);
+
+#[cfg(target_os = "windows")]
+impl HandleGuard {
+    fn new(handle: HANDLE) -> Option<Self> {
+        (!handle.is_null() && handle != INVALID_HANDLE_VALUE).then(|| Self(handle))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        // SAFETY: the handle is owned by this guard and is closed exactly once here.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsProcessEntry {
+    pid: u32,
+    ppid: u32,
+    threads: u32,
+    name: String,
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsProcessInfo {
+    counter: Counter,
+    rss: Option<u64>,
+    image: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
+fn wide_text(chars: &[u16]) -> String {
+    let end = chars.iter().position(|&ch| ch == 0).unwrap_or(chars.len());
+    sanitize(&String::from_utf16_lossy(&chars[..end]))
+}
+
+#[cfg(target_os = "windows")]
+fn filetime_ticks(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_process_entries() -> Option<Vec<WindowsProcessEntry>> {
+    // SAFETY: this requests a process-only snapshot with no inherited state.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    let snapshot = HandleGuard::new(raw)?;
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `entry` is a correctly sized writable PROCESSENTRY32W.
+    if unsafe { Process32FirstW(snapshot.0, &mut entry) } == 0 {
+        return None;
+    }
+    let mut entries = Vec::new();
+    loop {
+        entries.push(WindowsProcessEntry {
+            pid: entry.th32ProcessID,
+            ppid: entry.th32ParentProcessID,
+            threads: entry.cntThreads,
+            name: wide_text(&entry.szExeFile),
+        });
+        // SAFETY: `entry` remains a correctly sized writable PROCESSENTRY32W.
+        if unsafe { Process32NextW(snapshot.0, &mut entry) } == 0 {
+            break;
+        }
+    }
+    Some(entries)
+}
+
+#[cfg(target_os = "windows")]
+fn query_process_image(handle: HANDLE) -> Option<String> {
+    let mut len = 4096u32;
+    let mut buffer = vec![0u16; len as usize];
+    // SAFETY: `buffer` is writable for `len` UTF-16 code units and `len` is in/out size.
+    let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let image = wide_text(&buffer[..len as usize]);
+    (!image.is_empty()).then_some(image)
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_process(pid: u32) -> Option<WindowsProcessInfo> {
+    // SAFETY: the process id comes from the snapshot and no handle inheritance is requested.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    let handle = HandleGuard::new(raw)?;
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: all FILETIME pointers are writable and valid for the duration of the call.
+    let times_ok =
+        unsafe { GetProcessTimes(handle.0, &mut creation, &mut exit, &mut kernel, &mut user) };
+    if times_ok == 0 {
+        return None;
+    }
+    let mut memory = PROCESS_MEMORY_COUNTERS {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `memory` is correctly sized and writable; the process handle is live.
+    let memory_ok = unsafe { K32GetProcessMemoryInfo(handle.0, &mut memory, memory.cb) };
+    let rss = (memory_ok != 0).then_some(memory.WorkingSetSize as u64);
+    Some(WindowsProcessInfo {
+        counter: Counter {
+            start: filetime_ticks(creation),
+            ticks: filetime_ticks(kernel).saturating_add(filetime_ticks(user)),
+        },
+        rss,
+        image: query_process_image(handle.0),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_task(
+    entry: &WindowsProcessEntry,
+    info: &WindowsProcessInfo,
+    previous: Option<&Counter>,
+    dt: f64,
+) -> Task {
+    let cpu = previous
+        .filter(|old| old.start == info.counter.start)
+        .and_then(|old| windows_cpu_pct(info.counter.ticks, old.ticks, dt));
+    Task {
+        pid: entry.pid,
+        ppid: entry.ppid,
+        state: 'R',
+        threads: entry.threads,
+        name: entry.name.clone(),
+        cmdline: info.image.clone().unwrap_or_else(|| entry.name.clone()),
+        cpu,
+        rss: info.rss,
+    }
+}
 #[derive(Default)]
 pub(super) struct TaskSampler {
     previous: HashMap<u32, Counter>,
@@ -165,7 +325,39 @@ impl TaskSampler {
         (Some(pids.len()), tasks)
     }
 }
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+
+#[cfg(target_os = "windows")]
+impl TaskSampler {
+    pub(super) fn sample(&mut self, details: bool, dt: f64) -> (Option<usize>, Vec<Task>) {
+        let previous = std::mem::take(&mut self.previous);
+        let Some(entries) = windows_process_entries() else {
+            return (None, Vec::new());
+        };
+        if !details {
+            return (Some(entries.len()), Vec::new());
+        }
+        let mut tasks = Vec::new();
+        for entry in entries.iter().filter(|entry| entry.pid > 0) {
+            let Some(info) = read_windows_process(entry.pid) else {
+                continue;
+            };
+            let task = windows_task(entry, &info, previous.get(&entry.pid), dt);
+            self.previous.insert(entry.pid, info.counter);
+            tasks.push(task);
+        }
+        tasks.sort_unstable_by(|a, b| {
+            b.cpu
+                .unwrap_or(-1.)
+                .total_cmp(&a.cpu.unwrap_or(-1.))
+                .then_with(|| b.rss.cmp(&a.rss))
+                .then_with(|| a.pid.cmp(&b.pid))
+        });
+        tasks.truncate(64);
+        (Some(entries.len()), tasks)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 impl TaskSampler {
     pub(super) fn sample(&mut self, _details: bool, _dt: f64) -> (Option<usize>, Vec<Task>) {
         self.previous.clear();
@@ -370,6 +562,7 @@ mod tests {
         let line = "17 (worker ) pool) S 1 2 3 4 5 6 7 8 9 10 180 20 13 14 15 16 17 18 876 20 12";
         let p = parse_stat(line, 4096).unwrap();
         assert_eq!(p.name, "worker ) pool");
+        assert_eq!((p.state, p.ppid, p.threads), ('S', 1, 17));
         assert_eq!(p.rss, Some(12 * 4096));
         assert_eq!(p.counter.start, 876);
         assert_eq!(
@@ -397,6 +590,17 @@ mod tests {
             .is_none()
         );
     }
+    #[test]
+    fn windows_cpu_percent_uses_100ns_ticks_and_rejects_bad_deltas() {
+        assert_eq!(windows_cpu_pct(10_000_000, 0, 1.), Some(100.));
+        assert_eq!(windows_cpu_pct(5_000_000, 0, 0.5), Some(100.));
+        assert_eq!(windows_cpu_pct(20_000_000, 0, 1.), Some(200.));
+        assert_eq!(windows_cpu_pct(12_000_000, 10_000_000, 2.), Some(10.));
+        assert_eq!(windows_cpu_pct(10_000_000, 12_000_000, 1.), None);
+        assert_eq!(windows_cpu_pct(10_000_000, 0, 0.), None);
+        assert_eq!(windows_cpu_pct(10_000_000, 0, -1.), None);
+    }
+
     #[test]
     fn macos_cpu_percent_applies_mach_timebase_and_rejects_recycled_pids() {
         let now = Counter {

@@ -3,6 +3,8 @@
 use super::linux as platform;
 #[cfg(target_os = "macos")]
 use super::macos as platform;
+#[cfg(target_os = "windows")]
+use super::windows as platform;
 use super::{
     tasks::TaskSampler,
     types::{Counters, CpuSnapshot, DeviceCounters},

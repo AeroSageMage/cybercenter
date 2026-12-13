@@ -106,9 +106,11 @@ fn draw_memory_history(buf: &mut Buffer, r: Rect, h: &Host, ctrl: TelemetryCtrl,
 }
 
 fn memory_ledger_source(demo: bool) -> &'static str {
-    // Demo (and every Linux build) keeps the fixture label. Live macOS uses vm_stat.
+    // Demo (and every Linux build) keeps the fixture label. Live platforms use native APIs.
     if cfg!(target_os = "linux") || demo {
         "/proc/meminfo"
+    } else if cfg!(target_os = "windows") {
+        "GlobalMemoryStatusEx"
     } else {
         "mach vm_stat"
     }
@@ -265,13 +267,20 @@ pub(super) fn gpu_page(buf: &mut Buffer, r: Rect, h: &Host, ctrl: TelemetryCtrl,
 fn empty_gpu_detail() -> &'static str {
     if cfg!(target_os = "macos") {
         "No IOAccelerator GPU telemetry sensors available on this host."
+    } else if cfg!(target_os = "windows") {
+        "No NVIDIA or Windows display telemetry sensors available on this host."
     } else {
         "No /sys/class/drm/card* hardware telemetry sensors available on this host."
     }
 }
 
 fn draw_empty_gpu(buf: &mut Buffer, r: Rect) {
-    section(buf, r, "GPU TELEMETRY", "NO DRM GPU DETECTED", AMBER);
+    let badge = if cfg!(target_os = "linux") {
+        "NO DRM GPU DETECTED"
+    } else {
+        "NO GPU DETECTED"
+    };
+    section(buf, r, "GPU TELEMETRY", badge, AMBER);
     write(buf, row(r, 2), empty_gpu_detail(), fg(MUTED));
 }
 

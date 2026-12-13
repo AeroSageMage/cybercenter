@@ -314,6 +314,11 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return false;
         }
+        if key.modifiers.contains(event::KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('c' | 'C'))
+        {
+            return true;
+        }
         self.dirty = true;
         match self.view.screen {
             Screen::Picker { .. } | Screen::Commands { .. } => {
@@ -876,16 +881,32 @@ impl Write for TerminalOutput {
 }
 
 fn is_terminal_disconnect(err: &io::Error) -> bool {
-    const EIO: i32 = 5;
-    const ENXIO: i32 = 6;
-    const EBADF: i32 = 9;
     matches!(
         err.kind(),
         io::ErrorKind::BrokenPipe
             | io::ErrorKind::UnexpectedEof
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::NotConnected
-    ) || matches!(err.raw_os_error(), Some(EIO | ENXIO | EBADF))
+    ) || is_disconnect_errno(err.raw_os_error())
+}
+
+#[cfg(unix)]
+fn is_disconnect_errno(errno: Option<i32>) -> bool {
+    const EIO: i32 = 5;
+    const ENXIO: i32 = 6;
+    const EBADF: i32 = 9;
+    matches!(errno, Some(EIO | ENXIO | EBADF))
+}
+
+#[cfg(windows)]
+fn is_disconnect_errno(errno: Option<i32>) -> bool {
+    const ERROR_INVALID_HANDLE: i32 = 6;
+    const ERROR_BROKEN_PIPE: i32 = 109;
+    const ERROR_NO_DATA: i32 = 232;
+    matches!(
+        errno,
+        Some(ERROR_INVALID_HANDLE | ERROR_BROKEN_PIPE | ERROR_NO_DATA)
+    )
 }
 
 fn stdin_connected() -> bool {
@@ -942,7 +963,6 @@ impl Drop for TerminalGuard {
     }
 }
 fn restore() {
-    let _ = terminal::disable_raw_mode();
     let mut out = io::stdout();
     crate::holo::kitty::cleanup_on_exit(&mut out);
     let _ = out.write_all(b"\x1b[?2026l");
@@ -953,8 +973,12 @@ fn restore() {
         event::DisableBracketedPaste,
         LeaveAlternateScreen
     );
+    let _ = terminal::disable_raw_mode();
+    #[cfg(windows)]
+    CONSOLE_RESTORED.store(true, Ordering::Release);
 }
 
+#[cfg(unix)]
 fn termination() -> io::Result<Arc<AtomicBool>> {
     let done = Arc::new(AtomicBool::new(false));
     for signal in [
@@ -963,6 +987,65 @@ fn termination() -> io::Result<Arc<AtomicBool>> {
         signal_hook::consts::SIGHUP,
     ] {
         signal_hook::flag::register(signal, Arc::clone(&done))?;
+    }
+    Ok(done)
+}
+
+#[cfg(windows)]
+static CONSOLE_DONE: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+#[cfg(windows)]
+static CONSOLE_RESTORED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
+    use windows_sys::Win32::{
+        Foundation::{FALSE, TRUE},
+        System::Console::{
+            CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT,
+            CTRL_SHUTDOWN_EVENT,
+        },
+    };
+    let handled = matches!(
+        ctrl_type,
+        CTRL_C_EVENT
+            | CTRL_BREAK_EVENT
+            | CTRL_CLOSE_EVENT
+            | CTRL_LOGOFF_EVENT
+            | CTRL_SHUTDOWN_EVENT
+    );
+    if !handled {
+        return FALSE;
+    }
+    if let Some(done) = CONSOLE_DONE.get() {
+        done.store(true, Ordering::Relaxed);
+    }
+    if matches!(
+        ctrl_type,
+        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
+    ) {
+        for _ in 0..40 {
+            if CONSOLE_RESTORED.load(Ordering::Acquire) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    TRUE
+}
+
+#[cfg(windows)]
+fn termination() -> io::Result<Arc<AtomicBool>> {
+    use windows_sys::Win32::{
+        Foundation::{FALSE, TRUE},
+        System::Console::SetConsoleCtrlHandler,
+    };
+    CONSOLE_RESTORED.store(false, Ordering::Release);
+    let done = CONSOLE_DONE
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone();
+    done.store(false, Ordering::Relaxed);
+    if unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), TRUE) } == FALSE {
+        return Err(io::Error::last_os_error());
     }
     Ok(done)
 }
@@ -1420,9 +1503,18 @@ mod tests {
 
     #[test]
     fn terminal_disconnect_recognizes_pty_hangup_errors() {
-        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(5)));
-        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(6)));
-        assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(9)));
+        #[cfg(unix)]
+        {
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(5)));
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(6)));
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(9)));
+        }
+        #[cfg(windows)]
+        {
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(6)));
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(109)));
+            assert!(is_terminal_disconnect(&io::Error::from_raw_os_error(232)));
+        }
         assert!(is_terminal_disconnect(&io::Error::new(
             io::ErrorKind::BrokenPipe,
             "pipe closed",

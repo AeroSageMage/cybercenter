@@ -184,6 +184,66 @@ fn open_monitor(
     Err(last_err)
 }
 
+#[cfg(target_os = "windows")]
+fn open_monitor(
+    lane: &Arc<Mutex<Lane>>,
+    tx: &mpsc::Sender<Event>,
+) -> Result<capta::Capture, ErrorKind> {
+    let devices = capta::devices().map_err(|e| e.kind())?;
+    let pairs: Vec<(&str, &str)> = devices
+        .iter()
+        .map(|d| (d.name.as_str(), d.id.as_str()))
+        .collect();
+    let mut last_err = ErrorKind::NoDevice;
+    for id in windows_loopback_ids(&pairs) {
+        match open_device(1, Some(id), lane, tx) {
+            Ok(stream) => return Ok(stream),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_loopback_rank(name: &str) -> Option<u8> {
+    const PREFERRED: [&str; 7] = [
+        "stereo mix",
+        "what u hear",
+        "wave out",
+        "vb-audio",
+        "cable output",
+        "voicemeeter",
+        "loopback",
+    ];
+    let n = name.to_ascii_lowercase();
+    if n.contains("microphone") || n.contains("mic") {
+        return None;
+    }
+    if let Some(rank) = PREFERRED.iter().position(|needle| n.contains(needle)) {
+        return Some(rank as u8);
+    }
+    n.contains("virtual").then_some(PREFERRED.len() as u8)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_loopback_ids(devices: &[(&str, &str)]) -> Vec<String> {
+    let mut ranked: Vec<(u8, usize, &str)> = devices
+        .iter()
+        .enumerate()
+        .filter_map(|(position, &(name, id))| {
+            windows_loopback_rank(name).map(|rank| (rank, position, id))
+        })
+        .collect();
+    ranked.sort_by_key(|&(rank, position, _)| (rank, position));
+    let mut out = Vec::new();
+    for (_, _, id) in ranked {
+        if !out.iter().any(|seen| seen == id) {
+            out.push(id.to_owned());
+        }
+    }
+    out
+}
+
 #[cfg(any(test, target_os = "macos"))]
 fn macos_loopback_rank(name: &str) -> Option<u8> {
     let n = name.to_ascii_lowercase();
@@ -374,6 +434,35 @@ mod tests {
         assert_eq!(macos_loopback_rank("OBS Virtual Mic"), None);
         assert_eq!(macos_loopback_rank("Built-in Input"), None);
         assert!(macos_loopback_ids(&[("Speaker", "sp")]).is_empty());
+    }
+
+    #[test]
+    fn windows_loopback_device_matching_prioritizes_known_outputs() {
+        let devices = [
+            ("Generic Virtual Audio", "virtual"),
+            ("Microphone Array", "mic"),
+            ("Voicemeeter Output", "voicemeeter"),
+            ("Loopback Audio", "loopback"),
+            ("Stereo Mix (Realtek)", "stereo"),
+            ("CABLE Output (VB-Audio Virtual Cable)", "cable"),
+            ("OBS Virtual Mic", "virtual-mic"),
+            ("What U Hear", "what-u-hear"),
+        ];
+        assert_eq!(
+            windows_loopback_ids(&devices),
+            vec![
+                "stereo",
+                "what-u-hear",
+                "cable",
+                "voicemeeter",
+                "loopback",
+                "virtual"
+            ]
+        );
+        assert_eq!(windows_loopback_rank("Wave Out Mix"), Some(2));
+        assert_eq!(windows_loopback_rank("Virtual Audio Bus"), Some(7));
+        assert_eq!(windows_loopback_rank("Virtual Microphone"), None);
+        assert_eq!(windows_loopback_rank("Built-in Input"), None);
     }
 
     #[test]

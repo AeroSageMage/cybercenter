@@ -1,6 +1,9 @@
 use crate::{layout::DeskLayout, model::Mode, palette::ThemeId, probe::ProbeSpec};
 use serde::{Deserialize, Serialize};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn default_true() -> bool {
     true
@@ -215,11 +218,48 @@ fn number(
     Ok(n)
 }
 
+fn non_empty_path(raw: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    raw.filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+fn config_root_for(
+    xdg_config_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    appdata: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+    windows: bool,
+) -> PathBuf {
+    if let Some(root) = non_empty_path(xdg_config_home) {
+        return root;
+    }
+    if windows {
+        if let Some(root) = non_empty_path(appdata) {
+            return root;
+        }
+        if let Some(root) = non_empty_path(userprofile) {
+            return root.join("AppData").join("Roaming");
+        }
+        return PathBuf::from(".config");
+    }
+    PathBuf::from(home.unwrap_or(std::ffi::OsStr::new(""))).join(".config")
+}
+
+pub(crate) fn config_root() -> PathBuf {
+    let xdg_config_home = env::var_os("XDG_CONFIG_HOME");
+    let home = env::var_os("HOME");
+    let appdata = env::var_os("APPDATA");
+    let userprofile = env::var_os("USERPROFILE");
+    config_root_for(
+        xdg_config_home.as_deref(),
+        home.as_deref(),
+        appdata.as_deref(),
+        userprofile.as_deref(),
+        cfg!(windows),
+    )
+}
+
 pub fn config_path() -> PathBuf {
-    let root = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"));
-    root.join("cybercenter/config.toml")
+    config_root().join("cybercenter/config.toml")
 }
 
 impl Config {
@@ -294,6 +334,7 @@ fn validate_symbol(symbol: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
     fn parse(args: &[&str]) -> Result<Options, String> {
         Options::parse(args.iter().map(|s| s.to_string()))
     }
@@ -317,6 +358,57 @@ mod tests {
     #[test]
     fn rejects_unknown_keys() {
         assert!(toml::from_str::<Config>("bogus = 3").is_err());
+    }
+
+    #[test]
+    fn config_root_prefers_xdg_on_every_platform() {
+        let root = config_root_for(
+            Some(OsStr::new("xdg-config")),
+            Some(OsStr::new("home")),
+            Some(OsStr::new("roaming")),
+            Some(OsStr::new("profile")),
+            true,
+        );
+        assert_eq!(root, PathBuf::from("xdg-config"));
+    }
+
+    #[test]
+    fn windows_config_root_uses_appdata_then_profile_roaming() {
+        let root = config_root_for(
+            None,
+            None,
+            Some(OsStr::new("roaming")),
+            Some(OsStr::new("profile")),
+            true,
+        );
+        assert_eq!(root, PathBuf::from("roaming"));
+        let fallback = config_root_for(None, None, None, Some(OsStr::new("profile")), true);
+        assert_eq!(
+            fallback,
+            PathBuf::from("profile").join("AppData").join("Roaming")
+        );
+    }
+
+    #[test]
+    fn unix_config_root_keeps_home_dot_config_fallback() {
+        let root = config_root_for(None, Some(OsStr::new("home")), None, None, false);
+        assert_eq!(root, PathBuf::from("home").join(".config"));
+    }
+
+    #[test]
+    fn atomic_write_overwrites_existing_content() {
+        let root =
+            std::env::temp_dir().join(format!("cybercenter-config-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("config.toml");
+        fs::write(&file, "old").unwrap();
+        atomic_write(&file, b"new-value", false).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new-value");
+        atomic_write(&file, b"short", false).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "short");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(root);
     }
 }
 
@@ -529,29 +621,158 @@ impl Widget {
         Ok(())
     }
 }
-pub fn atomic_write(path: &std::path::Path, bytes: &[u8], private: bool) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+pub fn atomic_write(path: &Path, bytes: &[u8], private: bool) -> Result<(), String> {
     let parent = parent_directory(path);
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
     if private {
+        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(windows)]
+    if private {
+        restrict_windows_acl(parent).map_err(|e| e.to_string())?;
+    }
     let temp = parent.join(format!(".cybercenter-{}.tmp", new_id()));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)?;
-        fs::File::open(parent)?.sync_all()
-    })();
+    let result = write_temp_file(&temp, bytes, private)
+        .and_then(|()| replace_temp_file(&temp, path, parent));
     let _ = fs::remove_file(&temp);
     result.map_err(|e| e.to_string())
+}
+
+fn write_temp_file(temp: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = create_temp_file(temp)?;
+    #[cfg(windows)]
+    if private {
+        restrict_windows_acl(temp)?;
+    }
+    #[cfg(not(windows))]
+    let _ = private;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(windows)]
+fn restrict_windows_acl(path: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{FALSE, LocalFree},
+        Security::{
+            Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
+            PSECURITY_DESCRIPTOR,
+        },
+    };
+    const SDDL_REVISION_1: u32 = 1;
+    // Protected DACL granting full access only to Owner, SYSTEM, and Administrators.
+    let sddl: Vec<u16> = "D:P(A;;FA;;;OW)(A;;FA;;;SY)(A;;FA;;;BA)"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    } == FALSE
+        || sd.is_null()
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    let result = apply_sd_dacl(path, sd);
+    unsafe { LocalFree(sd) };
+    result
+}
+
+#[cfg(windows)]
+fn apply_sd_dacl(
+    path: &Path,
+    sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
+) -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::{ERROR_SUCCESS, FALSE},
+        Security::{
+            ACL,
+            Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW},
+            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+            PROTECTED_DACL_SECURITY_INFORMATION,
+        },
+    };
+    let mut present = 0;
+    let mut defaulted = 0;
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    if unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) } == FALSE
+        || present == FALSE
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    let target = wide_path(path);
+    let rc = unsafe {
+        SetNamedSecurityInfoW(
+            target.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    if rc != ERROR_SUCCESS {
+        return Err(std::io::Error::from_raw_os_error(rc as i32));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_temp_file(temp: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(temp)
+}
+
+#[cfg(windows)]
+fn create_temp_file(temp: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(temp)
+}
+
+#[cfg(unix)]
+fn replace_temp_file(temp: &Path, path: &Path, parent: &Path) -> std::io::Result<()> {
+    fs::rename(temp, path)?;
+    fs::File::open(parent)?.sync_all()
+}
+
+#[cfg(windows)]
+fn replace_temp_file(temp: &Path, path: &Path, _parent: &Path) -> std::io::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::FALSE,
+        Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW},
+    };
+    let existing = wide_path(temp);
+    let new = wide_path(path);
+    let flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+    if unsafe { MoveFileExW(existing.as_ptr(), new.as_ptr(), flags) } == FALSE {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn parent_directory(path: &std::path::Path) -> &std::path::Path {

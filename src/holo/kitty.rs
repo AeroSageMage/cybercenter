@@ -109,6 +109,9 @@ fn detect_mode() -> GpuMode {
 }
 
 fn shm_supported() -> bool {
+    if cfg!(target_os = "windows") {
+        return false;
+    }
     if cfg!(target_os = "macos") {
         return true;
     }
@@ -515,9 +518,13 @@ fn shm_record(name: &str) -> String {
     {
         name.to_owned()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         format!("/dev/shm{name}")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        name.to_owned()
     }
 }
 
@@ -526,9 +533,17 @@ fn write_shm(name: &str, data: &[u8]) -> io::Result<()> {
     {
         write_shm_posix(name, data)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         write_shm_file(&shm_record(name), data)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = (name, data);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "POSIX shared memory is unsupported on Windows",
+        ))
     }
 }
 
@@ -537,13 +552,17 @@ fn release_shm(record: &str) {
     {
         let _ = shm_unlink_name(record);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let _ = std::fs::remove_file(record);
     }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = record;
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn write_shm_file(path: &str, data: &[u8]) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()

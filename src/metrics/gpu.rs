@@ -4,8 +4,10 @@
 //! `nvidia-smi` only when an NVIDIA PCI card lacks sysfs counters.
 //! macOS parses `ioreg -rc IOAccelerator -w0` and, for Apple Silicon without
 //! discrete VRAM, uses three quarters of `hw.memsize` as the unified budget.
+//! Windows enumerates display adapters from the registry and overlays live
+//! `nvidia-smi` telemetry where available.
 use crate::model::sanitize;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::{fs, path::Path};
@@ -48,10 +50,10 @@ pub struct GpuSample {
     pub power_w: Option<f64>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 const NVIDIA_QUERY: &str = "pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.current.graphics,clocks.current.memory,fan.speed";
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct NvidiaSmiGpu {
     pci_slot: String,
@@ -74,17 +76,17 @@ struct ProbedGpu {
     needs_nvidia_fallback: bool,
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn parse_float(text: &str) -> Option<f64> {
     text.trim().parse().ok()
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn parse_mib(text: &str) -> Option<u64> {
     text.trim().parse::<u64>().ok()?.checked_mul(1_u64 << 20)
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn split_csv_line(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -108,7 +110,7 @@ fn split_csv_line(line: &str) -> Vec<String> {
     fields
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn parse_nvidia_smi_line(line: &str) -> Option<NvidiaSmiGpu> {
     let fields = split_csv_line(line);
     if fields.len() < 11 || fields[0].is_empty() {
@@ -131,18 +133,26 @@ fn parse_nvidia_smi_line(line: &str) -> Option<NvidiaSmiGpu> {
     })
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn parse_nvidia_smi_csv(text: &str) -> Vec<NvidiaSmiGpu> {
     text.lines().filter_map(parse_nvidia_smi_line).collect()
 }
 
-#[cfg(target_os = "linux")]
-fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
-    let output = Command::new("nvidia-smi")
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn nvidia_smi_rows(program: &str) -> Option<Vec<NvidiaSmiGpu>> {
+    let mut command = Command::new(program);
+    command
         .arg(format!("--query-gpu={NVIDIA_QUERY}"))
         .arg("--format=csv,noheader,nounits")
-        .output()
-        .ok()?;
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -150,7 +160,22 @@ fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
     Some(parse_nvidia_smi_csv(&stdout))
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
+fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
+    nvidia_smi_rows("nvidia-smi")
+}
+
+#[cfg(target_os = "windows")]
+fn query_nvidia_smi() -> Option<Vec<NvidiaSmiGpu>> {
+    [
+        "nvidia-smi",
+        r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+    ]
+    .iter()
+    .find_map(|program| nvidia_smi_rows(program))
+}
+
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn normalize_pci_slot(raw: &str) -> String {
     let slot = raw.trim().to_ascii_lowercase();
     let Some((domain, rest)) = slot.split_once(':') else {
@@ -167,14 +192,14 @@ fn same_pci_slot(a: &str, b: &str) -> bool {
     normalize_pci_slot(a) == normalize_pci_slot(b)
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn fill_option<T: Copy>(slot: &mut Option<T>, value: Option<T>) {
     if slot.is_none() {
         *slot = value;
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(any(test, target_os = "linux", target_os = "windows"))]
 fn apply_nvidia_metrics(info: &mut GpuInfo, row: &NvidiaSmiGpu) {
     if !row.name.is_empty() {
         info.name = row.name.clone();
@@ -376,6 +401,329 @@ pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     gpus
 }
 
+#[cfg(any(test, target_os = "windows"))]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct WindowsRegistryGpu {
+    driver_desc: String,
+    vram_total: Option<u64>,
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_vendor(description: &str) -> &'static str {
+    let lower = description.to_ascii_lowercase();
+    const VENDORS: &[(&[&str], &str)] = &[
+        (
+            &["nvidia", "geforce", "quadro", "tesla", "rtx", "gtx"],
+            "NVIDIA",
+        ),
+        (&["amd", "radeon"], "AMD"),
+        (&["intel", "iris", "uhd graphics", "arc graphics"], "Intel"),
+    ];
+    VENDORS
+        .iter()
+        .find(|(needles, _)| needles.iter().any(|needle| lower.contains(needle)))
+        .map(|(_, vendor)| *vendor)
+        .unwrap_or("GPU")
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn canonical_windows_gpu_name(name: &str) -> String {
+    name.to_ascii_lowercase()
+        .split(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty() && *word != "nvidia")
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_gpu_names_match(registry: &str, smi: &str) -> bool {
+    let registry = canonical_windows_gpu_name(registry);
+    !registry.is_empty() && registry == canonical_windows_gpu_name(smi)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_registry_gpu(entry: &WindowsRegistryGpu, ordinal: usize) -> GpuInfo {
+    let name = sanitize(&entry.driver_desc);
+    GpuInfo {
+        card: format!("display{ordinal}"),
+        vendor: windows_vendor(&name).to_owned(),
+        name,
+        vram_total: entry.vram_total,
+        ..GpuInfo::default()
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn exact_windows_nvidia_row(gpu_name: &str, rows: &[NvidiaSmiGpu], used: &[bool]) -> Option<usize> {
+    rows.iter()
+        .enumerate()
+        .find(|(index, row)| !used[*index] && windows_gpu_names_match(gpu_name, &row.name))
+        .map(|(index, _)| index)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn apply_windows_nvidia_metrics(info: &mut GpuInfo, row: &NvidiaSmiGpu) {
+    apply_nvidia_metrics(info, row);
+    if info.pci_slot.is_empty() && !row.pci_slot.is_empty() {
+        info.pci_slot = normalize_pci_slot(&row.pci_slot);
+    }
+    if row.vram_total.is_some() {
+        info.vram_total = row.vram_total;
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn gpu_from_nvidia_row(row: &NvidiaSmiGpu, ordinal: usize) -> GpuInfo {
+    let mut gpu = GpuInfo {
+        card: format!("display{ordinal}"),
+        vendor: "NVIDIA".into(),
+        pci_slot: normalize_pci_slot(&row.pci_slot),
+        ..GpuInfo::default()
+    };
+    apply_windows_nvidia_metrics(&mut gpu, row);
+    gpu
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn append_unmatched_nvidia_rows(gpus: &mut Vec<GpuInfo>, rows: &[NvidiaSmiGpu], used: &[bool]) {
+    for (row_index, row) in rows.iter().enumerate() {
+        if !used[row_index] {
+            let ordinal = gpus.len();
+            gpus.push(gpu_from_nvidia_row(row, ordinal));
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn finish_windows_gpus(gpus: &mut [GpuInfo]) {
+    gpus.sort_by(|a, b| {
+        b.vram_total
+            .unwrap_or(0)
+            .cmp(&a.vram_total.unwrap_or(0))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.card.cmp(&b.card))
+    });
+    for (index, gpu) in gpus.iter_mut().enumerate() {
+        gpu.index = index;
+    }
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn merge_windows_gpus(entries: &[WindowsRegistryGpu], rows: &[NvidiaSmiGpu]) -> Vec<GpuInfo> {
+    let mut used = vec![false; rows.len()];
+    let mut gpus: Vec<GpuInfo> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| windows_registry_gpu(entry, index))
+        .collect();
+    let mut matched = vec![false; gpus.len()];
+    // Pass 1: reserve exact name matches before falling back to positional pairing.
+    for (idx, gpu) in gpus.iter_mut().enumerate() {
+        if gpu.vendor == "NVIDIA"
+            && let Some(row_index) = exact_windows_nvidia_row(&gpu.name, rows, &used)
+        {
+            used[row_index] = true;
+            matched[idx] = true;
+            apply_windows_nvidia_metrics(gpu, &rows[row_index]);
+        }
+    }
+    for (idx, gpu) in gpus.iter_mut().enumerate() {
+        if gpu.vendor == "NVIDIA"
+            && !matched[idx]
+            && let Some(row_index) = used.iter().position(|&taken| !taken)
+        {
+            used[row_index] = true;
+            apply_windows_nvidia_metrics(gpu, &rows[row_index]);
+        }
+    }
+    append_unmatched_nvidia_rows(&mut gpus, rows, &used);
+    finish_windows_gpus(&mut gpus);
+    gpus
+}
+
+#[cfg(target_os = "windows")]
+mod windows_registry {
+    use super::WindowsRegistryGpu;
+    use crate::model::sanitize;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ,
+        RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    const DISPLAY_CLASS_KEY: &str =
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+
+    struct RegistryKey(HKEY);
+
+    impl Drop for RegistryKey {
+        fn drop(&mut self) {
+            // SAFETY: this key was opened by RegOpenKeyExW and is owned by the guard.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    fn wide_null(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn utf16_text(units: &[u16]) -> String {
+        let end = units
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(units.len());
+        sanitize(&String::from_utf16_lossy(&units[..end]))
+    }
+
+    fn open_key(path: &str) -> Option<RegistryKey> {
+        let path = wide_null(path);
+        let mut raw = std::ptr::null_mut();
+        // SAFETY: `path` is NUL-terminated and `raw` is a valid output pointer.
+        let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut raw) };
+        (rc == ERROR_SUCCESS && !raw.is_null()).then(|| RegistryKey(raw))
+    }
+
+    fn enum_subkey(key: &RegistryKey, index: u32) -> Option<String> {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        // SAFETY: `name` is writable for `len` UTF-16 units; optional outputs are null.
+        let rc = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                index,
+                name.as_mut_ptr(),
+                &mut len,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        (rc == ERROR_SUCCESS).then(|| utf16_text(&name[..len as usize]))
+    }
+
+    fn registry_string(key: &RegistryKey, value: &str) -> Option<String> {
+        let value = wide_null(value);
+        let mut kind = 0;
+        let mut bytes = 0u32;
+        // SAFETY: a null data pointer is the documented size query form.
+        let rc = unsafe {
+            RegQueryValueExW(
+                key.0,
+                value.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                std::ptr::null_mut(),
+                &mut bytes,
+            )
+        };
+        if rc != ERROR_SUCCESS || !matches!(kind, REG_SZ | REG_EXPAND_SZ) || bytes > 4096 {
+            return None;
+        }
+        let mut data = vec![0u16; bytes as usize / 2 + 1];
+        let mut actual = bytes;
+        // SAFETY: `data` is writable for at least `actual` bytes of registry output.
+        let rc = unsafe {
+            RegQueryValueExW(
+                key.0,
+                value.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr().cast::<u8>(),
+                &mut actual,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        let text = utf16_text(&data[..actual as usize / 2]);
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn registry_u64(key: &RegistryKey, value: &str) -> Option<u64> {
+        let value = wide_null(value);
+        let mut kind = 0;
+        let mut data = [0u8; 8];
+        let mut len = data.len() as u32;
+        // SAFETY: `data` is writable for `len` bytes and receives integer registry data.
+        let rc = unsafe {
+            RegQueryValueExW(
+                key.0,
+                value.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            return None;
+        }
+        if kind == REG_QWORD && len >= 8 {
+            return Some(u64::from_le_bytes(data));
+        }
+        if kind == REG_DWORD && len >= 4 {
+            return Some(u64::from(u32::from_le_bytes(data[..4].try_into().ok()?)));
+        }
+        None
+    }
+
+    fn adapter_key(name: &str) -> bool {
+        name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_digit())
+    }
+
+    fn read_adapter(path: &str) -> Option<WindowsRegistryGpu> {
+        let key = open_key(path)?;
+        let driver_desc = registry_string(&key, "DriverDesc")?;
+        let vram_total = registry_u64(&key, "HardwareInformation.qwMemorySize")
+            .or_else(|| registry_u64(&key, "HardwareInformation.MemorySize"));
+        Some(WindowsRegistryGpu {
+            driver_desc,
+            vram_total,
+        })
+    }
+
+    pub(super) fn display_adapters() -> Vec<WindowsRegistryGpu> {
+        let Some(class) = open_key(DISPLAY_CLASS_KEY) else {
+            return Vec::new();
+        };
+        let mut adapters = Vec::new();
+        for index in 0u32.. {
+            let Some(subkey) = enum_subkey(&class, index) else {
+                break;
+            };
+            if !adapter_key(&subkey) {
+                continue;
+            }
+            let path = format!("{DISPLAY_CLASS_KEY}\\{subkey}");
+            if let Some(adapter) = read_adapter(&path) {
+                adapters.push(adapter);
+            }
+        }
+        adapters
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn collect_gpus() -> Vec<GpuInfo> {
+    if let Some(cached) = fresh_gpu_cache() {
+        return cached;
+    }
+    let entries = windows_registry::display_adapters();
+    let has_nvidia = entries.is_empty()
+        || entries
+            .iter()
+            .any(|e| windows_vendor(&e.driver_desc) == "NVIDIA");
+    let rows = if has_nvidia {
+        query_nvidia_smi().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let gpus = merge_windows_gpus(&entries, &rows);
+    store_gpu_cache(&gpus);
+    gpus
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     if let Some(cached) = fresh_gpu_cache() {
@@ -386,7 +734,7 @@ pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     gpus
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     Vec::new()
 }
@@ -432,27 +780,27 @@ fn host_mem_bytes() -> Option<u64> {
     Some(bytes)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 struct CachedGpus {
     at: std::time::Instant,
     gpus: Vec<GpuInfo>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn gpu_cache() -> &'static std::sync::Mutex<Option<CachedGpus>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedGpus>>> =
         std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(None))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn fresh_gpu_cache() -> Option<Vec<GpuInfo>> {
     let guard = gpu_cache().lock().unwrap_or_else(|err| err.into_inner());
     let cached = guard.as_ref()?;
-    (cached.at.elapsed() < std::time::Duration::from_secs(1)).then(|| cached.gpus.clone())
+    (cached.at.elapsed() < std::time::Duration::from_secs(2)).then(|| cached.gpus.clone())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn store_gpu_cache(gpus: &[GpuInfo]) {
     let mut guard = gpu_cache().lock().unwrap_or_else(|err| err.into_inner());
     *guard = Some(CachedGpus {
@@ -767,6 +1115,76 @@ mod tests {
     fn pci_slots_compare_across_sysfs_and_nvidia_smi_domain_widths() {
         assert!(same_pci_slot("0000:0a:00.0", "00000000:0A:00.0"));
         assert!(!same_pci_slot("0000:0a:00.0", "00000000:0b:00.0"));
+    }
+
+    #[test]
+    fn windows_merge_matches_names_and_enriches_registry_adapters() {
+        let rows = parse_nvidia_smi_csv(
+            "00000000:01:00.0, NVIDIA GeForce RTX 4070, 71, 3072, 12282, 61, 140.0, 220.0, 2505, 10501, 35\n\
+             00000000:02:00.0, NVIDIA GeForce RTX 4060, 9, 512, 8188, 42, 55.0, 115.0, 2100, 9000, 20\n",
+        );
+        let entries = vec![
+            WindowsRegistryGpu {
+                driver_desc: "NVIDIA GeForce RTX 4060".into(),
+                vram_total: Some(8_u64 << 30),
+            },
+            WindowsRegistryGpu {
+                driver_desc: "NVIDIA GeForce RTX 4070".into(),
+                vram_total: Some(12_u64 << 30),
+            },
+            WindowsRegistryGpu {
+                driver_desc: "Intel UHD Graphics 770".into(),
+                vram_total: Some(1_u64 << 30),
+            },
+        ];
+        let gpus = merge_windows_gpus(&entries, &rows);
+        assert_eq!(gpus.len(), 3);
+        assert_eq!(gpus[0].index, 0);
+        assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4070");
+        assert_eq!(gpus[0].vendor, "NVIDIA");
+        assert_eq!(gpus[0].busy_pct, Some(71.0));
+        assert_eq!(gpus[0].vram_used, Some(3072 * 1024 * 1024));
+        assert_eq!(gpus[0].vram_total, Some(12282 * 1024 * 1024));
+        assert_eq!(gpus[0].temp_edge_c, Some(61.0));
+        assert_eq!(gpus[0].power_w, Some(140.0));
+        assert_eq!(gpus[0].power_cap_w, Some(220.0));
+        assert_eq!(gpus[0].sclk_mhz, Some(2505.0));
+        assert_eq!(gpus[0].mclk_mhz, Some(10501.0));
+        assert_eq!(gpus[0].fan_pct, Some(35.0));
+        assert_eq!(gpus[1].name, "NVIDIA GeForce RTX 4060");
+        assert_eq!(gpus[1].busy_pct, Some(9.0));
+        assert_eq!(gpus[2].name, "Intel UHD Graphics 770");
+        assert_eq!(gpus[2].vendor, "Intel");
+        assert_eq!(gpus[2].busy_pct, None);
+    }
+
+    #[test]
+    fn windows_merge_emits_nvidia_smi_rows_missing_from_registry() {
+        let rows = parse_nvidia_smi_csv(
+            "00000000:03:00.0, NVIDIA GeForce RTX 3060, 25, 1024, 12288, 48, 90.0, 170.0, 1800, 7500, 30\n",
+        );
+        let entries = vec![WindowsRegistryGpu {
+            driver_desc: "AMD Radeon Graphics".into(),
+            vram_total: Some(512_u64 << 20),
+        }];
+        let gpus = merge_windows_gpus(&entries, &rows);
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].index, 0);
+        assert_eq!(gpus[0].vendor, "NVIDIA");
+        assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 3060");
+        assert_eq!(gpus[0].pci_slot, "0000:03:00.0");
+        assert_eq!(gpus[0].busy_pct, Some(25.0));
+        assert_eq!(gpus[0].vram_total, Some(12288 * 1024 * 1024));
+        assert_eq!(gpus[1].index, 1);
+        assert_eq!(gpus[1].vendor, "AMD");
+        assert!(windows_gpu_names_match(
+            "GeForce RTX 3060",
+            "NVIDIA GeForce RTX 3060"
+        ));
+        assert!(!windows_gpu_names_match(
+            "NVIDIA GeForce RTX 3060",
+            "NVIDIA GeForce RTX 3060 Ti"
+        ));
     }
 
     #[test]

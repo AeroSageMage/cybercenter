@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "cybercenter"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "capta",
  "crossterm",
@@ -183,6 +183,7 @@ dependencies = [
  "signal-hook",
  "toml",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

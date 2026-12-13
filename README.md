@@ -2,8 +2,8 @@
 
 <h1>C Y B E R C E N T E R</h1>
 
-<p><strong>A native HiDPI Linux &amp; macOS terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio &amp; Core Audio DSP, and 27 live &amp; procedural channels — packed into one ~3–4 MiB native Rust binary.<br>
+<p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
+Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 27 live &amp; procedural channels — packed into one ~3–4 MiB native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -17,6 +17,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
   <img src="https://img.shields.io/badge/macOS-Apple_Silicon%20%7C%20Intel-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon and Intel">
+  <img src="https://img.shields.io/badge/Windows-x86__64-0ea5e9?logo=windows&amp;logoColor=white" alt="Windows x86_64">
   <img src="https://img.shields.io/badge/Graphics-Kitty_GPU_%2B_Braille-06b6d4" alt="Kitty Graphics Protocol and Braille">
   <a href="https://cyberfracture.com"><img src="https://img.shields.io/badge/CYBERFRACTURE.COM-111827?style=flat" alt="CYBERFRACTURE.COM"></a>
 </p>
@@ -45,11 +46,11 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 
 | Pillar | What Cybercenter Ships |
 | --- | --- |
-| **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` on Linux and `shm_open` + `mmap` on macOS locally; streaming `f=24` direct over SSH) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on any terminal or `tmux`. |
+| **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` on Linux and `shm_open` + `mmap` on macOS locally; streaming `f=24` direct over SSH and in WezTerm on Windows) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on **Windows Terminal**, `tmux`, or any terminal. |
 | **Zero-Key Live Global Feeds** | Works immediately on first run with real keyless feeds: **Yahoo Finance** intraday OHLC candlesticks, **CelesTrak** SGP4 orbital mechanics, **OpenSky + automatic keyless `adsb.lol`** airspace radar, **SANS ISC + GeoIP + Feodo C2** threat telemetry, **Open-Meteo** 7-day forecasts, and **NOAA SWPC** solar X-ray/Kp space weather. |
-| **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (Linux AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`; macOS Apple Silicon &amp; discrete `IOAccelerator`), `Net & I/O`, and sortable interactive `Tasks` (`procfs` on Linux, native Mach/`sysctl`/`libproc` on macOS) with HDR curves, radial GPU dials, per-core blade waveforms, and thermals. |
-| **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio (Linux) and Core Audio (macOS, with automatic BlackHole / Loopback / Soundflower monitor detection) capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
-| **One Native Binary, Zero Bloat** | Single stripped static Linux `musl` (~3.6–4.4 MiB) or native macOS ARM64 Mach-O (~3.3 MiB, stock Apple system frameworks only) binary — zero third-party runtime dependencies, zero telemetry, atomic `0600` credential storage, and `strace`-verified zero network syscalls in `--demo` mode. |
+| **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (Linux AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`; macOS Apple Silicon &amp; discrete `IOAccelerator`; Windows display registry + NVIDIA `nvidia-smi`), `Net & I/O`, and sortable interactive `Tasks` (`procfs` on Linux, Mach/`sysctl`/`libproc` on macOS, Win32/NT `NtQuerySystemInformation`/`GetIfTable2`/`ToolHelp32` on Windows). |
+| **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio (Linux), Core Audio (macOS, with automatic BlackHole / Loopback / Soundflower monitor detection), and WASAPI (Windows, mic + Stereo Mix / VB-Cable / Voicemeeter loopback) capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
+| **One Native Binary, Zero Bloat** | Single stripped static Linux `musl` (~3.6–4.4 MiB), native macOS ARM64 Mach-O (~3.3 MiB), or native Windows x64 PE (`cybercenter.exe`) binary — zero third-party runtime dependencies, zero telemetry, private credential storage (`0600` on Unix, owner-only Protected DACL on Windows), and `strace`-verified zero network syscalls in `--demo` mode. |
 
 ---
 
@@ -131,12 +132,18 @@ Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle
 
 ## Quick Start
 
-### One-Command Install (Linux `x86_64` / `aarch64` & Apple Silicon macOS)
+### One-Command Install (Linux, macOS & Windows)
 
-Downloads the matching binary from [**GitHub Releases**](https://github.com/masterhej/cybercenter/releases/latest), verifies its SHA-256 checksum, and installs `cybercenter` to `/usr/local/bin` (or `~/.local/bin`):
+Downloads the matching binary from [**GitHub Releases**](https://github.com/masterhej/cybercenter/releases/latest), verifies its SHA-256 checksum, and installs `cybercenter` onto your `PATH`:
 
 ```bash
+# Linux (x86_64 / aarch64) & macOS (Apple Silicon)
 curl -fsSL https://raw.githubusercontent.com/masterhej/cybercenter/main/install.sh | sh
+```
+
+```powershell
+# Windows (x86_64 PowerShell)
+irm https://raw.githubusercontent.com/masterhej/cybercenter/main/install.ps1 | iex
 ```
 
 ### Native Linux Distro Packages (`x86_64` & `aarch64`)
@@ -145,19 +152,19 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter-1.1.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.1.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.2.0/cybercenter-1.2.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.2.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter_1.1.0_amd64.deb && sudo apt install ./cybercenter_1.1.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.2.0/cybercenter_1.2.0_amd64.deb && sudo apt install ./cybercenter_1.2.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter-1.1.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.1.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.2.0/cybercenter-1.2.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.2.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
-> **macOS Desktop Audio Loopback:** Microphone capture works out of the box via Core Audio. For live desktop/speaker output visualization on macOS, install a virtual loopback input such as [BlackHole 2ch](https://existential.audio/blackhole/) (or Loopback / Soundflower) — Cybercenter detects and prioritizes it automatically.
+> **Desktop Audio Loopback:** Linux captures desktop output automatically via PipeWire/PulseAudio monitors. On **macOS**, install [BlackHole 2ch](https://existential.audio/blackhole/) (or Loopback / Soundflower); on **Windows**, enable Stereo Mix or install VB-Cable / Voicemeeter — Cybercenter detects and prioritizes them automatically alongside your default microphone.
 
-### Build from Source (Rust 1.99+, Linux & macOS — Apple Silicon or Intel)
+### Build from Source (Rust 1.99+, Linux, macOS & Windows)
 
 ```bash
 git clone https://github.com/masterhej/cybercenter.git
@@ -232,6 +239,9 @@ python3 scripts/pty_check.py target/release/cybercenter --strace
 
 # On macOS (Apple Silicon or Intel): test, build stripped Mach-O binary, run PTY checks, and package dist/
 ./scripts/release-macos.sh
+
+# On Windows (PowerShell): test, build stripped x86_64 binary, and package dist/ (.zip + .exe + SHA256SUMS)
+powershell -ExecutionPolicy Bypass -File scripts/release-windows.ps1
 ```
 
 See [docs/validation.md](docs/validation.md) for verification notes and [docs/hollywood-checklist.md](docs/hollywood-checklist.md) for attribution boundaries.

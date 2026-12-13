@@ -414,6 +414,10 @@ fn verify_shm_frame(wire: &str, min_slots: usize, label: &str) {
     }
 }
 
+#[cfg_attr(
+    target_os = "windows",
+    ignore = "POSIX shared memory is unavailable on Windows"
+)]
 #[test]
 fn control_wall_kitty_shm_keeps_all_widgets_intact() {
     #[cfg(not(target_os = "macos"))]

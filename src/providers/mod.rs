@@ -753,11 +753,37 @@ fn stable_hash(text: &str) -> u64 {
     })
 }
 
+fn cache_root_for(
+    xdg_cache_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    localappdata: Option<&std::ffi::OsStr>,
+    temp: Option<&std::ffi::OsStr>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if let Some(root) = xdg_cache_home {
+        return Some(PathBuf::from(root));
+    }
+    if windows {
+        return localappdata
+            .map(PathBuf::from)
+            .or_else(|| temp.map(PathBuf::from));
+    }
+    home.map(|root| PathBuf::from(root).join(".cache"))
+}
+
 fn cache_dir() -> Option<PathBuf> {
-    let root = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".cache")))?;
-    Some(root.join("cybercenter"))
+    let xdg_cache_home = std::env::var_os("XDG_CACHE_HOME");
+    let home = std::env::var_os("HOME");
+    let localappdata = std::env::var_os("LOCALAPPDATA");
+    let temp = std::env::var_os("TEMP");
+    cache_root_for(
+        xdg_cache_home.as_deref(),
+        home.as_deref(),
+        localappdata.as_deref(),
+        temp.as_deref(),
+        cfg!(windows),
+    )
+    .map(|root| root.join("cybercenter"))
 }
 
 fn prune_cache(dir: &PathBuf) {
@@ -767,8 +793,12 @@ fn prune_cache(dir: &PathBuf) {
     let mut files: Vec<_> = read
         .flatten()
         .filter_map(|e| {
+            let path = e.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                return None;
+            }
             let m = e.metadata().ok()?;
-            Some((e.path(), m.len(), m.modified().ok()?))
+            m.is_file().then_some((path, m.len(), m.modified().ok()?))
         })
         .collect();
     let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
@@ -1152,6 +1182,39 @@ mod tests {
         probe.refresh_secs = 900;
         assert_eq!(signature(&config, None, "stocks"), stock_signature);
         assert_eq!(signature(&config, Some(&probe), "probe"), probe_signature);
+    }
+
+    #[test]
+    fn cache_root_resolution_covers_platform_fallbacks() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            cache_root_for(
+                Some(OsStr::new("xdg-cache")),
+                Some(OsStr::new("home")),
+                Some(OsStr::new("local")),
+                Some(OsStr::new("temp")),
+                true,
+            ),
+            Some(PathBuf::from("xdg-cache"))
+        );
+        assert_eq!(
+            cache_root_for(
+                None,
+                None,
+                Some(OsStr::new("local")),
+                Some(OsStr::new("temp")),
+                true
+            ),
+            Some(PathBuf::from("local"))
+        );
+        assert_eq!(
+            cache_root_for(None, None, None, Some(OsStr::new("temp")), true),
+            Some(PathBuf::from("temp"))
+        );
+        assert_eq!(
+            cache_root_for(None, Some(OsStr::new("home")), None, None, false),
+            Some(PathBuf::from("home").join(".cache"))
+        );
     }
 
     #[test]
