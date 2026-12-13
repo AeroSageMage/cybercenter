@@ -1023,7 +1023,7 @@ unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::c
         ctrl_type,
         CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT
     ) {
-        for _ in 0..40 {
+        for _ in 0..150 {
             if CONSOLE_RESTORED.load(Ordering::Acquire) {
                 break;
             }
@@ -1118,16 +1118,40 @@ fn event_loop(
         } else {
             Duration::from_secs_f64(1.0 / app.view.config.fps as f64)
         };
-        if events(app, interval.saturating_sub(started.elapsed()))? {
+        if wait_events(app, interval.saturating_sub(started.elapsed()), done)? {
             break;
         }
     }
     Ok(())
 }
-fn events(app: &mut App, timeout: Duration) -> io::Result<bool> {
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum EventPoll {
+    Timeout,
+    Activity,
+    Quit,
+}
+
+fn wait_events(app: &mut App, timeout: Duration, done: &AtomicBool) -> io::Result<bool> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !should_continue(done) {
+            return Ok(true);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match events(app, remaining.min(Duration::from_millis(50)))? {
+            EventPoll::Quit => return Ok(true),
+            EventPoll::Activity => return Ok(false),
+            EventPoll::Timeout if remaining <= Duration::from_millis(50) => return Ok(false),
+            EventPoll::Timeout => {}
+        }
+    }
+}
+
+fn events(app: &mut App, timeout: Duration) -> io::Result<EventPoll> {
     // The tty input backend needs a positive deadline to service pending key events.
     if !event::poll(timeout.max(Duration::from_millis(1)))? {
-        return Ok(false);
+        return Ok(EventPoll::Timeout);
     }
     let mut pending_drag: Option<MouseEvent> = None;
     let mut pending_resize: Option<(u16, u16)> = None;
@@ -1136,7 +1160,7 @@ fn events(app: &mut App, timeout: Duration) -> io::Result<bool> {
             Event::Key(key) => {
                 flush_pending(app, &mut pending_drag, &mut pending_resize);
                 if app.key(key) {
-                    return Ok(true);
+                    return Ok(EventPoll::Quit);
                 }
             }
             Event::Paste(text) => {
@@ -1157,7 +1181,7 @@ fn events(app: &mut App, timeout: Duration) -> io::Result<bool> {
         }
     }
     flush_pending(app, &mut pending_drag, &mut pending_resize);
-    Ok(false)
+    Ok(EventPoll::Activity)
 }
 
 fn flush_pending(app: &mut App, drag: &mut Option<MouseEvent>, resize: &mut Option<(u16, u16)>) {

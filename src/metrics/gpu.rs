@@ -7,10 +7,12 @@
 //! Windows enumerates display adapters from the registry and overlays live
 //! `nvidia-smi` telemetry where available.
 use crate::model::sanitize;
+#[cfg(target_os = "linux")]
+use std::fs;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
-#[cfg(target_os = "linux")]
-use std::{fs, path::Path};
 
 #[derive(Clone, Debug, Default)]
 pub struct GpuInfo {
@@ -713,7 +715,9 @@ pub(super) fn collect_gpus() -> Vec<GpuInfo> {
     let has_nvidia = entries.is_empty()
         || entries
             .iter()
-            .any(|e| windows_vendor(&e.driver_desc) == "NVIDIA");
+            .any(|e| windows_vendor(&e.driver_desc) == "NVIDIA")
+        || Path::new(r"C:\Windows\System32\nvidia-smi.exe").is_file()
+        || Path::new(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe").is_file();
     let rows = if has_nvidia {
         query_nvidia_smi().unwrap_or_default()
     } else {

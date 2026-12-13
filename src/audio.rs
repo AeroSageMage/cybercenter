@@ -204,6 +204,13 @@ fn open_monitor(
     Err(last_err)
 }
 
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+fn is_mic_name(lower: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| matches!(token, "mic" | "mics" | "microphone" | "microphones"))
+}
+
 #[cfg(any(test, target_os = "windows"))]
 fn windows_loopback_rank(name: &str) -> Option<u8> {
     const PREFERRED: [&str; 7] = [
@@ -216,7 +223,7 @@ fn windows_loopback_rank(name: &str) -> Option<u8> {
         "loopback",
     ];
     let n = name.to_ascii_lowercase();
-    if n.contains("microphone") || n.contains("mic") {
+    if is_mic_name(&n) {
         return None;
     }
     if let Some(rank) = PREFERRED.iter().position(|needle| n.contains(needle)) {
@@ -247,13 +254,16 @@ fn windows_loopback_ids(devices: &[(&str, &str)]) -> Vec<String> {
 #[cfg(any(test, target_os = "macos"))]
 fn macos_loopback_rank(name: &str) -> Option<u8> {
     let n = name.to_ascii_lowercase();
+    if is_mic_name(&n) {
+        return None;
+    }
     if n.contains("blackhole")
         || n.contains("loopback")
         || n.contains("soundflower")
         || n.contains("background music")
     {
         Some(0)
-    } else if n.contains("virtual") && !n.contains("microphone") && !n.contains("mic") {
+    } else if n.contains("virtual") {
         Some(1)
     } else {
         None
@@ -431,7 +441,9 @@ mod tests {
         assert_eq!(macos_loopback_ids(&devices), vec!["bh", "lb", "vbus"]);
         assert_eq!(macos_loopback_rank("Soundflower (2ch)"), Some(0));
         assert_eq!(macos_loopback_rank("VIRTUAL 1"), Some(1));
+        assert_eq!(macos_loopback_rank("Virtual Audio (Dynamic)"), Some(1));
         assert_eq!(macos_loopback_rank("OBS Virtual Mic"), None);
+        assert_eq!(macos_loopback_rank("Loopback Microphone"), None);
         assert_eq!(macos_loopback_rank("Built-in Input"), None);
         assert!(macos_loopback_ids(&[("Speaker", "sp")]).is_empty());
     }
@@ -459,9 +471,14 @@ mod tests {
                 "virtual"
             ]
         );
+        assert_eq!(
+            windows_loopback_rank("Stereo Mix (Microsoft Audio)"),
+            Some(0)
+        );
         assert_eq!(windows_loopback_rank("Wave Out Mix"), Some(2));
         assert_eq!(windows_loopback_rank("Virtual Audio Bus"), Some(7));
         assert_eq!(windows_loopback_rank("Virtual Microphone"), None);
+        assert_eq!(windows_loopback_rank("Loopback Microphone"), None);
         assert_eq!(windows_loopback_rank("Built-in Input"), None);
     }
 

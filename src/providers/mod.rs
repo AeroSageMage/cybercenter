@@ -753,6 +753,10 @@ fn stable_hash(text: &str) -> u64 {
     })
 }
 
+fn non_empty_env(value: Option<&std::ffi::OsStr>) -> Option<&std::ffi::OsStr> {
+    value.filter(|v| !v.is_empty())
+}
+
 fn cache_root_for(
     xdg_cache_home: Option<&std::ffi::OsStr>,
     home: Option<&std::ffi::OsStr>,
@@ -760,15 +764,15 @@ fn cache_root_for(
     temp: Option<&std::ffi::OsStr>,
     windows: bool,
 ) -> Option<PathBuf> {
-    if let Some(root) = xdg_cache_home {
+    if let Some(root) = non_empty_env(xdg_cache_home) {
         return Some(PathBuf::from(root));
     }
     if windows {
-        return localappdata
+        return non_empty_env(localappdata)
             .map(PathBuf::from)
-            .or_else(|| temp.map(PathBuf::from));
+            .or_else(|| non_empty_env(temp).map(PathBuf::from));
     }
-    home.map(|root| PathBuf::from(root).join(".cache"))
+    non_empty_env(home).map(|root| PathBuf::from(root).join(".cache"))
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -786,6 +790,16 @@ fn cache_dir() -> Option<PathBuf> {
     .map(|root| root.join("cybercenter"))
 }
 
+fn is_cache_file(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    ext == "json" && stem.len() == 16 && stem.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn prune_cache(dir: &PathBuf) {
     let Ok(read) = fs::read_dir(dir) else {
         return;
@@ -794,7 +808,7 @@ fn prune_cache(dir: &PathBuf) {
         .flatten()
         .filter_map(|e| {
             let path = e.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            if !is_cache_file(&path) {
                 return None;
             }
             let m = e.metadata().ok()?;
@@ -1208,6 +1222,16 @@ mod tests {
             Some(PathBuf::from("local"))
         );
         assert_eq!(
+            cache_root_for(
+                Some(OsStr::new("")),
+                None,
+                Some(OsStr::new("local")),
+                Some(OsStr::new("temp")),
+                true
+            ),
+            Some(PathBuf::from("local"))
+        );
+        assert_eq!(
             cache_root_for(None, None, None, Some(OsStr::new("temp")), true),
             Some(PathBuf::from("temp"))
         );
@@ -1215,6 +1239,9 @@ mod tests {
             cache_root_for(None, Some(OsStr::new("home")), None, None, false),
             Some(PathBuf::from("home").join(".cache"))
         );
+        assert!(is_cache_file(std::path::Path::new("0123456789abcdef.json")));
+        assert!(!is_cache_file(std::path::Path::new("settings.json")));
+        assert!(!is_cache_file(std::path::Path::new("0123456789abcdef.tmp")));
     }
 
     #[test]

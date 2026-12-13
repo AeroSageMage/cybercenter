@@ -16,13 +16,13 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
     $InstallDir = Join-Path ([System.Environment]::GetEnvironmentVariable('LOCALAPPDATA')) 'Programs\cybercenter'
 }
 $InstallDir = [System.Environment]::ExpandEnvironmentVariables($InstallDir).Trim()
+if ($InstallDir -notmatch '^([A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)') {
+    throw "cybercenter installer: CYBERCENTER_INSTALL_DIR must be a fully qualified Windows path (got '$InstallDir')"
+}
+$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 if ($InstallDir.Contains(';')) {
     throw 'cybercenter installer: install directory must not contain semicolons'
 }
-if (-not [System.IO.Path]::IsPathRooted($InstallDir)) {
-    throw "cybercenter installer: CYBERCENTER_INSTALL_DIR must be an absolute path (got '$InstallDir')"
-}
-$InstallDir = [System.IO.Path]::GetFullPath($InstallDir)
 
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('cybercenter-install-' + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $TempDir | Out-Null
