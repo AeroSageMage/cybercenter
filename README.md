@@ -13,7 +13,6 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <p>
-  <a href="https://github.com/Alex9001/cybercenter/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/Alex9001/cybercenter/ci.yml?branch=main&amp;label=CI" alt="CI status"></a>
   <a href="https://github.com/Alex9001/cybercenter/releases"><img src="https://img.shields.io/github/downloads/Alex9001/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
