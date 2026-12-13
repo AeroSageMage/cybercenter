@@ -338,7 +338,12 @@ pub fn demo_snapshot(spec: &ProbeSpec, seed: u64, tick: u64) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Write, net::TcpListener, thread, time::Duration};
+    use std::{
+        io::{Read, Write},
+        net::{Shutdown, TcpListener},
+        thread,
+        time::Duration,
+    };
 
     #[test]
     fn json_path_extracts_nested_keys_arrays_and_slashes() {
@@ -391,12 +396,16 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
             let payload = r#"{"metrics":{"rtt":37.5}}"#;
             let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{payload}",
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{payload}",
                 payload.len()
             );
             stream.write_all(resp.as_bytes()).unwrap();
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Write);
         });
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(3)))
