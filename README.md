@@ -27,9 +27,11 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 
 <p>
   <sub>
-    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 42-second 1080p @ 30 FPS showcase video (in-repo MP4)</a></strong>
+    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 42-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
     &nbsp;·&nbsp;
     <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
+    &nbsp;·&nbsp;
+    Music: <em>Kuiperwave</em> (CYBER FRACTURE)
   </sub>
 </p>
 
