@@ -975,7 +975,7 @@ fn interpolate(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
+    use std::net::{Shutdown, TcpListener, TcpStream};
     use std::time::Instant;
 
     fn accept_deadline(server: TcpListener) -> Option<TcpStream> {
@@ -983,7 +983,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
             match server.accept() {
-                Ok((stream, _)) => return Some(stream),
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    return Some(stream);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5))
                 }
@@ -1004,6 +1008,8 @@ mod tests {
             let mut request = [0; 512];
             let _ = stream.read(&mut request);
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\n1234567890123456").unwrap();
+            let _ = stream.flush();
+            let _ = stream.shutdown(Shutdown::Write);
         });
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(2)))
@@ -1049,6 +1055,8 @@ mod tests {
                     "HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nRetry-After: 17\r\nConnection: close\r\n\r\n"
                 );
                 stream.write_all(response.as_bytes()).unwrap();
+                let _ = stream.flush();
+                let _ = stream.shutdown(Shutdown::Write);
             });
             let error = get(&ureq::agent(), &format!("http://{addr}"), 16).unwrap_err();
             assert!(error.message.contains(expected));
