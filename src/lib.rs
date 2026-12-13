@@ -12,6 +12,7 @@ pub mod matrix;
 pub mod metrics;
 pub mod model;
 mod moon_view;
+pub mod opsec;
 pub mod palette;
 pub mod pass_radar;
 pub mod plasma;

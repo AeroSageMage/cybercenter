@@ -45,6 +45,7 @@ fn make_state(kind: Option<Kind>) -> ViewState {
         matrix_modes: Default::default(),
         matrix_salts: Default::default(),
         air_projections: Default::default(),
+        opsec_ctrls: Default::default(),
         orbit_cameras: Default::default(),
         tracking: Default::default(),
         audio: Default::default(),
@@ -106,6 +107,43 @@ fn bench_scene(name: &str, kind: Option<Kind>, frames: u64, _floor_us: f64) {
     );
 }
 
+fn bench_opsec(frames: u64) {
+    for mode in cybercenter::opsec::OpsecMode::ALL {
+        let mut state = make_state(Some(Kind::Opsec));
+        let id = state.widget().id.clone();
+        state.opsec_ctrls.entry(id).or_default().mode = mode;
+        let mut term = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        let empty = BTreeMap::new();
+        for _ in 0..5 {
+            state.tick += 1;
+            term.draw(|f| draw(f, &state, &empty)).unwrap();
+        }
+        let mut draw_ns = 0u128;
+        let cpu0 = cpu_ns();
+        let start = Instant::now();
+        for _ in 0..frames {
+            state.tick += 1;
+            term.draw(|f| {
+                let t0 = Instant::now();
+                draw(f, &state, &empty);
+                draw_ns += t0.elapsed().as_nanos();
+            })
+            .unwrap();
+        }
+        let full_us = start.elapsed().as_secs_f64() * 1e6 / frames as f64;
+        let draw_us = draw_ns as f64 / 1e3 / frames as f64;
+        let cpu_us = match (cpu0, cpu_ns()) {
+            (Some(a), Some(b)) if b >= a => (b - a) as f64 / 1e3 / frames as f64,
+            _ => full_us,
+        };
+        let label = format!("opsec-{}", mode.label().to_ascii_lowercase());
+        println!(
+            "{label:<14} cpu {cpu_us:7.1} us ({:5.0} fps) | wall {full_us:7.1} us | draw {draw_us:6.1} us",
+            1e6 / cpu_us.max(1.0)
+        );
+    }
+}
+
 fn main() {
     let gpu = std::env::var_os("BENCH_GPU").is_some();
     if gpu {
@@ -147,6 +185,7 @@ fn main() {
     for (name, kind) in cases {
         bench_scene(name, kind, frames, floor_us);
     }
+    bench_opsec(frames);
     if let Some(rss) = peak_rss_kib() {
         println!(
             "\nPeak RSS (VmHWM): {:.1} MiB ({rss} KiB)",

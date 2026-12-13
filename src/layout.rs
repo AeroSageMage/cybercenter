@@ -60,6 +60,8 @@ pub enum HitTarget {
     StarfieldTab(u8),
     MatrixTab(u8),
     AirProjTab(u8),
+    OpsecTab(u8),
+    OpsecStrike,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

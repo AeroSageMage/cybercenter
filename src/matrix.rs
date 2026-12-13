@@ -644,6 +644,7 @@ mod tests {
             matrix_mode: Default::default(),
             matrix_salt: 0,
             air_projection: Default::default(),
+            opsec_ctrl: Default::default(),
             accent: Color::Green,
             ascii,
             reduced_color: reduced,

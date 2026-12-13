@@ -22,6 +22,8 @@ pub enum MouseAction {
     SelectStarfieldTab(u8),
     SelectMatrixTab(u8),
     SelectAirProjTab(u8),
+    SelectOpsecTab(u8),
+    TriggerOpsecStrike,
     ScrollChannel(i8),
     ScrollPane { index: usize, delta: i8 },
     DragPane { index: usize, dx: i16, dy: i16 },
@@ -124,6 +126,8 @@ fn click_action(target: HitTarget) -> MouseAction {
         HitTarget::StarfieldTab(tab) => MouseAction::SelectStarfieldTab(tab),
         HitTarget::MatrixTab(tab) => MouseAction::SelectMatrixTab(tab),
         HitTarget::AirProjTab(tab) => MouseAction::SelectAirProjTab(tab),
+        HitTarget::OpsecTab(tab) => MouseAction::SelectOpsecTab(tab),
+        HitTarget::OpsecStrike => MouseAction::TriggerOpsecStrike,
     }
 }
 

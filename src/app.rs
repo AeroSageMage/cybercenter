@@ -96,6 +96,7 @@ impl App {
             matrix_modes: Default::default(),
             matrix_salts: Default::default(),
             air_projections: Default::default(),
+            opsec_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),
@@ -360,6 +361,13 @@ impl App {
             {
                 self.view.track(&self.snapshots, key)
             }
+            KeyCode::Char('f' | 'F' | 'd' | 'D')
+                if matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen)
+                    && self.view.widget().kind == crate::scenes::Kind::Opsec =>
+            {
+                self.view.track(&self.snapshots, key);
+                self.fx.trigger_pulse(self.screen_area, false);
+            }
             KeyCode::Up | KeyCode::Down
                 if matches!(self.view.screen, Screen::Fullscreen)
                     && self.view.widget().kind == crate::scenes::Kind::System =>
@@ -559,6 +567,20 @@ impl App {
                     .air_projections
                     .insert(id, crate::map_proj::AirProjection::from_index(tab));
             }
+            MouseAction::SelectOpsecTab(tab) => {
+                let id = self.view.widget().id.clone();
+                self.view.opsec_ctrls.entry(id).or_default().mode =
+                    crate::opsec::OpsecMode::from_index(tab);
+            }
+            MouseAction::TriggerOpsecStrike => {
+                let id = self.view.widget().id.clone();
+                self.view
+                    .opsec_ctrls
+                    .entry(id)
+                    .or_default()
+                    .trigger_strike(self.view.tick);
+                self.fx.trigger_pulse(self.screen_area, false);
+            }
             MouseAction::ScrollChannel(delta) => self.select_widget(if delta > 0 { -1 } else { 1 }),
             MouseAction::ScrollPane { index, delta } => self.scroll_pane(index, delta),
             MouseAction::DragPane { index, dx, dy } => self.drag_pane(index, dx, dy),
@@ -719,6 +741,10 @@ impl App {
             crate::scenes::Kind::System => {
                 let page = self.view.telemetry_pages.entry(id).or_default();
                 *page = page.step(true);
+                return;
+            }
+            crate::scenes::Kind::Opsec => {
+                self.view.opsec_ctrls.entry(id).or_default().step_mode(true);
                 return;
             }
             crate::scenes::Kind::Wireframe => {}
@@ -1522,6 +1548,35 @@ mod tests {
         assert_eq!(a.view.air_projections[&id], AirProjection::Equirectangular);
         a.apply_mouse_action(MouseAction::SelectAirProjTab(3));
         assert_eq!(a.view.air_projections[&id], AirProjection::Azimuthal);
+
+        a.view.config.dashboards[0].widgets[4].kind = Kind::Opsec;
+        a.view.tick = 120;
+        a.control(KeyCode::Right);
+        assert_eq!(
+            a.view.opsec_ctrls[&id].mode,
+            crate::opsec::OpsecMode::Maze3d
+        );
+        a.control(KeyCode::Char('m'));
+        assert_eq!(
+            a.view.opsec_ctrls[&id].mode,
+            crate::opsec::OpsecMode::Pipes4d
+        );
+        a.control(KeyCode::Char('v'));
+        assert_eq!(
+            a.view.opsec_ctrls[&id].mode,
+            crate::opsec::OpsecMode::Terminal
+        );
+        a.control(KeyCode::Char('f'));
+        assert_eq!(a.view.opsec_ctrls[&id].strikes, 1);
+        assert_eq!(a.view.opsec_ctrls[&id].last_strike_tick, 120);
+        a.control(KeyCode::Char('t'));
+        assert_eq!(a.view.opsec_ctrls[&id].salt, 1);
+        a.control(KeyCode::Char('+'));
+        assert_eq!(a.view.opsec_ctrls[&id].intensity, 4);
+        a.apply_mouse_action(MouseAction::SelectOpsecTab(5));
+        assert_eq!(a.view.opsec_ctrls[&id].mode, crate::opsec::OpsecMode::Onion);
+        a.apply_mouse_action(MouseAction::TriggerOpsecStrike);
+        assert_eq!(a.view.opsec_ctrls[&id].strikes, 2);
         let _ = std::fs::remove_file(a.path);
     }
 

@@ -378,6 +378,9 @@ pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
     if kind == Kind::Globe {
         return "COMPOSITE";
     }
+    if kind == Kind::Opsec {
+        return "OPSEC";
+    }
     let Some(key) = kind.source_key() else {
         return "SYNTH";
     };
@@ -480,6 +483,17 @@ fn register_pane_tabs(
             &crate::map_proj::tab_rects(inner, scene.air_projection),
             HitTarget::AirProjTab,
         ),
+        Kind::Opsec => {
+            push_tabs(
+                hits,
+                &crate::opsec::tab_rects(inner, scene.opsec_ctrl.mode),
+                HitTarget::OpsecTab,
+            );
+            let strike = crate::opsec::strike_rect(inner);
+            if !strike.is_empty() {
+                hits.push(strike, HitTarget::OpsecStrike);
+            }
+        }
         _ => {}
     }
 }

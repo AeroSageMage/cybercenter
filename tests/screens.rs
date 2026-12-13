@@ -40,6 +40,7 @@ fn view() -> ViewState {
         matrix_modes: Default::default(),
         matrix_salts: Default::default(),
         air_projections: Default::default(),
+        opsec_ctrls: Default::default(),
         orbit_cameras: Default::default(),
         tracking: Default::default(),
         audio: Default::default(),
@@ -149,6 +150,7 @@ fn deterministic_screen_fixtures() {
             "probe",
             "starfield",
             "plasma",
+            "opsec",
         ] {
             let path = format!("tests/fixtures/{kind}-{width}x{height}.txt");
             let actual = fixture(width, height, kind);
@@ -186,6 +188,7 @@ fn all_screens_tolerate_tiny_terminals() {
             "moon",
             "pulse_log",
             "probe",
+            "opsec",
         ] {
             fixture(width, height, kind);
         }
@@ -459,4 +462,41 @@ fn control_wall_kitty_shm_keeps_all_widgets_intact() {
         cleanup_on_exit(&mut sink);
     }
     set_runtime_caps(GpuCaps::default());
+}
+
+#[test]
+fn opsec_all_six_views_render_across_modes_and_themes() {
+    use cybercenter::{opsec::OpsecMode, palette::ThemeId, scenes::Kind};
+    let empty = BTreeMap::new();
+    for mode in OpsecMode::ALL {
+        for (w, h, theme, ascii) in [
+            (80, 24, ThemeId::PhosphorMint, false),
+            (160, 50, ThemeId::CrimsonOps, false),
+            (220, 55, ThemeId::ArcticRadar, false),
+            (80, 24, ThemeId::AmberCrt, true),
+        ] {
+            let mut state = view();
+            state.config.theme = theme;
+            state.ascii = ascii;
+            state.screen = Screen::Fullscreen;
+            state.config.dashboards[0].widgets[4].kind = Kind::Opsec;
+            let id = state.widget().id.clone();
+            let ctrl = state.opsec_ctrls.entry(id).or_default();
+            ctrl.mode = mode;
+            ctrl.trigger_strike(118);
+            state.tick = 122;
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| draw(f, &state, &empty)).unwrap();
+            let buf = term.backend().buffer();
+            if ascii {
+                assert!(
+                    buf.content.iter().all(|c| c.symbol().is_ascii()),
+                    "{mode:?} {w}x{h} emitted non-ASCII"
+                );
+            }
+            let text: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(text.contains("OPSEC MAINFRAME"));
+            assert!(text.contains("OPS/s"));
+        }
+    }
 }

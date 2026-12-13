@@ -50,6 +50,7 @@ pub struct ViewState {
     pub matrix_modes: BTreeMap<String, crate::matrix::MatrixMode>,
     pub matrix_salts: BTreeMap<String, u64>,
     pub air_projections: BTreeMap<String, crate::map_proj::AirProjection>,
+    pub opsec_ctrls: BTreeMap<String, crate::opsec::OpsecCtrl>,
     pub orbit_cameras: BTreeMap<String, crate::input::OrbitCamera>,
     pub tracking: BTreeMap<String, crate::tracking::Tracking>,
     pub audio: crate::audio::AudioFrame,
@@ -154,6 +155,7 @@ impl ViewState {
             Kind::Plasma => self.track_plasma(key),
             Kind::Starfield => self.track_starfield(key),
             Kind::Matrix => self.track_matrix(key),
+            Kind::Opsec => self.track_opsec(key),
             Kind::Wireframe => self.track_camera(key),
             Kind::Satellites | Kind::Flights | Kind::Weather | Kind::Stocks => {
                 self.track_feed(raw, key);
@@ -247,6 +249,21 @@ impl ViewState {
                 let salt = self.matrix_salts.entry(id).or_insert(0);
                 *salt = salt.wrapping_add(1);
             }
+            _ => {}
+        }
+    }
+
+    fn track_opsec(&mut self, key: crossterm::event::KeyCode) {
+        use crossterm::event::KeyCode;
+        let id = self.widget().id.clone();
+        let ctrl = self.opsec_ctrls.entry(id).or_default();
+        match key {
+            KeyCode::Left => ctrl.step_mode(false),
+            KeyCode::Right | KeyCode::Char('v' | 'V') => ctrl.step_mode(true),
+            KeyCode::Char('t' | 'T') => ctrl.shuffle(),
+            KeyCode::Char('f' | 'F' | 'd' | 'D') => ctrl.trigger_strike(self.tick),
+            KeyCode::Char('+' | '=') => ctrl.adjust_intensity(1),
+            KeyCode::Char('-') => ctrl.adjust_intensity(-1),
             _ => {}
         }
     }
@@ -731,6 +748,11 @@ fn scene<'a>(state: &'a ViewState, widget: &'a Widget, data: &'a Sources) -> Sce
             .get(&widget.id)
             .copied()
             .unwrap_or_default(),
+        opsec_ctrl: state
+            .opsec_ctrls
+            .get(&widget.id)
+            .copied()
+            .unwrap_or_default(),
         accent: theme::ink(widget.accent.parse().unwrap_or(Color::Cyan)),
         ascii: state.ascii,
         reduced_color: state.reduced_color,
@@ -953,6 +975,7 @@ mod tests {
             matrix_modes: Default::default(),
             matrix_salts: Default::default(),
             air_projections: Default::default(),
+            opsec_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),

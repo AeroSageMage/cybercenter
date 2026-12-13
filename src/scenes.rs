@@ -38,6 +38,7 @@ pub enum Kind {
     Scope,
     PulseLog,
     Probe,
+    Opsec,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -68,6 +69,7 @@ pub const PANELS: &[Kind] = &[
     Kind::Scope,
     Kind::PulseLog,
     Kind::Probe,
+    Kind::Opsec,
 ];
 
 impl Kind {
@@ -100,6 +102,7 @@ impl Kind {
             "scope",
             "pulse_log",
             "probe",
+            "opsec",
         ];
         KEYS[self as usize]
     }
@@ -132,6 +135,7 @@ impl Kind {
             "AUDIO ANALYZER",
             "WORLD PULSE",
             "CUSTOM PROBE",
+            "OPSEC MAINFRAME",
         ];
         TITLES[self as usize]
     }
@@ -165,6 +169,7 @@ impl Kind {
             "Audio deck: wave, FFT, XY, waterfall, radial, VU, 3D",
             "Cross-feed alerts and signal bus",
             "Declarative HTTP/JSON metric",
+            "Mainframe breach: 3D maze, 4D pipes, glitch term, 0-day, onion",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -200,6 +205,7 @@ pub struct SceneState<'a> {
     pub matrix_mode: crate::matrix::MatrixMode,
     pub matrix_salt: u64,
     pub air_projection: crate::map_proj::AirProjection,
+    pub opsec_ctrl: crate::opsec::OpsecCtrl,
     pub accent: Color,
     pub ascii: bool,
     pub reduced_color: bool,
@@ -248,6 +254,7 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::Scope => crate::scope::render(buf, rect, state),
         Kind::PulseLog => pulse_board(buf, rect, state),
         Kind::Probe => probe_board(buf, rect, state),
+        Kind::Opsec => crate::opsec::render(buf, rect, state),
     }
 }
 
@@ -1613,6 +1620,7 @@ mod tests {
             matrix_mode: Default::default(),
             matrix_salt: 0,
             air_projection: Default::default(),
+            opsec_ctrl: Default::default(),
             accent: crate::theme::MINT,
             ascii,
             reduced_color: true,

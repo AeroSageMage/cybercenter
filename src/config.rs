@@ -472,7 +472,10 @@ impl Widget {
             id: new_id(),
             kind,
             title: String::new(),
-            accent: if kind == crate::scenes::Kind::Wireframe {
+            accent: if matches!(
+                kind,
+                crate::scenes::Kind::Wireframe | crate::scenes::Kind::Opsec
+            ) {
                 "green"
             } else {
                 "cyan"
@@ -520,7 +523,7 @@ impl Dashboard {
     pub fn new(config: &Config) -> Self {
         use crate::scenes::Kind::*;
         let kinds = [
-            Stocks, Weather, Solar, Scope, Wireframe, Satellites, Flights, Threats, System, Matrix,
+            Stocks, Weather, Solar, Scope, Wireframe, Satellites, Flights, Threats, System, Opsec,
             Starfield, Plasma,
         ];
         Self {

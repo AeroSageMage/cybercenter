@@ -106,6 +106,15 @@ fn add_widget_commands(kind: Kind, list: &mut Vec<Command>) {
             add("Next matrix rain type", "→", KeyCode::Right);
             add("Shuffle matrix seed", "T", Char('t'));
         }
+        Kind::Opsec => {
+            add("Next OPSEC mainframe view", "M", Char('m'));
+            add("Previous OPSEC view", "←", KeyCode::Left);
+            add("Next OPSEC view", "→", KeyCode::Right);
+            add("Deploy countermeasure strike", "F", Char('f'));
+            add("Escalate new breach wave", "T", Char('t'));
+            add("Increase threat intensity", "+", Char('+'));
+            add("Decrease threat intensity", "-", Char('-'));
+        }
         Kind::System => {
             add("Cycle telemetry page", "M", Char('m'));
             add("Previous telemetry page", "←", KeyCode::Left);
