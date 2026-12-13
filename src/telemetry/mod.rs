@@ -373,7 +373,7 @@ fn gpu_overview_card(buf: &mut Buffer, r: Rect, h: &Host, ascii: bool) {
         .map_or_else(|| g.card.clone(), |t| format!("{t:.0}{deg}"));
     section(buf, r, &format!("GPU 0  {}", g.name), &tag, MINT);
     let busy = g.busy_pct.unwrap_or(0.0);
-    let vp = g.vram_pct().unwrap_or(0.0);
+    let vp = g.vram_pct();
     if r.height >= 2 {
         let line = row(r, 1);
         pair(buf, line, "LOAD", &format!("{busy:.0}%"), MINT);
@@ -391,7 +391,7 @@ fn gpu_overview_card(buf: &mut Buffer, r: Rect, h: &Host, ascii: bool) {
         pair(buf, line, "VRAM", &vs, TEAL);
         let gw = line.width.saturating_sub(vs.len() as u16 + 8);
         if gw >= 4 {
-            gauge(buf, cols(line, 6, gw), Some(vp / 100.0), TEAL, ascii);
+            gauge(buf, cols(line, 6, gw), vp.map(|p| p / 100.0), TEAL, ascii);
         }
     }
     if r.height >= 4 {
@@ -839,7 +839,10 @@ fn compact_overview(buf: &mut Buffer, r: Rect, h: &Host, s: &SceneState) {
     if has_gpu && let Some(g) = h.gpus.first() {
         let gl = row(r, y);
         let gb = g.busy_pct.unwrap_or(0.0);
-        let tag = format!("{gb:.0}%  V:{:.0}%", g.vram_pct().unwrap_or(0.0));
+        let vtag = g
+            .vram_pct()
+            .map_or_else(|| "—".into(), |v| format!("{v:.0}%"));
+        let tag = format!("{gb:.0}%  V:{vtag}");
         pair(buf, gl, "GPU", &tag, MINT);
         let gw = gl.width.saturating_sub(tag.len() as u16 + 7);
         if gw >= 4 {

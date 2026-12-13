@@ -112,6 +112,8 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
             os.kill(process.pid, signal.SIGWINCH)
             resized = True
         if age >= deadline:
+            if process.poll() is not None:
+                break
             if first_output is None:
                 raise RuntimeError(f"no frame rendered before {exit_kind}")
             action_sent = True

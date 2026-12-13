@@ -36,7 +36,7 @@ case "$arch" in
     ;;
 esac
 
-if ! file "$binary" | grep -q "Mach-O 64-bit executable ${mach_arch}"; then
+if ! file "$binary" | grep -Eq "Mach-O 64-bit executable ${mach_arch}($|[[:space:]])"; then
   echo "release-macos: unexpected binary format: $(file "$binary")" >&2
   exit 1
 fi

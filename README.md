@@ -2,12 +2,12 @@
 
 <h1>C Y B E R C E N T E R</h1>
 
-<p><strong>A native HiDPI Linux terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio DSP, and 27 live &amp; procedural channels — packed into one ~4 MiB static Rust binary.<br>
+<p><strong>A native HiDPI Linux &amp; macOS terminal control wall.</strong><br>
+Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio &amp; Core Audio DSP, and 27 live &amp; procedural channels — packed into one ~3–4 MiB native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
-  <a href="https://github.com/Alex9001/cybercenter/releases/download/v1.0.0/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_42s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 42s 1080p Showcase Video"></a>
+  <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_42s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 42s 1080p Showcase Video"></a>
   <a href="https://github.com/Alex9001/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/Alex9001/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-8b5cf6?style=for-the-badge" alt="License MPL-2.0"></a>
 </p>
@@ -17,6 +17,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   <a href="https://github.com/Alex9001/cybercenter/releases"><img src="https://img.shields.io/github/downloads/Alex9001/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
+  <img src="https://img.shields.io/badge/macOS-Apple_Silicon%20%7C%20Intel-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon and Intel">
   <img src="https://img.shields.io/badge/Graphics-Kitty_GPU_%2B_Braille-06b6d4" alt="Kitty Graphics Protocol and Braille">
   <a href="https://cyberfracture.com"><img src="https://img.shields.io/badge/CYBERFRACTURE.COM-111827?style=flat" alt="CYBERFRACTURE.COM"></a>
 </p>
@@ -29,7 +30,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   <sub>
     <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 42-second 1080p @ 30 FPS showcase video (in-repo MP4)</a></strong>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Alex9001/cybercenter/releases/download/v1.0.0/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
+    <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
   </sub>
 </p>
 
@@ -43,11 +44,11 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 
 | Pillar | What Cybercenter Ships |
 | --- | --- |
-| **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` locally; streaming `f=24` direct over SSH) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on any terminal or `tmux`. |
+| **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` on Linux and `shm_open` + `mmap` on macOS locally; streaming `f=24` direct over SSH) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on any terminal or `tmux`. |
 | **Zero-Key Live Global Feeds** | Works immediately on first run with real keyless feeds: **Yahoo Finance** intraday OHLC candlesticks, **CelesTrak** SGP4 orbital mechanics, **OpenSky + automatic keyless `adsb.lol`** airspace radar, **SANS ISC + GeoIP + Feodo C2** threat telemetry, **Open-Meteo** 7-day forecasts, and **NOAA SWPC** solar X-ray/Kp space weather. |
-| **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`), `Net & I/O`, and sortable interactive `Tasks` views with HDR gradient curves, radial GPU dials, per-core blade waveforms, PSI stall metrics, and multi-sensor thermals. |
-| **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio microphone & desktop output monitor capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
-| **One Static Binary, Zero Bloat** | Single stripped static Linux `musl` binary (~4 MiB), zero runtime dependencies, zero telemetry, zero external widget subprocesses, atomic `0600` credential storage, and `strace`-verified zero network syscalls in `--demo` mode. |
+| **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (Linux AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`; macOS Apple Silicon &amp; discrete `IOAccelerator`), `Net & I/O`, and sortable interactive `Tasks` (`procfs` on Linux, native Mach/`sysctl`/`libproc` on macOS) with HDR curves, radial GPU dials, per-core blade waveforms, and thermals. |
+| **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio (Linux) and Core Audio (macOS, with automatic BlackHole / Loopback / Soundflower monitor detection) capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
+| **One Native Binary, Zero Bloat** | Single stripped static Linux `musl` (~3.6–4.4 MiB) or native macOS ARM64 Mach-O (~3.3 MiB, stock Apple system frameworks only) binary — zero third-party runtime dependencies, zero telemetry, atomic `0600` credential storage, and `strace`-verified zero network syscalls in `--demo` mode. |
 
 ---
 
@@ -129,18 +130,27 @@ Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle
 
 ## Quick Start
 
-### Option 1 — Prebuilt Static Linux Binaries (Recommended)
+### Option 1 — Prebuilt Binaries (Linux & macOS — Recommended)
 
-Zero dependencies, statically linked with `musl`. Grab the latest binary for `x86_64` or `aarch64` from [**GitHub Releases**](https://github.com/Alex9001/cybercenter/releases/latest):
+Grab the latest stripped binary for **Linux (`x86_64`, `aarch64`, static `musl`)** or **macOS Apple Silicon (`aarch64-apple-darwin`)** from [**GitHub Releases**](https://github.com/Alex9001/cybercenter/releases/latest):
 
 ```bash
-# Linux x86_64
+# Linux x86_64 (static musl)
 curl -fLO https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-x86_64-unknown-linux-musl
 chmod +x cybercenter-x86_64-unknown-linux-musl
 ./cybercenter-x86_64-unknown-linux-musl
+
+# macOS Apple Silicon (M1 / M2 / M3 / M4)
+curl -fLO https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-aarch64-apple-darwin
+chmod +x cybercenter-aarch64-apple-darwin
+xattr -d com.apple.quarantine cybercenter-aarch64-apple-darwin 2>/dev/null || true
+./cybercenter-aarch64-apple-darwin
 ```
 
-### Option 2 — Build from Source (Rust 1.99+, Linux)
+> [!NOTE]
+> **macOS Desktop Audio Loopback:** Microphone capture works out of the box via Core Audio. For live desktop/speaker output visualization on macOS, install a virtual loopback input such as [BlackHole 2ch](https://existential.audio/blackhole/) (or Loopback / Soundflower) — Cybercenter detects and prioritizes it automatically.
+
+### Option 2 — Build from Source (Rust 1.99+, Linux & macOS — Apple Silicon or Intel)
 
 ```bash
 git clone https://github.com/Alex9001/cybercenter.git
@@ -211,6 +221,9 @@ python3 scripts/pty_check.py target/release/cybercenter --strace
 
 # Build stripped static x86_64 + aarch64 Linux musl release artifacts + SHA256SUMS
 ./scripts/release.sh
+
+# On macOS (Apple Silicon or Intel): test, build stripped Mach-O binary, run PTY checks, and package dist/
+./scripts/release-macos.sh
 ```
 
 See [docs/validation.md](docs/validation.md) for verification notes and [docs/hollywood-checklist.md](docs/hollywood-checklist.md) for attribution boundaries.
