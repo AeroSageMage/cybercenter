@@ -7,13 +7,13 @@ Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</c
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
-  <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_40s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 40s 1080p Showcase Video"></a>
-  <a href="https://github.com/Alex9001/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/Alex9001/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
+  <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_40s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 40s 1080p Showcase Video"></a>
+  <a href="https://github.com/masterhej/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/masterhej/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-8b5cf6?style=for-the-badge" alt="License MPL-2.0"></a>
 </p>
 
 <p>
-  <a href="https://github.com/Alex9001/cybercenter/releases"><img src="https://img.shields.io/github/downloads/Alex9001/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
+  <a href="https://github.com/masterhej/cybercenter/releases"><img src="https://img.shields.io/github/downloads/masterhej/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
   <img src="https://img.shields.io/badge/macOS-Apple_Silicon%20%7C%20Intel-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon and Intel">
@@ -29,7 +29,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   <sub>
     <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 40-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
+    <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
     &nbsp;·&nbsp;
     Music: <em>Kuiperwave</em> (CYBER FRACTURE)
   </sub>
@@ -133,16 +133,16 @@ Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle
 
 ### Option 1 — Prebuilt Binaries (Linux & macOS — Recommended)
 
-Grab the latest stripped binary for **Linux (`x86_64`, `aarch64`, static `musl`)** or **macOS Apple Silicon (`aarch64-apple-darwin`)** from [**GitHub Releases**](https://github.com/Alex9001/cybercenter/releases/latest):
+Grab the latest stripped binary for **Linux (`x86_64`, `aarch64`, static `musl`)** or **macOS Apple Silicon (`aarch64-apple-darwin`)** from [**GitHub Releases**](https://github.com/masterhej/cybercenter/releases/latest):
 
 ```bash
 # Linux x86_64 (static musl)
-curl -fLO https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-x86_64-unknown-linux-musl
+curl -fLO https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-x86_64-unknown-linux-musl
 chmod +x cybercenter-x86_64-unknown-linux-musl
 ./cybercenter-x86_64-unknown-linux-musl
 
 # macOS Apple Silicon (M1 / M2 / M3 / M4)
-curl -fLO https://github.com/Alex9001/cybercenter/releases/latest/download/cybercenter-aarch64-apple-darwin
+curl -fLO https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-aarch64-apple-darwin
 chmod +x cybercenter-aarch64-apple-darwin
 xattr -d com.apple.quarantine cybercenter-aarch64-apple-darwin 2>/dev/null || true
 ./cybercenter-aarch64-apple-darwin
@@ -154,7 +154,7 @@ xattr -d com.apple.quarantine cybercenter-aarch64-apple-darwin 2>/dev/null || tr
 ### Option 2 — Build from Source (Rust 1.99+, Linux & macOS — Apple Silicon or Intel)
 
 ```bash
-git clone https://github.com/Alex9001/cybercenter.git
+git clone https://github.com/masterhej/cybercenter.git
 cd cybercenter
 cargo build --release
 ./target/release/cybercenter
