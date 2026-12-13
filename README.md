@@ -131,27 +131,33 @@ Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle
 
 ## Quick Start
 
-### Option 1 — Prebuilt Binaries (Linux & macOS — Recommended)
+### One-Command Install (Linux `x86_64` / `aarch64` & Apple Silicon macOS)
 
-Grab the latest stripped binary for **Linux (`x86_64`, `aarch64`, static `musl`)** or **macOS Apple Silicon (`aarch64-apple-darwin`)** from [**GitHub Releases**](https://github.com/masterhej/cybercenter/releases/latest):
+Downloads the matching binary from [**GitHub Releases**](https://github.com/masterhej/cybercenter/releases/latest), verifies its SHA-256 checksum, and installs `cybercenter` to `/usr/local/bin` (or `~/.local/bin`):
 
 ```bash
-# Linux x86_64 (static musl)
-curl -fLO https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-x86_64-unknown-linux-musl
-chmod +x cybercenter-x86_64-unknown-linux-musl
-./cybercenter-x86_64-unknown-linux-musl
+curl -fsSL https://raw.githubusercontent.com/masterhej/cybercenter/main/install.sh | sh
+```
 
-# macOS Apple Silicon (M1 / M2 / M3 / M4)
-curl -fLO https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-aarch64-apple-darwin
-chmod +x cybercenter-aarch64-apple-darwin
-xattr -d com.apple.quarantine cybercenter-aarch64-apple-darwin 2>/dev/null || true
-./cybercenter-aarch64-apple-darwin
+### Native Linux Distro Packages (`x86_64` & `aarch64`)
+
+Prebuilt zero-dependency static packages are attached to every [**GitHub Release**](https://github.com/masterhej/cybercenter/releases/latest) (swap `x86_64`/`amd64` for `aarch64`/`arm64` on ARM64):
+
+```bash
+# Arch Linux (.pkg.tar.zst)
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter-1.1.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.1.0-1-x86_64.pkg.tar.zst
+
+# Debian / Ubuntu (.deb)
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter_1.1.0_amd64.deb && sudo apt install ./cybercenter_1.1.0_amd64.deb
+
+# Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.1.0/cybercenter-1.1.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.1.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
 > **macOS Desktop Audio Loopback:** Microphone capture works out of the box via Core Audio. For live desktop/speaker output visualization on macOS, install a virtual loopback input such as [BlackHole 2ch](https://existential.audio/blackhole/) (or Loopback / Soundflower) — Cybercenter detects and prioritizes it automatically.
 
-### Option 2 — Build from Source (Rust 1.99+, Linux & macOS — Apple Silicon or Intel)
+### Build from Source (Rust 1.99+, Linux & macOS — Apple Silicon or Intel)
 
 ```bash
 git clone https://github.com/masterhej/cybercenter.git
@@ -220,8 +226,9 @@ Cybercenter works live **with zero API keys**. Optional tokens unlock higher rat
 # PTY lifecycle, resize, signal restoration, RSS/CPU, and optional strace zero-network demo check
 python3 scripts/pty_check.py target/release/cybercenter --strace
 
-# Build stripped static x86_64 + aarch64 Linux musl release artifacts + SHA256SUMS
+# Build stripped static x86_64 + aarch64 Linux musl release artifacts + Arch/Debian/Alpine packages
 ./scripts/release.sh
+./scripts/package-linux.sh
 
 # On macOS (Apple Silicon or Intel): test, build stripped Mach-O binary, run PTY checks, and package dist/
 ./scripts/release-macos.sh
