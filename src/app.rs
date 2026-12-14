@@ -84,7 +84,7 @@ impl App {
             mode: options.mode,
             config: config.clone(),
             dashboard: 0,
-            capacity: 12,
+            capacity: 13,
             screen: Screen::Dashboard,
             telemetry_pages: Default::default(),
             telemetry_ctrls: Default::default(),
@@ -360,13 +360,18 @@ impl App {
             KeyCode::Left
             | KeyCode::Right
             | KeyCode::Char('v' | 'V' | '+' | '=' | '-' | 't' | 'T')
-                if matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen) =>
+                if matches!(
+                    self.view.screen,
+                    Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
+                ) =>
             {
                 self.view.track(&self.snapshots, key)
             }
             KeyCode::Char('f' | 'F' | 'd' | 'D')
-                if matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen)
-                    && self.view.widget().kind == crate::scenes::Kind::Opsec =>
+                if matches!(
+                    self.view.screen,
+                    Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
+                ) && self.view.opsec_active() =>
             {
                 self.view.track(&self.snapshots, key);
                 self.fx.trigger_pulse(self.screen_area, false);
@@ -504,19 +509,25 @@ impl App {
         }
     }
     fn open_opsec(&mut self) {
-        let widgets = &mut self.view.config.dashboards[self.view.dashboard].widgets;
-        if let Some(pos) = widgets
+        if let Some(pos) = self
+            .view
+            .widgets()
             .iter()
             .position(|w| w.kind == crate::scenes::Kind::Opsec)
         {
-            self.view.selected = pos;
+            if matches!(self.view.screen, Screen::Fullscreen) && self.view.selected == pos {
+                self.view.screen = Screen::Dashboard;
+            } else {
+                self.view.selected = pos;
+                self.view.screen = Screen::Fullscreen;
+            }
         } else {
-            let slot = 9.min(widgets.len().saturating_sub(1));
-            widgets[slot].kind = crate::scenes::Kind::Opsec;
-            widgets[slot].title.clear();
-            self.view.selected = slot;
+            self.view.screen = if matches!(self.view.screen, Screen::Opsec) {
+                Screen::Dashboard
+            } else {
+                Screen::Opsec
+            };
         }
-        self.view.screen = Screen::Fullscreen;
         self.fx.trigger_focus(self.screen_area, self.view.palette());
     }
     fn cycle_theme(&mut self) {
@@ -535,7 +546,10 @@ impl App {
         self.trigger_switch_fx();
     }
     pub fn mouse_event(&mut self, event: MouseEvent) {
-        if !matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen) {
+        if !matches!(
+            self.view.screen,
+            Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
+        ) {
             return;
         }
         let now_ms = self.started.elapsed().as_millis() as u64;
@@ -589,12 +603,12 @@ impl App {
                     .insert(id, crate::map_proj::AirProjection::from_index(tab));
             }
             MouseAction::SelectOpsecTab(tab) => {
-                let id = self.view.widget().id.clone();
+                let id = self.view.opsec_key();
                 self.view.opsec_ctrls.entry(id).or_default().mode =
                     crate::opsec::OpsecMode::from_index(tab);
             }
             MouseAction::TriggerOpsecStrike => {
-                let id = self.view.widget().id.clone();
+                let id = self.view.opsec_key();
                 self.view
                     .opsec_ctrls
                     .entry(id)
@@ -731,6 +745,11 @@ impl App {
         }
     }
     fn cycle_mesh(&mut self) {
+        if matches!(self.view.screen, Screen::Opsec) {
+            let id = self.view.opsec_key();
+            self.view.opsec_ctrls.entry(id).or_default().step_mode(true);
+            return;
+        }
         let kind = self.view.widget().kind;
         let id = self.view.widget().id.clone();
         match kind {

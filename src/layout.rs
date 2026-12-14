@@ -175,7 +175,7 @@ fn control_desk(
         body.width.saturating_sub(rail_width).saturating_sub(gap),
         body.height,
     );
-    if capacity == 12 {
+    if capacity >= 12 {
         control_twelve(plan, work, selected, widget_count);
     } else {
         add_pane(plan, selected, clip(work, body), true, widget_count);
@@ -213,7 +213,7 @@ fn control_twelve(plan: &mut LayoutPlan, work: Rect, selected: usize, widget_cou
         bottom_cell(work, bottom_y, lower, 1),
         bottom_cell(work, bottom_y, lower, 2),
     ];
-    supporting(selected)
+    supporting(selected, widget_count)
         .zip(slots)
         .for_each(|(index, rect)| add_pane(plan, index, clip(rect, work), false, widget_count));
 }
@@ -223,10 +223,15 @@ fn control_side_width(width: u16) -> u16 {
     desired.min(width.saturating_sub(1))
 }
 
-fn supporting(selected: usize) -> impl Iterator<Item = usize> {
-    [8, 9, 0, 5, 3, 7]
+fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
+    let order = if widget_count >= 13 {
+        [8, 12, 0, 5, 3, 9]
+    } else {
+        [8, 9, 0, 5, 3, 7]
+    };
+    order
         .into_iter()
-        .filter(move |index| *index != selected)
+        .filter(move |&index| index != selected && index < widget_count)
         .take(5)
 }
 

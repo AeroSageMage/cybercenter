@@ -19,6 +19,7 @@ type Sources = BTreeMap<String, Snapshot>;
 pub enum Screen {
     Dashboard,
     Fullscreen,
+    Opsec,
     Picker { query: String, cursor: usize },
     Commands { query: String, cursor: usize },
     Settings(Box<crate::settings::Settings>),
@@ -91,7 +92,8 @@ impl ViewState {
         }
         match self.layout() {
             DeskLayout::ControlDesk => {
-                self.capacity == 12 && desk::supporting(self.selected).any(|i| wanted(&widgets[i]))
+                self.capacity >= 12
+                    && desk::supporting(self.selected, widgets.len()).any(|i| wanted(&widgets[i]))
             }
             DeskLayout::DualScope if widgets.len() > 1 => {
                 let mut other = self.secondary % widgets.len();
@@ -142,8 +144,24 @@ impl ViewState {
         )
     }
 
+    pub(crate) fn opsec_key(&self) -> String {
+        if matches!(self.screen, Screen::Opsec) {
+            "__opsec__".into()
+        } else {
+            self.widget().id.clone()
+        }
+    }
+
+    pub(crate) fn opsec_active(&self) -> bool {
+        matches!(self.screen, Screen::Opsec) || self.widget().kind == Kind::Opsec
+    }
+
     pub(crate) fn track(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
         use crossterm::event::KeyCode;
+        if matches!(self.screen, Screen::Opsec) {
+            self.track_opsec(key);
+            return;
+        }
         let kind = self.widget().kind;
         match kind {
             Kind::System => self.track_system(key),
@@ -255,7 +273,7 @@ impl ViewState {
 
     fn track_opsec(&mut self, key: crossterm::event::KeyCode) {
         use crossterm::event::KeyCode;
-        let id = self.widget().id.clone();
+        let id = self.opsec_key();
         let ctrl = self.opsec_ctrls.entry(id).or_default();
         match key {
             KeyCode::Left => ctrl.step_mode(false),
@@ -278,7 +296,7 @@ pub fn capacity(width: u16, height: u16) -> usize {
     if width < 64 || height < 18 {
         1
     } else if width >= 132 && height >= 34 {
-        12
+        13
     } else {
         6
     }
@@ -999,7 +1017,7 @@ mod tests {
     #[test]
     fn source_info_distinguishes_local_art() {
         assert!(source_lines(Kind::Matrix, &BTreeMap::new(), 0)[0].contains("LOCAL"));
-        assert_eq!(panel_count(&state()), 12);
+        assert_eq!(panel_count(&state()), 13);
         assert_eq!(utc_stamp(1_704_067_200), "2024-01-01 00:00:00 UTC");
         let display = BTreeMap::new();
         assert!(
@@ -1098,7 +1116,7 @@ mod tests {
         view.config.dashboards[0].widgets[4].kind = Kind::Weather;
         assert_eq!(view.widget().kind, Kind::Weather);
         assert!(text(&screen(160, 50, &view)).contains("5 WEATHER"));
-        assert_eq!(panel_count(&view), 12);
+        assert_eq!(panel_count(&view), 13);
     }
     #[test]
     fn duplicate_instances_resolve_only_their_own_snapshots() {

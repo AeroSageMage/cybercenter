@@ -526,8 +526,8 @@ impl Dashboard {
     pub fn new(config: &Config) -> Self {
         use crate::scenes::Kind::*;
         let kinds = [
-            Stocks, Weather, Solar, Scope, Wireframe, Satellites, Flights, Threats, System, Opsec,
-            Starfield, Plasma,
+            Stocks, Weather, Solar, Scope, Wireframe, Satellites, Flights, Threats, System, Matrix,
+            Starfield, Plasma, Opsec,
         ];
         Self {
             id: new_id(),
@@ -553,6 +553,20 @@ impl Config {
     pub fn ensure_dashboards(&mut self) {
         if self.dashboards.is_empty() {
             self.dashboards.push(Dashboard::new(self));
+            return;
+        }
+        let template = self.clone();
+        for dashboard in &mut self.dashboards {
+            if dashboard.widgets.len() == 12
+                && !dashboard
+                    .widgets
+                    .iter()
+                    .any(|w| w.kind == crate::scenes::Kind::Opsec)
+            {
+                dashboard
+                    .widgets
+                    .push(Widget::new(crate::scenes::Kind::Opsec, &template));
+            }
         }
     }
     fn validate_dashboards(&self) -> Result<(), String> {
@@ -589,8 +603,8 @@ impl Dashboard {
         if self.name.trim().is_empty() || !valid_label(&self.name) {
             return Err("dashboard name must contain 1–80 characters".into());
         }
-        if self.widgets.len() != 12 {
-            return Err("each dashboard requires twelve positions".into());
+        if !(12..=13).contains(&self.widgets.len()) {
+            return Err("each dashboard requires twelve or thirteen positions".into());
         }
         for widget in &self.widgets {
             valid_id(&widget.id, ids)?;
@@ -799,10 +813,10 @@ fn valid_label(value: &str) -> bool {
     value.chars().count() <= 80 && !value.chars().any(char::is_control)
 }
 
-fn legacy_kinds(
-    mut kinds: [crate::scenes::Kind; 12],
+fn legacy_kinds<const N: usize>(
+    mut kinds: [crate::scenes::Kind; N],
     enabled: &[String],
-) -> [crate::scenes::Kind; 12] {
+) -> [crate::scenes::Kind; N] {
     if enabled.is_empty() {
         return kinds;
     }

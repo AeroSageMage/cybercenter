@@ -18,9 +18,9 @@
  │                      │ │              ⠈⠱⢄⠈⠒⢄ ⠉⠒⠢⠤⡧⠳⡊⠁ ⡔⠁⣠⠋                 │
  │                      │ │                 ⠑⢄⡀⠑⠒⠤⣀⣀⣱⡠⡧⠒⠉⡠⠞⠁                  │
  │                      │ │                   ⠈⠑⠒⠤⠤⠤⠬⠧⠧⠒⠉                     │
- │ PgUp/Dn  1/2         │ ┃ M  Change model                   FRESNEL 64 × 14 ┃
+ │ PgUp/Dn  1/3         │ ┃ M  Change model                   FRESNEL 64 × 14 ┃
  └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  : Commands  Tab Channel  Enter Focus  O Opsec  Y Theme  W Layout  X CRT  ▸ RUN
 
-Styled buffer FNV: 8b0b7f5938acbb73
+Styled buffer FNV: 6f3a2b30f234da0c

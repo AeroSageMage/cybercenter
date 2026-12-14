@@ -8,14 +8,18 @@ use ratatui::text::Span;
 pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hits: &mut HitMap) {
     let area = frame.area();
     if area.width < 20 || area.height < 8 {
-        pane(
-            frame,
-            area,
-            state,
-            state.selected,
-            &instance_snapshots(state, state.selected, raw),
-            hits,
-        );
+        if matches!(state.screen, Screen::Opsec) {
+            opsec_pane(frame, area, state, hits);
+        } else {
+            pane(
+                frame,
+                area,
+                state,
+                state.selected,
+                &instance_snapshots(state, state.selected, raw),
+                hits,
+            );
+        }
         return;
     }
     let header_height = if area.width >= 112 && area.height >= 32 {
@@ -41,7 +45,9 @@ pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hit
         area.height - header_height - 2,
     );
     let count = capacity(area.width, area.height);
-    if count == 1 || matches!(state.screen, Screen::Fullscreen) {
+    if matches!(state.screen, Screen::Opsec) {
+        opsec_pane(frame, body, state, hits);
+    } else if count == 1 || matches!(state.screen, Screen::Fullscreen) {
         pane(
             frame,
             body,
@@ -206,7 +212,8 @@ fn wall(
     );
     let start = state.selected / count * count;
     let rail_data: Option<Vec<_>> = plan.rail.map(|rail| {
-        let data: Vec<_> = (start..start + count)
+        let end = (start + count).min(state.widgets().len());
+        let data: Vec<_> = (start..end)
             .map(|i| instance_snapshots(state, i, raw))
             .collect();
         directory(frame, rail, state, start, &data, hits);
@@ -361,10 +368,15 @@ fn system_summary(s: &Snapshot) -> String {
         .unwrap_or_else(|| "CPU sampling".into())
 }
 
-pub(super) fn supporting(selected: usize) -> impl Iterator<Item = usize> {
-    [8, 9, 0, 5, 3, 7]
+pub(super) fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
+    let order = if widget_count >= 13 {
+        [8, 12, 0, 5, 3, 9]
+    } else {
+        [8, 9, 0, 5, 3, 7]
+    };
+    order
         .into_iter()
-        .filter(move |i| *i != selected)
+        .filter(move |&i| i != selected && i < widget_count)
         .take(5)
 }
 
@@ -402,6 +414,24 @@ pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
         Kind::Probe => "PROBE",
         _ => "FEED",
     }
+}
+
+fn opsec_pane(frame: &mut Frame, r: Rect, state: &ViewState, hits: &mut HitMap) {
+    let mut widget = Widget::new(Kind::Opsec, &state.config);
+    widget.id = "__opsec__".into();
+    let empty = Sources::new();
+    let scene = scene(state, &widget, &empty);
+    let inner = crate::holo::hud::plate(
+        frame,
+        r,
+        Kind::Opsec.title(),
+        "OPSEC",
+        scene.accent,
+        true,
+        state.ascii,
+    );
+    scenes::render(frame.buffer_mut(), inner, Kind::Opsec, &scene);
+    register_pane_tabs(Kind::Opsec, inner, true, &scene, hits);
 }
 
 fn pane(
@@ -516,7 +546,7 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: 
         write(buf, top, &format!(" {} ", state.notice), fg(AMBER).bg(BASE));
     }
     theme::fill(buf, line, BAR);
-    let focus = if matches!(state.screen, Screen::Fullscreen) {
+    let focus = if matches!(state.screen, Screen::Fullscreen | Screen::Opsec) {
         ("Esc", "Back")
     } else {
         ("Enter", "Focus")

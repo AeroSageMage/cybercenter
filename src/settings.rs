@@ -123,13 +123,14 @@ impl Settings {
         let mut config = config.clone();
         config.ensure_dashboards();
         let dashboard = dashboard.min(config.dashboards.len().saturating_sub(1));
+        let last = config.dashboards[dashboard].widgets.len().saturating_sub(1);
         Self {
             config,
             credentials: credentials.clone(),
             origin_dashboard: dashboard,
             origin_widget: widget,
             dashboard,
-            section: widget.map_or(0, |w| 6 + w.min(11)),
+            section: widget.map_or(0, |w| 6 + w.min(last)),
             field: 0,
             editing: None,
             edit_cursor: 0,
@@ -323,7 +324,8 @@ impl Settings {
                 self.field = 0;
             }
             KeyCode::Right => {
-                self.section = (self.section + 1).min(17);
+                let max_section = 5 + self.config.dashboards[self.dashboard].widgets.len();
+                self.section = (self.section + 1).min(max_section);
                 self.field = 0;
             }
             KeyCode::Up | KeyCode::BackTab => {
@@ -408,7 +410,11 @@ impl Settings {
         }
     }
     fn widget(&self) -> &crate::config::Widget {
-        &self.config.dashboards[self.dashboard].widgets[self.section.saturating_sub(6).min(11)]
+        let widgets = &self.config.dashboards[self.dashboard].widgets;
+        &widgets[self
+            .section
+            .saturating_sub(6)
+            .min(widgets.len().saturating_sub(1))]
     }
     fn activate_observatory(&mut self, field: Field) -> bool {
         match field {
@@ -442,7 +448,12 @@ impl Settings {
         }
     }
     fn widget_mut(&mut self) -> &mut crate::config::Widget {
-        &mut self.config.dashboards[self.dashboard].widgets[self.section.saturating_sub(6).min(11)]
+        let widgets = &mut self.config.dashboards[self.dashboard].widgets;
+        let idx = self
+            .section
+            .saturating_sub(6)
+            .min(widgets.len().saturating_sub(1));
+        &mut widgets[idx]
     }
     fn cycle_accent(&mut self) {
         const COLORS: &[&str] = &["cyan", "green", "yellow", "blue", "magenta", "red", "white"];

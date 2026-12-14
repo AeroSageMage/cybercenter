@@ -30,6 +30,7 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
     };
     let commands = [
         ("Toggle fullscreen", "Enter", Enter),
+        ("Open OPSEC Mainframe", "O", Char('o')),
         ("Inspect channel source", "I", Char('i')),
         ("Replace widget", "P", Char('p')),
         ("Channel settings", "S", Char('s')),
@@ -56,7 +57,12 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
             target: Target::Key(key),
         })
         .collect();
-    add_widget_commands(state.widget().kind, &mut list);
+    let active_kind = if state.opsec_active() {
+        Kind::Opsec
+    } else {
+        state.widget().kind
+    };
+    add_widget_commands(active_kind, &mut list);
     list.extend(state.widgets().iter().enumerate().map(|(i, w)| Command {
         label: format!("Channel {:02}  {}", i + 1, w.label()),
         hint: "Jump",
