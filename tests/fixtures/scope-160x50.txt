@@ -47,6 +47,6 @@
  ┃ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰····|·····                                                                                  RMS -10.3 dBFS ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit                  ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: 553bd1388ebe32b5
+Styled buffer FNV: 2f0fc15fad39500e

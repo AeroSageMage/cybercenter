@@ -21,6 +21,6 @@
  ┃▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: 1a69ff044e10afe0
+Styled buffer FNV: f19f7315400df489

@@ -47,6 +47,6 @@
  ┃ Load 1/5/15m  2.82  3.18  2.84                                                                                      186 processes   4 runnable   1 blocked ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit                  ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: 26d37d688db1a21b
+Styled buffer FNV: e66161be61a4eee4

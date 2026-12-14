@@ -47,6 +47,6 @@
  ┃ FW  87% · 1832 OPS/s · T1 SYN-SHIELD · x2 · RING0.ROOTKIT                                                                                      [F] STRIKE  ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit                  ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: d825b2bdee058f1d
+Styled buffer FNV: e653596a192751b6

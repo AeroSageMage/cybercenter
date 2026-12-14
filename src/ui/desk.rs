@@ -555,6 +555,7 @@ fn footer_keys(
         (":", "Commands"),
         channel,
         focus,
+        ("O", "Opsec"),
         ("Y", "Theme"),
         ("W", "Layout"),
         ("X", "CRT"),
@@ -583,6 +584,7 @@ fn footer_hit(key: &str) -> Option<HitTarget> {
     match key {
         "Y" => Some(HitTarget::ThemePill),
         "W" => Some(HitTarget::LayoutPill),
+        "O" => Some(HitTarget::OpsecPill),
         _ => None,
     }
 }

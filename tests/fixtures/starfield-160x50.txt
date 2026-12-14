@@ -47,6 +47,6 @@
  ┃                                            ⡀⢀                                           ⠐                                                                  ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit                  ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: f3c8499422e99744
+Styled buffer FNV: ff11d0d23f614563

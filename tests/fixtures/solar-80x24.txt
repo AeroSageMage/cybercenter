@@ -21,6 +21,6 @@
  ┃A  ⠅⢕ ⢕⠅⠅⢕⠅⠅⢐⠅⠅⢐⠅⢕ ⠅⢕ ⢕⢐⢐⠅⠅ ⢐⠅⠅⢐⠅⢕ ⠅⠅ 0  ███████████████████████████████████┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: 016bdfaeb8fb806e
+Styled buffer FNV: 8f711868f3d48217

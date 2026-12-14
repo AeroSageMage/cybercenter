@@ -21,6 +21,6 @@
  ┃ M  Change model                                            FRESNEL 64 × 14 ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: 59c0e59bfc2dfdd2
+Styled buffer FNV: 9754a883631acbdb

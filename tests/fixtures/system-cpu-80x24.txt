@@ -21,6 +21,6 @@
  ┃     912  S    4  postgres            ▰··········   15.0%   2.2%   720 MiB  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: c8d263f4712142b0
+Styled buffer FNV: 3c67cb33dee78f39

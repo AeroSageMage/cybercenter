@@ -21,6 +21,6 @@
  ┃    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: b31e5ef7250a3c57
+Styled buffer FNV: 085d7b21011f4d7a

@@ -21,6 +21,6 @@
  ┃                                        /home       1.2 TiB / 2.0 TiB (59%) ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: cae41b7e5423ded8
+Styled buffer FNV: 72defc9e53652591

@@ -119,6 +119,7 @@ pub struct Options {
     pub ascii: bool,
     pub theme: Option<ThemeId>,
     pub layout: Option<DeskLayout>,
+    pub opsec: bool,
     pub help: bool,
 }
 impl Default for Options {
@@ -132,6 +133,7 @@ impl Default for Options {
             ascii: false,
             theme: None,
             layout: None,
+            opsec: false,
             help: false,
         }
     }
@@ -161,6 +163,7 @@ impl Options {
             }
             "--seed" => self.seed = number(args, arg, 0, u64::MAX)?,
             "--ascii" => self.ascii = true,
+            "--opsec" => self.opsec = true,
             "--theme" | "--layout" => self.display_arg(arg, args)?,
             "--help" | "-h" => self.help = true,
             _ => return Err(format!("unknown option: {arg}")),

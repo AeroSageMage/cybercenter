@@ -47,6 +47,6 @@
  │ 12 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │←/→ Pick  +/- Zoom  V View  T Tour       │ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰·|··  RMS -10.3 dBFS │
  └─────────────────────────┘ └────────────────────────────────────────┘ └─────────────────────────────────────────┘ └─────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Enter Focus  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit               ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ : Commands  Tab Channel  Enter Focus  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit      ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: 4ab9a18cf449d0b4
+Styled buffer FNV: 3a8acf1eaf108fdd

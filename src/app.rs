@@ -129,6 +129,9 @@ impl App {
             demo_sig_cache: None,
             dirty: true,
         };
+        if options.opsec {
+            app.open_opsec();
+        }
         app.configure_feeds();
         app
     }
@@ -482,6 +485,7 @@ impl App {
                 self.view.config.audio_reactive = !self.view.config.audio_reactive;
                 self.persist();
             }
+            'o' => self.open_opsec(),
             'h' | 'j' | 'k' if self.view.widget().kind == crate::scenes::Kind::Wireframe => {
                 self.orbit_key(c);
             }
@@ -498,6 +502,22 @@ impl App {
             'k' => cam.drag(0, -6),
             _ => {}
         }
+    }
+    fn open_opsec(&mut self) {
+        let widgets = &mut self.view.config.dashboards[self.view.dashboard].widgets;
+        if let Some(pos) = widgets
+            .iter()
+            .position(|w| w.kind == crate::scenes::Kind::Opsec)
+        {
+            self.view.selected = pos;
+        } else {
+            let slot = 9.min(widgets.len().saturating_sub(1));
+            widgets[slot].kind = crate::scenes::Kind::Opsec;
+            widgets[slot].title.clear();
+            self.view.selected = slot;
+        }
+        self.view.screen = Screen::Fullscreen;
+        self.fx.trigger_focus(self.screen_area, self.view.palette());
     }
     fn cycle_theme(&mut self) {
         self.view.config.theme = self.view.config.theme.next();
@@ -531,6 +551,7 @@ impl App {
             }
             MouseAction::CycleLayout => self.cycle_layout(),
             MouseAction::CycleTheme => self.cycle_theme(),
+            MouseAction::OpenOpsec => self.open_opsec(),
             MouseAction::SelectScopeTab(tab) => {
                 let id = self.view.widget().id.clone();
                 self.view

@@ -21,6 +21,6 @@
  ┃ FW  87% · 1832 OPS/s · T1                                      [F] STRIKE  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: df22ce52deb66d62
+Styled buffer FNV: 8cd31ab02558a3cb

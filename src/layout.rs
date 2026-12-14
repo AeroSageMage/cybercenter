@@ -54,6 +54,7 @@ pub enum HitTarget {
     RailSlot(usize),
     LayoutPill,
     ThemePill,
+    OpsecPill,
     ScopeTab(u8),
     TelemetryTab(u8),
     PlasmaTab(u8),

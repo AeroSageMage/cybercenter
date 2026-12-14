@@ -21,6 +21,6 @@
  ┃←/→ Target   +/- Zoom   M Proj   V List   T Tour                            ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: 1f94619b6c8f1e33
+Styled buffer FNV: dbcce040b358f2f6

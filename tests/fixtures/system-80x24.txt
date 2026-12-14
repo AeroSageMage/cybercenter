@@ -21,6 +21,6 @@
  ┃ Load 1/5/15m  2.82  3.18  2.84      186 processes   4 runnable   1 blocked ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: e2db51ee4375116a
+Styled buffer FNV: a97aad8970e18ea3

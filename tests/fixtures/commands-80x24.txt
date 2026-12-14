@@ -21,6 +21,6 @@
  │ PgU└──────────────────────────────────────────────────────────────────┘ 14 ┃
  └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Enter Focus  Y Theme  W Layout  X CRT           ▸ RUN
+ : Commands  Tab Channel  Enter Focus  O Opsec  Y Theme  W Layout  X CRT  ▸ RUN
 
-Styled buffer FNV: 30fc142d48880b87
+Styled buffer FNV: 9ed8a3c56740d2a6

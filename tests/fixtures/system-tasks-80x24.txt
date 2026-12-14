@@ -21,6 +21,6 @@
  ┃  Interrupts 9.7k/s   Context switches 3.3k/s                               ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  Y Theme  W Layout  X CRT  P Replace   ▸ RUN
+ : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
 
-Styled buffer FNV: c2d7e33739ba964f
+Styled buffer FNV: d945e5949e6b8962
