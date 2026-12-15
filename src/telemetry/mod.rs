@@ -288,9 +288,9 @@ fn tabs(buf: &mut Buffer, r: Rect, page: Page, ascii: bool) {
             buf,
             r,
             if ascii {
-                "</> M View  V/T"
+                "</> D View  V/T"
             } else {
-                "←/→ M View · V/T"
+                "←/→ D View · V/T"
             },
             fg(MUTED),
         );

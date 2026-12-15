@@ -526,8 +526,20 @@ impl Dashboard {
     pub fn new(config: &Config) -> Self {
         use crate::scenes::Kind::*;
         let kinds = [
-            Stocks, Weather, Solar, Scope, Wireframe, Satellites, Flights, Threats, System, Matrix,
-            Starfield, Plasma, Opsec,
+            Stocks,
+            Weather,
+            Solar,
+            Scope,
+            Wireframe,
+            Satellites,
+            Flights,
+            Threats,
+            GlobalThreats,
+            System,
+            Matrix,
+            Starfield,
+            Plasma,
+            Opsec,
         ];
         Self {
             id: new_id(),
@@ -557,16 +569,7 @@ impl Config {
         }
         let template = self.clone();
         for dashboard in &mut self.dashboards {
-            if dashboard.widgets.len() == 12
-                && !dashboard
-                    .widgets
-                    .iter()
-                    .any(|w| w.kind == crate::scenes::Kind::Opsec)
-            {
-                dashboard
-                    .widgets
-                    .push(Widget::new(crate::scenes::Kind::Opsec, &template));
-            }
+            upgrade_dashboard_slots(dashboard, &template);
         }
     }
     fn validate_dashboards(&self) -> Result<(), String> {
@@ -603,8 +606,8 @@ impl Dashboard {
         if self.name.trim().is_empty() || !valid_label(&self.name) {
             return Err("dashboard name must contain 1–80 characters".into());
         }
-        if !(12..=13).contains(&self.widgets.len()) {
-            return Err("each dashboard requires twelve or thirteen positions".into());
+        if !(12..=14).contains(&self.widgets.len()) {
+            return Err("each dashboard requires twelve to fourteen positions".into());
         }
         for widget in &self.widgets {
             valid_id(&widget.id, ids)?;
@@ -613,6 +616,28 @@ impl Dashboard {
         Ok(())
     }
 }
+fn upgrade_dashboard_slots(dashboard: &mut Dashboard, template: &Config) {
+    use crate::scenes::Kind;
+    if dashboard.widgets.len() <= 13
+        && !dashboard
+            .widgets
+            .iter()
+            .any(|w| w.kind == Kind::GlobalThreats)
+    {
+        let pos = dashboard
+            .widgets
+            .iter()
+            .position(|w| w.kind == Kind::Threats)
+            .map_or(dashboard.widgets.len(), |i| i + 1);
+        dashboard
+            .widgets
+            .insert(pos, Widget::new(Kind::GlobalThreats, template));
+    }
+    if dashboard.widgets.len() <= 13 && !dashboard.widgets.iter().any(|w| w.kind == Kind::Opsec) {
+        dashboard.widgets.push(Widget::new(Kind::Opsec, template));
+    }
+}
+
 fn valid_id(id: &str, ids: &mut std::collections::HashSet<String>) -> Result<(), String> {
     if !valid_id_text(id) || !ids.insert(id.into()) {
         return Err(

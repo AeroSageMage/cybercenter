@@ -1,5 +1,5 @@
 # Cybercenter configuration version 2. An empty dashboard collection is
-# initialized in memory with the default thirteen widget positions and written
+# initialized in memory with the default fourteen widget positions and written
 # as stable dashboard/widget IDs on the first successful save. A wireframe
 # widget accepts mesh = "trefoil", "torus", "mobius", "klein", "lorenz",
 # "harmonic_sphere", "tesseract", "double_helix", "dyson_core", "black_hole",

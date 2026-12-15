@@ -1,7 +1,7 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ GPU 1/2  AMD Radeon RX 6600 XT  [amdgpu 0000:03:00.0]                      │
  │                 ⣀⣀⣀⣀⡀                                 ⣀⣀⣀⡀⡀                │
@@ -21,6 +21,6 @@
  ┃ −60s                                now  −60s                          now ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 2d0ab0b3863724c2
+Styled buffer FNV: 4a7dc41624b1fbc1

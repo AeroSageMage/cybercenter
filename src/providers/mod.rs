@@ -573,7 +573,7 @@ fn bindings_for(widget: &Widget) -> Vec<Binding> {
         Kind::Weather => &["weather"],
         Kind::Satellites => &["satellites"],
         Kind::Flights => &["flights"],
-        Kind::Threats => &["threats"],
+        Kind::Threats | Kind::GlobalThreats => &["threats"],
         Kind::Solar => &["solar"],
         Kind::Probe => &["probe"],
         _ => &[],
@@ -648,8 +648,8 @@ fn install_satellites(entry: &mut FeedEntry, json: &str, source: &Snapshot, next
 fn spawn_worker(rx: Arc<Mutex<Receiver<Job>>>, tx: SyncSender<ResultItem>) {
     thread::spawn(move || {
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(10)))
-            .user_agent("cybercenter/0.1 (personal terminal dashboard)")
+            .timeout_global(Some(Duration::from_secs(20)))
+            .user_agent("cybercenter/1.3 (personal terminal dashboard)")
             .build();
         let agent: ureq::Agent = config.into();
         loop {

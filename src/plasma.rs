@@ -321,11 +321,11 @@ fn draw_tabs(buf: &mut Buffer, r: Rect, active: PlasmaMode, ascii: bool) {
 
 fn draw_tab_hint(buf: &mut Buffer, r: Rect, used_right: u16, ascii: bool) {
     let hint = if ascii {
-        "</> M Effect - T Shuffle"
+        "</> D Effect - T Shuffle"
     } else {
-        "←/→ M Effect · T Shuffle"
+        "←/→ D Effect · T Shuffle"
     };
-    let short = if ascii { "</> M  T" } else { "←/→ M · T" };
+    let short = if ascii { "</> D  T" } else { "←/→ D · T" };
     let free = r.right().saturating_sub(used_right);
     let label = if free as usize >= hint.chars().count() + 2 {
         hint
@@ -1443,6 +1443,7 @@ mod tests {
             matrix_salt: 0,
             air_projection: Default::default(),
             opsec_ctrl: Default::default(),
+            global_threat_ctrl: Default::default(),
             accent: Color::Magenta,
             ascii,
             reduced_color: reduced,

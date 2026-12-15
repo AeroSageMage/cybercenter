@@ -21,6 +21,6 @@
  ┃ MIN 26.3  AVG 44.5  MAX 66.8 ms                                            ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 87713152af452004
+Styled buffer FNV: 82fb2186b6e637ca

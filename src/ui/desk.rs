@@ -333,6 +333,12 @@ fn summary(widget: &Widget, sources: &Sources) -> String {
             .and_then(|r| r.sources.as_ref())
             .map(|r| format!("{} reported sources", r.len()))
             .unwrap_or_else(|| format!("{} map points", s.points.len())),
+        Kind::GlobalThreats => s
+            .threats
+            .as_ref()
+            .and_then(|r| r.indicators.as_ref())
+            .map(|i| format!("{} IPs · {} CC", i.total, i.countries.len()))
+            .unwrap_or_else(|| "World threat grid".into()),
         Kind::Weather => s
             .lines
             .first()
@@ -369,7 +375,9 @@ fn system_summary(s: &Snapshot) -> String {
 }
 
 pub(super) fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
-    let order = if widget_count >= 13 {
+    let order = if widget_count >= 14 {
+        [9, 13, 0, 5, 3, 8]
+    } else if widget_count >= 13 {
         [8, 12, 0, 5, 3, 9]
     } else {
         [8, 9, 0, 5, 3, 7]
@@ -468,7 +476,7 @@ fn pane(
         && inner.height >= 9
     {
         let line = row(theme::inset(inner, 1, 0), inner.height - 1);
-        write(frame.buffer_mut(), line, "M  Change model", fg(MUTED));
+        write(frame.buffer_mut(), line, "D  Change model", fg(MUTED));
     }
 }
 
@@ -513,6 +521,11 @@ fn register_pane_tabs(
             &crate::map_proj::tab_rects(inner, scene.air_projection),
             HitTarget::AirProjTab,
         ),
+        Kind::GlobalThreats => push_tabs(
+            hits,
+            &crate::global_threats::tab_rects(inner, scene.global_threat_ctrl.view),
+            HitTarget::GlobalThreatTab,
+        ),
         Kind::Opsec => {
             push_tabs(
                 hits,
@@ -551,7 +564,8 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: 
     } else {
         ("Enter", "Focus")
     };
-    let status = motion_status(state, area.width);
+    let keys_width = footer_keys_width(focus, count);
+    let status = motion_status(state, area.width, keys_width);
     let left_width = if area.width >= 45 {
         area.width.saturating_sub(Span::raw(&status).width() as u16)
     } else {
@@ -568,6 +582,41 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: 
     }
 }
 
+fn footer_channel(count: usize) -> (&'static str, &'static str) {
+    if count == 1 {
+        ("Tab", "Next")
+    } else {
+        ("Tab", "Channel")
+    }
+}
+
+fn footer_entries<'a>(
+    channel: (&'a str, &'a str),
+    focus: (&'a str, &'a str),
+) -> [(&'a str, &'a str); 12] {
+    [
+        ("~", "Commands"),
+        channel,
+        focus,
+        ("W", "Layout"),
+        ("E", "Theme"),
+        ("R", "Replace"),
+        ("A", "Source"),
+        ("S", "Settings"),
+        ("D", "Mode"),
+        ("X", "CRT"),
+        ("Z", "Help"),
+        ("Q", "Quit"),
+    ]
+}
+
+fn footer_keys_width(focus: (&str, &str), count: usize) -> u16 {
+    footer_entries(footer_channel(count), focus)
+        .iter()
+        .map(|(key, label)| key.len() + label.len() + 3)
+        .sum::<usize>() as u16
+}
+
 fn footer_keys(
     buf: &mut ratatui::buffer::Buffer,
     line: Rect,
@@ -576,24 +625,7 @@ fn footer_keys(
     count: usize,
     hits: &mut HitMap,
 ) {
-    let channel = if count == 1 {
-        ("Tab", "Next")
-    } else {
-        ("Tab", "Channel")
-    };
-    let keys = [
-        (":", "Commands"),
-        channel,
-        focus,
-        ("O", "Opsec"),
-        ("Y", "Theme"),
-        ("W", "Layout"),
-        ("X", "CRT"),
-        ("P", "Replace"),
-        ("I", "Source"),
-        ("?", "Help"),
-        ("Q", "Quit"),
-    ];
+    let keys = footer_entries(footer_channel(count), focus);
     let mut x = line.x;
     for (key, label) in keys {
         let text = format!(" {key} {label} ");
@@ -612,14 +644,13 @@ fn footer_keys(
 
 fn footer_hit(key: &str) -> Option<HitTarget> {
     match key {
-        "Y" => Some(HitTarget::ThemePill),
+        "E" => Some(HitTarget::ThemePill),
         "W" => Some(HitTarget::LayoutPill),
-        "O" => Some(HitTarget::OpsecPill),
         _ => None,
     }
 }
 
-fn motion_status(state: &ViewState, width: u16) -> String {
+fn motion_status(state: &ViewState, width: u16, keys_width: u16) -> String {
     let motion = if state.paused {
         "Ⅱ PAUSED"
     } else {
@@ -627,19 +658,21 @@ fn motion_status(state: &ViewState, width: u16) -> String {
     };
     let theme = state.config.theme.short();
     let layout = state.layout().short();
-    if width >= 136 {
-        format!(
-            " {motion}  /  {theme} · {layout}  /  {} FPS  /  {}  ",
-            state.config.fps,
-            if state.config.rotation.enabled {
-                "ROTATE"
-            } else {
-                "FIXED"
-            }
-        )
-    } else if width >= 92 {
-        format!(" {motion}  /  {theme} · {layout} ")
-    } else {
-        format!(" {motion} ")
+    let verbose = format!(
+        " {motion}  /  {theme} · {layout}  /  {} FPS  /  {}  ",
+        state.config.fps,
+        if state.config.rotation.enabled {
+            "ROTATE"
+        } else {
+            "FIXED"
+        }
+    );
+    if width >= keys_width + Span::raw(&verbose).width() as u16 {
+        return verbose;
     }
+    let compact = format!(" {motion}  /  {theme} · {layout} ");
+    if width >= keys_width + Span::raw(&compact).width() as u16 {
+        return compact;
+    }
+    format!(" {motion} ")
 }

@@ -52,6 +52,7 @@ pub struct ViewState {
     pub matrix_salts: BTreeMap<String, u64>,
     pub air_projections: BTreeMap<String, crate::map_proj::AirProjection>,
     pub opsec_ctrls: BTreeMap<String, crate::opsec::OpsecCtrl>,
+    pub global_threat_ctrls: BTreeMap<String, crate::global_threats::GlobalThreatCtrl>,
     pub orbit_cameras: BTreeMap<String, crate::input::OrbitCamera>,
     pub tracking: BTreeMap<String, crate::tracking::Tracking>,
     pub audio: crate::audio::AudioFrame,
@@ -174,6 +175,7 @@ impl ViewState {
             Kind::Starfield => self.track_starfield(key),
             Kind::Matrix => self.track_matrix(key),
             Kind::Opsec => self.track_opsec(key),
+            Kind::GlobalThreats => self.track_global_threats(key),
             Kind::Wireframe => self.track_camera(key),
             Kind::Satellites | Kind::Flights | Kind::Weather | Kind::Stocks => {
                 self.track_feed(raw, key);
@@ -279,9 +281,35 @@ impl ViewState {
             KeyCode::Left => ctrl.step_mode(false),
             KeyCode::Right | KeyCode::Char('v' | 'V') => ctrl.step_mode(true),
             KeyCode::Char('t' | 'T') => ctrl.shuffle(),
-            KeyCode::Char('f' | 'F' | 'd' | 'D') => ctrl.trigger_strike(self.tick),
+            KeyCode::Char('f' | 'F') => ctrl.trigger_strike(self.tick),
             KeyCode::Char('+' | '=') => ctrl.adjust_intensity(1),
             KeyCode::Char('-') => ctrl.adjust_intensity(-1),
+            _ => {}
+        }
+    }
+    fn track_global_threats(&mut self, key: crossterm::event::KeyCode) {
+        use crate::global_threats::GlobalThreatView;
+        use crossterm::event::KeyCode;
+        let id = self.widget().id.clone();
+        let ctrl = self.global_threat_ctrls.entry(id).or_default();
+        match key {
+            KeyCode::Left => {
+                if ctrl.view == GlobalThreatView::Country {
+                    ctrl.step_country(false);
+                } else {
+                    ctrl.step_view(false);
+                }
+            }
+            KeyCode::Right => {
+                if ctrl.view == GlobalThreatView::Country {
+                    ctrl.step_country(true);
+                } else {
+                    ctrl.step_view(true);
+                }
+            }
+            KeyCode::Char('v' | 'V') => ctrl.step_view(true),
+            KeyCode::Char('t' | 'T') => ctrl.toggle_lock(),
+            KeyCode::Char('f' | 'F') => ctrl.reroll_inspect(),
             _ => {}
         }
     }
@@ -296,7 +324,7 @@ pub fn capacity(width: u16, height: u16) -> usize {
     if width < 64 || height < 18 {
         1
     } else if width >= 132 && height >= 34 {
-        13
+        14
     } else {
         6
     }
@@ -534,7 +562,12 @@ fn instance_snapshots(
         let q_tick = match widget.kind {
             Kind::Moon => 0,
             Kind::System | Kind::Stocks | Kind::Weather | Kind::Solar => tick / 30,
-            Kind::Satellites | Kind::Flights | Kind::Threats | Kind::Globe | Kind::Probe => tick,
+            Kind::Satellites
+            | Kind::Flights
+            | Kind::Threats
+            | Kind::GlobalThreats
+            | Kind::Globe
+            | Kind::Probe => tick,
             _ => 0,
         };
         let sig = demo_cache_key(widget.kind.config_key(), widget, state.seed, q_tick);
@@ -771,6 +804,11 @@ fn scene<'a>(state: &'a ViewState, widget: &'a Widget, data: &'a Sources) -> Sce
             .get(&widget.id)
             .copied()
             .unwrap_or_default(),
+        global_threat_ctrl: state
+            .global_threat_ctrls
+            .get(&widget.id)
+            .copied()
+            .unwrap_or_default(),
         accent: theme::ink(widget.accent.parse().unwrap_or(Color::Cyan)),
         ascii: state.ascii,
         reduced_color: state.reduced_color,
@@ -864,9 +902,14 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
                 .into(),
         );
     }
-    if kind == Kind::Threats {
-        lines.push("MAP        Feodo indicators grouped by reported country.".into());
-        lines.push("RANKING    Total reports in the SANS top-source response.".into());
+    if matches!(kind, Kind::Threats | Kind::GlobalThreats) {
+        lines.push(
+            "NETAPI     Compromised IPs CSV (CC BY 4.0) — https://netapi.com/compromised-ips/"
+                .into(),
+        );
+        lines.push(
+            "RANKING    SANS ISC top-source report volume + NetAPI 48h sensor activity.".into(),
+        );
     }
     lines
 }
@@ -994,6 +1037,7 @@ mod tests {
             matrix_salts: Default::default(),
             air_projections: Default::default(),
             opsec_ctrls: Default::default(),
+            global_threat_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),
@@ -1017,7 +1061,7 @@ mod tests {
     #[test]
     fn source_info_distinguishes_local_art() {
         assert!(source_lines(Kind::Matrix, &BTreeMap::new(), 0)[0].contains("LOCAL"));
-        assert_eq!(panel_count(&state()), 13);
+        assert_eq!(panel_count(&state()), 14);
         assert_eq!(utc_stamp(1_704_067_200), "2024-01-01 00:00:00 UTC");
         let display = BTreeMap::new();
         assert!(
@@ -1116,7 +1160,7 @@ mod tests {
         view.config.dashboards[0].widgets[4].kind = Kind::Weather;
         assert_eq!(view.widget().kind, Kind::Weather);
         assert!(text(&screen(160, 50, &view)).contains("5 WEATHER"));
-        assert_eq!(panel_count(&view), 13);
+        assert_eq!(panel_count(&view), 14);
     }
     #[test]
     fn duplicate_instances_resolve_only_their_own_snapshots() {
@@ -1230,7 +1274,7 @@ mod tests {
     fn telemetry_pages_keep_their_metrics_in_ascii_and_monochrome() {
         use crate::telemetry::Page;
         let mut view = state();
-        view.selected = 8;
+        view.selected = 9;
         view.screen = Screen::Fullscreen;
         view.ascii = true;
         view.reduced_color = true;
@@ -1255,7 +1299,7 @@ mod tests {
     #[test]
     fn numeric_system_snapshot_still_draws_without_typed_observations() {
         let mut view = state();
-        view.selected = 8;
+        view.selected = 9;
         view.screen = Screen::Fullscreen;
         view.mode = Mode::Live;
         let s = Snapshot {

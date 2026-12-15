@@ -3,7 +3,7 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds, 6-page beyond-<code>btop</code> system telemetry, 6-view interactive OPSEC Mainframe cyber-defense engine, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 28 live &amp; procedural channels — packed into one ~3–4 MiB native Rust binary.<br>
+Kitty GPU pixel graphics, keyless live global feeds (including NetAPI Compromised IPs + 2.5D Geo-Relief cartography), 6-page beyond-<code>btop</code> system telemetry, 6-view interactive holographic OPSEC Mainframe cyber-defense engine, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 29 live &amp; procedural channels — packed into one ~3–5 MiB native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -47,10 +47,10 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 | Pillar | What Cybercenter Ships |
 | --- | --- |
 | **HOLOCORE HiDPI GPU Engine** | Renders native-resolution RGBA32 pixel framebuffers directly into **Ghostty, Kitty, WezTerm, and Konsole** at `z=-1` (zero-copy POSIX `/dev/shm` on Linux and `shm_open` + `mmap` on macOS locally; streaming `f=24` direct over SSH and in WezTerm on Windows) with automatic razor-sharp 2×4 Braille, half-block, and `--ascii` fallback on **Windows Terminal**, `tmux`, or any terminal. |
-| **Zero-Key Live Global Feeds** | Works immediately on first run with real keyless feeds: **Yahoo Finance** intraday OHLC candlesticks, **CelesTrak** SGP4 orbital mechanics, **OpenSky + automatic keyless `adsb.lol`** airspace radar, **SANS ISC + GeoIP + Feodo C2** threat telemetry, **Open-Meteo** 7-day forecasts, and **NOAA SWPC** solar X-ray/Kp space weather. |
+| **Zero-Key Live Global Feeds** | Works immediately on first run with real keyless feeds: **Yahoo Finance** intraday OHLC candlesticks, **CelesTrak** SGP4 orbital mechanics, **OpenSky + automatic keyless `adsb.lol`** airspace radar, **NetAPI Compromised IPs (CC BY 4.0) + SANS ISC** global threat telemetry (~33.8k live IPs across 170+ countries, with Feodo fallback), **Open-Meteo** 7-day forecasts, and **NOAA SWPC** solar X-ray/Kp space weather. |
 | **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (Linux AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`; macOS Apple Silicon &amp; discrete `IOAccelerator`; Windows display registry + NVIDIA `nvidia-smi`), `Net & I/O`, and sortable interactive `Tasks` (`procfs` on Linux, Mach/`sysctl`/`libproc` on macOS, Win32/NT `NtQuerySystemInformation`/`GetIfTable2`/`ToolHelp32` on Windows). |
 | **Real-Time Audio DSP Deck** | Live PipeWire / PulseAudio (Linux), Core Audio (macOS, with automatic BlackHole / Loopback / Soundflower monitor detection), and WASAPI (Windows, mic + Stereo Mix / VB-Cable / Voicemeeter loopback) capture powering a 7-mode analyzer (**Waveform, 512-pt FFT Spectrum, XY Phase Goniometer, 64-Band HDR Waterfall, 360° Polar Radar, VU+RTA, 3D Wave Terrain**) plus live cross-channel audio reactivity. |
-| **6-View OPSEC Mainframe** | Press **`O`** (or launch `cybercenter --opsec`, or select channel **13 OPSEC MAINFRAME** right on the Control Wall) for a zero-allocation 6-view cyber-defense showcase: **Mainframe Breach Citadel** (auto-clicker + `[F] STRIKE` EMP waves), **3D Raycast Cyber-Maze Worm Hunt**, **4D Hyper-Pipes Immune System**, **Procedural Breach Terminal** (danger-red eruption → CRT glitch shear → flashing klaxon → live `█` cursor patching), **Zero-Day Kernel Memory Matrix**, and **3D Darknet Onion Trace** — with automatic theme-contrary danger colors (crimson on non-red palettes, electric cyan on `Crimson Ops`). |
+| **6-View OPSEC Mainframe** | Select channel **14 OPSEC MAINFRAME** on the Control Wall (or launch `cybercenter --opsec` / open via `~` Commands) for a zero-allocation 6-view holographic cyber-defense showcase: **Gibson Holographic Mainframe Core** (layered translucent firewall data-cages + ICE interceptors + `[F] STRIKE` vertical EMP purge column), **3D Raycast Cyber-Maze Worm Hunt**, **4D Hyper-Pipes Immune System**, **Procedural Breach Terminal** (danger-red eruption → CRT glitch shear → flashing klaxon → live `█` cursor patching), **Holographic Kernel Memory Manifold & Ring-0 Privilege Torus (`0-Day`)**, and **3D Morphing Darknet Onion Trace** — with automatic theme-contrary danger colors (crimson on non-red palettes, electric cyan on `Crimson Ops`). |
 | **One Native Binary, Zero Bloat** | Single stripped static Linux `musl` (~3.6–4.5 MiB), native macOS ARM64 Mach-O (~3.3 MiB), or native Windows x64 PE (`cybercenter.exe`) binary — zero third-party runtime dependencies, zero telemetry, private credential storage (`0600` on Unix, protected user-private ACL on Windows), and `strace`-verified zero network syscalls in `--demo` mode. |
 
 ---
@@ -67,7 +67,8 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 
 - **Orbital Objects (`SGP4`):** Propagates live CelesTrak TLE orbits over a rotating 3D orthographic Earth with pass radar, target dwell lock, and a top-right **Tactical SAT RECON** 3D spacecraft schematic + dossier card featuring randomized CRT static-acquisition transitions on every target switch (plus an abridged recon inset right inside the main Control Wall).
 - **Air Traffic (6 Projections):** Live global aircraft vectors via OpenSky (or keyless `adsb.lol` automatic fallback) switchable on the fly across **Mercator**, **Equirectangular**, **Orthographic 3D**, **Azimuthal Polar**, **Mollweide**, and **Sinusoidal** map projections with centered target crosshairs.
-- **Network Threats (ICBM Intercept):** Aspect-locked global ballistic threat radar plotting animated incoming threat arcs from live GeoIP-resolved SANS ISC top attackers and Feodo Tracker C2 botnet families directly onto your configured observer location.
+- **Network Threats (ICBM Intercept):** Aspect-locked global ballistic threat radar plotting animated incoming threat arcs from live NetAPI compromised IP clusters and SANS ISC top attackers directly onto your configured observer location.
+- **Global Threats (`09 GLOBAL THREATS` — 3-Section NetAPI Command Deck):** Directly below Network Threats, combining a **continuously rotating 3D World Threat Grid** (bounded SLERP arcs + front-hemisphere Orbital-style Threat PIP with 6 glitch-lock transitions + 1.0px chamfered cyber pointer), **2.5D Geo-Relief Cartography** (extruded holographic country slabs across 177 embedded Natural Earth country borders + dimmed neighbors + 3D regional threat spike pylons + docked Orbital PIP & razor-thin pointer rotating across countries), and a **flowing IP Analysis Stream + Periodic Random Deep Inspector** (`[F]` next target, `T` lock/unlock country, `D` / `V` switch view).
 
 ---
 
@@ -99,33 +100,33 @@ Press `←` / `→` inside **System Telemetry** to step through six purpose-buil
 </p>
 
 - **Audio Analyzer (7 Modes):** `Waveform`, `512-pt FFT Spectrum` (8 kHz Nyquist + peak hold + beat detector), `L×R XY Phase Goniometer`, `64-Band HDR Waterfall Spectrogram`, `360° Radial Polar`, `Dual VU + RTA`, and `18-Slice 3D Wave Terrain`.
-- **3D/4D Wireframe Engine (12 Models, `M` to cycle, mouse-drag to orbit):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
+- **3D/4D Wireframe Engine (12 Models, `D` to cycle, mouse-drag to orbit):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
 - **HD GPU Visualizers:** **8 Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), **6 Starfield Engines** (`Deep Space`, `Spiral Galaxy`, `Meteor Shower`, `Nebula Cluster`, `Pulsar Array`, `Warp Tunnel`), **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`), plus an animated boiling HDR **Solar Disc** and **Lunar Phase Observatory**.
 
 ---
 
-## OPSEC Mainframe (`O` / `--opsec`)
+## OPSEC Mainframe (`14 OPSEC MAINFRAME` / `--opsec`)
 
-Launch straight into **OPSEC MAINFRAME** with `cybercenter --opsec`, press **`O`** anywhere (or click **`O Opsec`** in the footer), or focus channel **`13 OPSEC MAINFRAME`** directly on the default 13-channel Control Wall alongside all 12 original instruments:
+Launch straight into **OPSEC MAINFRAME** with `cybercenter --opsec`, open it via `~` Commands, or focus channel **`14 OPSEC MAINFRAME`** directly on the default 14-channel Control Wall alongside all existing instruments:
 
-- **`Breach` — Mainframe Breach Citadel:** Rotating crystalline `RING-0` vault shielded by 4 concentric fractured firewall layers under black-hat laser siege, defended by escalating auto-clicker turrets (`T1 SYN-SHIELD` → `T9 AEGIS-9001`), live `OPS/s` + combo multiplier, and manual **`[F] STRIKE`** EMP shockwaves.
+- **`Breach` — Gibson Holographic Mainframe Core:** 14 depth-sorted translucent holographic data-monoliths around a glowing central light-well wrapped in 4 concentric geodesic firewall energy cages under curved 3D laser tendril siege, defended by orbiting ICE interceptors, live `OPS/s` + combo multiplier, and manual **`[F] STRIKE`** vertical hyper-luminance EMP purge columns & dual shockwave rings.
 - **`Maze3D` — 3D Raycast Cyber-Maze Worm Hunt:** First-person DDA raycast neon corridor pursuit tracking a Z-buffered segmented red hack worm with lock-on reticle, twin white-hat purge lasers, and live top-right radar minimap.
 - **`Pipes4D` — 4D Hyper-Pipes Immune System:** True 4D `(x, y, z, w)` double-perspective rotating pipe network inside a 4D Tesseract cage where luminous white-blood-cell phagocytes surf the lattice and cleanse spiky rogue viruses.
 - **`Term` — Procedural Breach Terminal:** Combinatorial kernel-trace generator that erupts into crimson (or electric cyan on `Crimson Ops`) `!! [BREACH]` / `!! [ROOTKIT]` / `!! [FIREWALL BYPASS]` alerts with horizontal CRT glitch shearing, flashing emergency klaxon bars, and visible left-to-right white-hot `█` cursor live-patching back to `[PATCHED]` phosphor text.
-- **`0-Day` — Holographic Kernel Memory Matrix:** 3D-tilted silicon die showing red heap-spray & ROP-chain lightning arcs countered by sweeping ASLR scramble beams, gold Stack Canary barriers, and DEP hot-patch laser sweeps.
-- **`Onion` — 3D Darknet Multi-Hop Onion Trace:** Rotating 14-relay darknet constellation plotting 6-hop encrypted proxy circuits with spinning concentric onion shells against correlation radar sweeps, reverse-trace reticles, and sinkhole shockwaves.
+- **`0-Day` — Holographic Kernel Memory Manifold & Ring-0 Torus:** 3D perspective translucent 16×10 virtual memory lattice erupting with vertical heap-spray data needles and polymorphic ROP-chain cascades hopping through mid-air gadget reticles toward a 4-strand twisted Ring-0 privilege torus, countered by a golden standing-wave Stack Canary curtain, sweeping cyan ASLR laser plane, and radial emerald DEP/NX containment shockwave.
+- **`Onion` — 3D Darknet Multi-Hop Onion Trace:** Continuously morphing 14-relay darknet constellation cycling across 4 evolving 3D topologies (`SPHERE` → `TORUS` → `HELIX` → `CLUSTER`), dual decoy circuits, and 3 counter-trace choreographies (`REV-TRACE`, `PINCER`, `SONAR`) with shell-peeling decryption bursts.
 
-Controls inside OPSEC Mainframe: `←` / `→` / `M` / `V` or click top tabs to switch views · `F` / `D` or click `[F] STRIKE` to fire countermeasures · `T` to spawn a new breach wave · `+` / `-` to adjust threat intensity (`1`–`5`).
+Controls inside OPSEC Mainframe: `←` / `→` / `D` / `V` or click top tabs to switch views · `F` or click `[F] STRIKE` to fire countermeasures · `T` to spawn a new breach wave · `+` / `-` to adjust threat intensity (`1`–`5`).
 
 ---
 
-## All 28 Built-In Channels
+## All 29 Built-In Channels
 
-Press `P` on any tile to replace it with any of Cybercenter's 28 channels (13 live simultaneously on the default Control Wall), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
+Press `R` on any tile to replace it with any of Cybercenter's 29 channels (14 live simultaneously on the default Control Wall), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
 
 | Category | Channels | Highlights |
 | --- | --- | --- |
-| **Live Global Feeds** *(8)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Market Tape**, **Weather**, **Solar Activity**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection airspace, ICBM threat radar, Yahoo Finance OHLC candlesticks + EMA/volume, 7-day GPU weather cards, GOES X-ray + Kp + HDR Sun, authoritative lunar phase + Alt/Az. |
+| **Live Global Feeds** *(9)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Market Tape**, **Weather**, **Solar Activity**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection airspace, ICBM threat radar, 3-section NetAPI World Threat Grid + 2.5D Geo-Relief + IP Stream, Yahoo Finance OHLC candlesticks + EMA/volume, 7-day GPU weather cards, GOES X-ray + Kp + HDR Sun, authoritative lunar phase + Alt/Az. |
 | **Live Local Ops & Probes** *(6)* | **System Telemetry**, **Audio Analyzer**, **World Pulse**, **Custom Probe**, **Process Tree**, **Event Stream** | 6-page hardware monitor, 7-mode PipeWire/PulseAudio DSP, cross-channel anomaly pulse bus & live top ticker, user-defined HTTP/JSON/RTT latency probe with secret redaction, live `/proc` process tree, live local event stream. |
 | **Host Indices & Telemetry** *(3)* | **File Index**, **Transfers**, **Manual** | Live filesystem index, active host transfer rates, built-in interactive reference manual. |
 | **Generative, Holographic & OPSEC** *(11)* | **OPSEC Mainframe**, **Wireframe**, **Plasma**, **Starfield**, **Matrix**, **Code Rain**, **Hex Dump**, **Cipher Stream**, **Randomart**, **Banners**, **ASCII Art** | 6-view interactive cyber-defense engine, 12 3D/4D meshes, 8 HD fluid shaders, 6 starfields, 6 Matrix modes, procedural code/hex/cipher streams, randomart, kinetic banners, and animated ASCII spacecraft. |
@@ -134,9 +135,9 @@ Press `P` on any tile to replace it with any of Cybercenter's 28 channels (13 li
 
 ## Themes & Desk Layouts
 
-Switch **5 Phosphor Palettes** (`Y`) with real-time wave wipe animations, toggle **CRT Scanlines** (`X`), and switch **4 Responsive Layouts** (`W`):
+Switch **5 Phosphor Palettes** (`E`) with real-time wave wipe animations, toggle **CRT Scanlines** (`X`), and switch **4 Responsive Layouts** (`W`):
 
-| Phosphor Themes (`Y` / `--theme`) | Desk Layouts (`W` / `--layout`) |
+| Phosphor Themes (`E` / `--theme`) | Desk Layouts (`W` / `--layout`) |
 | --- | --- |
 | `phosphor_mint` — Classic emerald-cyan oscilloscope | `control_desk` — Asymmetric hero stage + 5 live peripheral instruments |
 | `amber_crt` — Warm vintage amber vector phosphor | `command_grid` — Balanced 6-up operations matrix |
@@ -168,13 +169,13 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.3.0/cybercenter-1.3.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.3.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.4.0/cybercenter-1.4.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.4.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.3.0/cybercenter_1.3.0_amd64.deb && sudo apt install ./cybercenter_1.3.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.4.0/cybercenter_1.4.0_amd64.deb && sudo apt install ./cybercenter_1.4.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.3.0/cybercenter-1.3.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.3.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.4.0/cybercenter-1.4.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.4.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
@@ -210,15 +211,12 @@ cybercenter --config /path/to/config.toml    # Custom configuration file
 
 | Scope | Keys | Action |
 | --- | --- | --- |
-| **Navigation** | `Tab` / `Shift+Tab` / `↑` `↓` | Select channel on desk |
-| **Focus & OPSEC** | `Enter` / `Esc` / `1`–`0` · `O` | Toggle fullscreen focus on selected channel · Jump straight into 6-view OPSEC Mainframe |
-| **OPSEC Combat** | `F` / `D` · `←` / `→` · `T` · `+` / `-` | Fire countermeasure EMP strike · Switch 6 OPSEC views · Spawn new wave · Threat intensity |
-| **Dashboards** | `[` / `]` · `F1`–`F12` · `L` | Switch dashboards · Jump directly · Toggle auto-rotate |
-| **Visuals** | `Y` · `W` · `X` · `B` | Cycle phosphor theme · Cycle desk layout · CRT scanlines · Signal reactivity |
-| **Instruments** | `←` / `→` · `+` / `-` · `V` · `T` | Step page/mode/target/city · Zoom · Switch view (Map/Radar/List/GPU) · Tour/Reset |
-| **3D & Shaders** | `M` · Mouse Drag | Cycle 12 wireframe models / 6 airspace projections / shader modes · Orbit 3D camera |
-| **Customize** | `P` · `S` · `G` · `:` / `Ctrl+K` | Replace channel · Widget settings · Settings home · Command palette |
-| **System** | `Space` · `I` · `A` / `C` · `?` · `Q` | Pause · Source inspector · ASCII / monochrome · Help overlay · Quit |
+| **Commands & Channel** | `~` / `` ` `` / `Ctrl+K` · `Tab` / `Shift+Tab` / `↑` `↓` | Open command palette · Select channel on desk |
+| **Focus** | `Enter` / `Esc` / `1`–`0` | Toggle fullscreen focus on selected channel |
+| **WASD Desk Controls** | `W` · `E` · `R` · `A` · `S` · `D` | Layout · Theme · Replace channel · Source inspector · Channel settings · Cycle mode/model |
+| **Action & Instruments** | `F` · `T` · `V` · `←` / `→` · `+` / `-` | OPSEC strike / next threat target · Tour/Shuffle/Reset · View mode · Step · Zoom |
+| **Visuals & System** | `X` · `C` · `B` · `G` · `Z` / `?` · `Q` | CRT scanlines · Reduced colors · Audio-reactive · Settings home · Help · Quit |
+| **Dashboards & Motion** | `[` / `]` · `F1`–`F12` · `L` · `Space` · Mouse Drag | Switch dashboards · Jump directly · Auto-rotate · Pause · Orbit 3D camera |
 
 ---
 
@@ -231,7 +229,7 @@ Cybercenter works live **with zero API keys**. Optional tokens unlock higher rat
 | **Market Tape** | Yahoo Finance v8 intraday OHLC & quotes | `CYBERCENTER_FINNHUB_TOKEN` *(Finnhub real-time quote overlay)* | `30s` |
 | **Orbital Objects** | CelesTrak `GROUP=VISUAL` + NORAD/name SGP4 TLEs | None required | `6h` |
 | **Air Traffic** | OpenSky Network + automatic keyless `adsb.lol` fallback | `CYBERCENTER_OPENSKY_CLIENT_ID` & `CYBERCENTER_OPENSKY_CLIENT_SECRET` | `120s` |
-| **Network Threats** | SANS ISC top attackers + `ip-api.com` GeoIP + abuse.ch Feodo C2 | None required | `15m` |
+| **Network & Global Threats** | NetAPI Compromised IPs (CC BY 4.0) + SANS ISC top attackers *(Feodo fallback)* | None required | `15m` |
 | **Weather** | Open-Meteo 7-day forecasts & current conditions | None required | `15m` |
 | **Solar Activity** | NOAA SWPC GOES X-Ray flux, Kp index & solar wind | None required | `5m` |
 | **Custom Probe** | User-configured HTTP/HTTPS JSON & RTT latency monitor | Configured per-widget in `S` Settings *(query/userinfo secrets auto-redacted)* | Configurable |

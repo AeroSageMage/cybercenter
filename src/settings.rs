@@ -798,7 +798,7 @@ impl Settings {
                 add(Field::ProviderLink, "OpenSky provider →", String::new());
                 add(Field::Info, "Flight limits", "120s auth / 900s anon".into());
             }
-            Kind::Threats => {
+            Kind::Threats | Kind::GlobalThreats => {
                 add(
                     Field::Cities,
                     "Host target (Name:lat:lon)",

@@ -18,12 +18,12 @@
                   │  6 ORBITAL OBJECTS                                                                                                       │
                   │  7 AIR TRAFFIC                                                                                                           │
                   │  8 NETWORK THREATS                                                                                                       │
-                  │  9 SYSTEM TELEMETRY                                                                                                      │
-                  │ 10 MATRIX                                                                                                                │
-                  │ 11 STARFIELD                                                                                                             │
-                  │ 12 PLASMA                                                                                                                │
-                  │ 13 OPSEC MAINFRAME                                                                                                       │
-                  │                                                                                                                          │
+                  │  9 GLOBAL THREATS                                                                                                        │
+                  │ 10 SYSTEM TELEMETRY                                                                                                      │
+                  │ 11 MATRIX                                                                                                                │
+                  │ 12 STARFIELD                                                                                                             │
+                  │ 13 PLASMA                                                                                                                │
+                  │ 14 OPSEC MAINFRAME                                                                                                       │
                   │                                                                                                                          │
                   │                                                                                                                          │
                   │                                                                                                                          │
@@ -49,4 +49,4 @@
 
 
 
-Styled buffer FNV: 266d57c34e23e6c1
+Styled buffer FNV: 43d8645a693d8ac0

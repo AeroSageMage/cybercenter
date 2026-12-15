@@ -1,7 +1,7 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ NETWORK STREAM                         DISK I/O STREAM                     │
  │  RX 1.5 MiB/s                           READ 30.8 MiB/s                    │
@@ -21,6 +21,6 @@
  ┃                                        /home       1.2 TiB / 2.0 TiB (59%) ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 72defc9e53652591
+Styled buffer FNV: cff4828c2e14bfd6

@@ -1,10 +1,10 @@
 
   █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
   █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] Feodo tracker: 5 active C2 endpoints observed
+  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
 
  ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [SIM] ━━┓
- ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave                                                                                  ←/→ M Mode ┃
+ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave                                                                                  ←/→ D Mode ┃
  │  MICROPHONE                                                                                                                            DEMO  PK -3.5 dBFS  │
  │                          ⠈                         ⠁                         ⠁                        ⠈                         ⠁                          │
  │                          ⠈                         ⠁                         ⠁                        ⠈                         ⠁                          │
@@ -47,6 +47,6 @@
  ┃ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰····|·····                                                                                  RMS -10.3 dBFS ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: 2f0fc15fad39500e
+Styled buffer FNV: 215d95c16b616b53

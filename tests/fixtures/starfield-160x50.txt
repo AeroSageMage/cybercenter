@@ -1,10 +1,10 @@
 
   █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
   █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] Feodo tracker: 5 active C2 endpoints observed
+  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
 
  ┏━━ ▸ 05 STARFIELD ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [SYNTH] ━━┓
- ┃  Deep   Galaxy   Meteors   Cluster   Pulsars   Warp                                                                                 ←/→ M Mode · T Shuffle ┃
+ ┃  Deep   Galaxy   Meteors   Cluster   Pulsars   Warp                                                                                 ←/→ D Mode · T Shuffle ┃
  │                                                      ⠂                                                              ⠈                                      │
  │                                                                                                                                                            │
  │                                                                                                                          ⡀                                 │
@@ -47,6 +47,6 @@
  ┃                                            ⡀⢀                                           ⠐                                                                  ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: ff11d0d23f614563
+Styled buffer FNV: 0b028414866aa696

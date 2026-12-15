@@ -1,7 +1,7 @@
 
   █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
   █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] Feodo tracker: 5 active C2 endpoints observed
+  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
 
  ┏━━ ▸ 05 CUSTOM PROBE ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [SIM] ━━┓
  ┃  RELAY LATENCY                                                                                                                                       [OK]  ┃
@@ -47,6 +47,6 @@
  ┃  MIN 26.3   AVG 44.5   P95 65.5   MAX 66.8 ms                                                                 │  #24      30.38 ms                      OK ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: 19dae0e73a77984a
+Styled buffer FNV: 7f2bfe99bd97c4e8

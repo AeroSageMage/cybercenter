@@ -3,24 +3,24 @@
 │  / s▏                                                                        │
 │                                                                              │
 │   ORBITAL OBJECTS         ┌ PREVIEW ────────────────────────────────── SIM ┐ │
-│   AIR TRAFFIC             │ Source reports and C2 families                 │ │
+│   AIR TRAFFIC             │ Source reports and NetAPI vectors              │ │
 │ ▸ NETWORK THREATS         │                                                │ │
-│   MARKET TAPE             │SOURCES         REPORTS         C2 ONLINE       │ │
-│   SOLAR ACTIVITY          │6               333             5               │ │
-│   LUNAR PHASE             │                                                │ │
-│   SYSTEM TELEMETRY        │SANS ISC  /  REPORT VOLUME                      │ │
-│   EVENT STREAM            │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━━━ 142│ │
-│   CIPHER STREAM           │02  198.51.100.8      ━━━━━━━━━━━━━━········· 87│ │
-│   BANNERS                 │03  203.0.113.7       ━━━━━━━━━·············· 53│ │
-│   PROCESS TREE            │04  192.0.2.21        ━━━━··················· 24│ │
-│   MANUAL                  │05  203.0.113.19      ━━━···················· 18│ │
-│   FILE INDEX              │FEODO  /  C2 INDICATORS                         │ │
-│   TRANSFERS               │18 listed   5 online                            │ │
-│   ASCII ART               │Emotet               ━━━━━━━━━━━━━············ 9│ │
-│   STARFIELD               │QakBot               ━━━━━━━━················· 6│ │
-│   PLASMA                  └────────────────────────────────────────────────┘ │
+│   GLOBAL THREATS          │SOURCES         REPORTS         ACTIVE IPS      │ │
+│   MARKET TAPE             │6               333             33,849          │ │
+│   SOLAR ACTIVITY          │                                                │ │
+│   LUNAR PHASE             │SANS ISC  /  REPORT VOLUME                      │ │
+│   SYSTEM TELEMETRY        │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━━━ 142│ │
+│   EVENT STREAM            │02  198.51.100.8      ━━━━━━━━━━━━━━········· 87│ │
+│   CIPHER STREAM           │03  203.0.113.7       ━━━━━━━━━·············· 53│ │
+│   BANNERS                 │04  192.0.2.21        ━━━━··················· 24│ │
+│   PROCESS TREE            │05  203.0.113.19      ━━━···················· 18│ │
+│   MANUAL                  │NETAPI  /  ATTACK VECTORS                       │ │
+│   FILE INDEX              │33,849 IPs   14 countries                       │ │
+│   TRANSFERS               │ms17-010-exploit     ━━━━·················· 6284│ │
+│   ASCII ART               │vpn-bruteforce       ━━━━·················· 6128│ │
+│   STARFIELD               └────────────────────────────────────────────────┘ │
 │                                                                              │
 │ ↑↓ Select   Enter Replace   Esc Back                                         │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: 508344ef8786ad7f
+Styled buffer FNV: efc670df15c85e9c

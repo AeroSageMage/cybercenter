@@ -1,7 +1,7 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ CORE MATRIX    12 CPUs  BLADES  (T Mode)  CPU UTILIZATION            31.3% │
  │ C00 ▰·········  15%  C06 ▰▰▰▰▰·····  55%  Kernel 7.9%           Peak 60.9% │
@@ -21,6 +21,6 @@
  ┃     912  S    4  postgres            ▰··········   15.0%   2.2%   720 MiB  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 3c67cb33dee78f39
+Styled buffer FNV: 3dd01c326345a0b0

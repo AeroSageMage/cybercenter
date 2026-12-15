@@ -25,6 +25,7 @@ pub enum MouseAction {
     SelectAirProjTab(u8),
     SelectOpsecTab(u8),
     TriggerOpsecStrike,
+    SelectGlobalThreatTab(u8),
     ScrollChannel(i8),
     ScrollPane { index: usize, delta: i8 },
     DragPane { index: usize, dx: i16, dy: i16 },
@@ -130,6 +131,7 @@ fn click_action(target: HitTarget) -> MouseAction {
         HitTarget::AirProjTab(tab) => MouseAction::SelectAirProjTab(tab),
         HitTarget::OpsecTab(tab) => MouseAction::SelectOpsecTab(tab),
         HitTarget::OpsecStrike => MouseAction::TriggerOpsecStrike,
+        HitTarget::GlobalThreatTab(tab) => MouseAction::SelectGlobalThreatTab(tab),
     }
 }
 

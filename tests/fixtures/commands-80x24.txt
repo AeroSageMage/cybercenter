@@ -1,11 +1,11 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┌ CHANNELS ────────────┐ ┏━━ ▸ 05 WIREFRAME ────────────────────── [SYNTH] ━━┓
- │    ┌ COMMAND LINE ──────────────────────────────────────── 17 matches ┐11° ┃
+ │    ┌ COMMAND LINE ──────────────────────────────────────── 18 matches ┐11° ┃
  │ 01 │                                                                  │  · │
- │    │  : channel▏                                                      │    │
+ │    │  ~ channel▏                                                      │    │
  │ 02 │                                                                  │    │
- │    │   Inspect channel source                                      I  │    │
+ │    │   Inspect channel source                                      A  │    │
  │ 03 │   Channel settings                                            S  │  · │
  │    │   Next channel page                                        PgDn  │    │
  │ 04 │ ▸ Previous channel page                                    PgUp  │    │
@@ -21,6 +21,6 @@
  │ PgU└──────────────────────────────────────────────────────────────────┘ 14 ┃
  └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Enter Focus  O Opsec  Y Theme  W Layout  X CRT  ▸ RUN
+ ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace       ▸ RUN
 
-Styled buffer FNV: 6d79241b36f51eef
+Styled buffer FNV: 2a70c4fcbb6bd7ca

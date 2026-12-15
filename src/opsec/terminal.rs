@@ -441,6 +441,7 @@ mod tests {
                 mode: OpsecMode::Terminal,
                 ..Default::default()
             },
+            global_threat_ctrl: Default::default(),
             accent: Color::Green,
             ascii: false,
             reduced_color: false,

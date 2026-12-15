@@ -16,7 +16,7 @@ pub(super) fn commands(frame: &mut Frame, state: &ViewState, query: &str, cursor
         &format!("{} matches", items.len()),
     );
     let inner = inset(inner, 1, 0);
-    search_input(frame, inner, ":", query, "Find an action or channel");
+    search_input(frame, inner, "~", query, "Find an action or channel");
     let list = list_area(inner);
     let entries = items
         .iter()
@@ -228,25 +228,25 @@ pub(super) fn help(frame: &mut Frame) -> Rect {
     let inner = theme::dialog(frame, frame.area(), (76, 26), "KEYBOARD", "CYBERCENTER");
     let inner = inset(inner, 1, 0);
     const KEYS: &[(&str, &str)] = &[
-        (": / Ctrl+K", "Search commands and channels"),
+        ("~ / ` / Ctrl+K", "Search commands and channels"),
         ("Tab / Shift+Tab", "Next / previous channel"),
         ("Enter / Esc", "Fullscreen / back (or double-click)"),
         ("1–9 / 0", "Fullscreen channels 1–10"),
         ("PgUp / PgDn", "Previous / next channel page"),
-        ("P", "Preview and replace a widget"),
-        ("I", "Inspect the selected source"),
+        ("R", "Preview and replace a widget"),
+        ("A", "Inspect the selected source"),
         ("← / →", "View, effect/mode, city or target"),
         ("T", "Resume tour / reset 3D / shuffle pattern"),
         ("+ / − / V", "Zoom, cycle map / radar / list"),
-        ("M / Drag", "Cycle mesh, audio, proj, plasma/stars/matrix"),
-        ("Y / W / X / B", "Theme / layout / CRT scanlines / reactive"),
+        ("D / Drag", "Cycle mesh, audio, proj, plasma/stars/matrix"),
+        ("E / W / X / B", "Theme / layout / CRT scanlines / reactive"),
         ("S / G", "Channel settings / settings home"),
+        ("F", "OPSEC strike / next threat target"),
         ("F1–F12", "Select dashboard 1–12"),
-        ("[ / ] or R", "Previous / next dashboard"),
-        ("L", "Toggle automatic rotation"),
-        ("Space", "Pause or resume motion"),
-        ("A / C", "ASCII glyphs / reduced colors"),
-        ("? / Q", "Keyboard reference / quit"),
+        ("[ / ]", "Previous / next dashboard"),
+        ("L / Space", "Rotate dashboards / pause motion"),
+        ("C", "Reduced colors (ASCII in Commands/Settings)"),
+        ("Z / ? / Q", "Keyboard reference / quit"),
     ];
     for (i, (key, action)) in KEYS.iter().enumerate() {
         let line = row(inner, i as u16 + 1);

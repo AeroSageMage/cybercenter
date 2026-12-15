@@ -5,15 +5,20 @@
 //! satellite is acquired, followed by a structured tactical telemetry dossier below.
 
 use crate::{
-    holo::{self, braille, color_rgb, fb::PixelFb, kitty, palette_hash, sig_hash},
+    holo::{
+        self, braille, color_rgb,
+        fb::PixelFb,
+        kitty, palette_hash,
+        pip::{self, PipId, mix64},
+        sig_hash,
+    },
     model::Point,
     scenes::SceneState,
     theme::{self, AMBER, BAR, CORAL, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, right, row, write},
 };
-use ratatui::{buffer::Buffer, layout::Rect, style::Color};
-use std::{cell::RefCell, sync::OnceLock};
+use ratatui::{buffer::Buffer, layout::Rect};
 
-const TRANSITION_FRAMES: u64 = 26;
+pub use crate::holo::pip::LoadEffect;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SatClass {
@@ -40,38 +45,6 @@ impl SatClass {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LoadEffect {
-    RfSnow,
-    SyncTear,
-    RadarWipe,
-    HexDecrypt,
-    InterlaceBuild,
-    BlockDecompress,
-}
-
-impl LoadEffect {
-    pub const ALL: [Self; 6] = [
-        Self::RfSnow,
-        Self::SyncTear,
-        Self::RadarWipe,
-        Self::HexDecrypt,
-        Self::InterlaceBuild,
-        Self::BlockDecompress,
-    ];
-
-    pub const fn status(self) -> &'static str {
-        match self {
-            Self::RfSnow => "RF STATIC",
-            Self::SyncTear => "SYNC ROLL",
-            Self::RadarWipe => "SCAN WIPE",
-            Self::HexDecrypt => "DECRYPT",
-            Self::InterlaceBuild => "INTERLACE",
-            Self::BlockDecompress => "DECOMP",
-        }
-    }
-}
-
 pub struct SatDossier {
     pub class: SatClass,
     pub country: &'static str,
@@ -79,74 +52,24 @@ pub struct SatDossier {
     pub regime: &'static str,
 }
 
-#[derive(Default)]
-struct ReconTransition {
-    last_norad: u64,
-    last_label: String,
-    start_tick: u64,
-    last_tick: u64,
-    effect_idx: usize,
-    initialized: bool,
+fn mix(x: u64) -> u64 {
+    mix64(x)
 }
 
-thread_local! {
-    static TRANSITION: RefCell<ReconTransition> = RefCell::new(ReconTransition::default());
-}
-
-fn mix(mut x: u64) -> u64 {
-    x ^= x >> 30;
-    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x ^= x >> 27;
-    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-fn session_entropy(demo: bool) -> u64 {
-    if demo {
-        return 0;
-    }
-    static SALT: OnceLock<u64> = OnceLock::new();
-    *SALT.get_or_init(|| {
-        let ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
-        mix(ns ^ (u64::from(std::process::id()) << 32))
-    })
-}
-
+#[cfg(test)]
 fn pick_non_repeating_effect(prev: usize, seed: u64) -> usize {
     let n = LoadEffect::ALL.len();
-    let step = 1 + (mix(seed) as usize % (n - 1));
+    let step = 1 + (mix64(seed) as usize % (n - 1));
     (prev + step) % n
 }
 
 fn update_transition(p: &Point, state: &SceneState) -> (LoadEffect, f32) {
     let norad = p.orbit.as_ref().map_or(0, |o| o.norad);
-    let entropy = session_entropy(state.demo);
-    TRANSITION.with(|cell| {
-        let mut st = cell.borrow_mut();
-        let jumped_back = state.tick < st.last_tick;
-        let changed = !st.initialized || st.last_norad != norad || st.last_label != p.label;
-        if changed {
-            let h = state.seed ^ entropy ^ norad.wrapping_mul(0x9e37_79b9) ^ state.tick;
-            st.effect_idx = if st.initialized {
-                pick_non_repeating_effect(st.effect_idx, h)
-            } else {
-                (mix(h) as usize) % LoadEffect::ALL.len()
-            };
-            st.last_norad = norad;
-            st.last_label.clear();
-            st.last_label.push_str(&p.label);
-            st.start_tick = state.tick;
-            st.initialized = true;
-        } else if jumped_back {
-            st.start_tick = state.tick;
-        }
-        st.last_tick = state.tick;
-        let elapsed = state.tick.saturating_sub(st.start_tick);
-        let progress = (elapsed as f32 / TRANSITION_FRAMES as f32).clamp(0.0, 1.0);
-        (LoadEffect::ALL[st.effect_idx], progress)
-    })
+    let label_hash = p.label.bytes().fold(0xcbf2_9ce4_8422_2325u64, |acc, b| {
+        (acc ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    let key = norad.wrapping_mul(0x9e37_79b9) ^ label_hash;
+    pip::acquire(PipId::SatRecon, key, state.tick, state.seed, state.demo)
 }
 
 pub fn lookup_dossier(p: &Point) -> SatDossier {
@@ -478,203 +401,16 @@ pub fn render_blueprint_gpu(
     let prim = color_rgb(pal.primary);
     let warn = color_rgb(pal.warn);
     let white = color_rgb(pal.text);
-    draw_blueprint_grid(fb, grid, edge);
+    pip::draw_blueprint_grid(fb, grid, edge);
     crate::sat_mesh::render_sat_3d_gpu(fb, class, norad, tick);
     // Subtle live tactical telemetry scanline sweeping across locked blueprint.
     if progress >= 0.99 {
         let sy = ((tick as usize * 3) % fb.h.max(1)).min(fb.h.saturating_sub(1));
         fb.hline_1px(sy, prim, 0.24, 2);
     } else {
-        apply_load_effect_gpu(fb, effect, progress, norad ^ tick, prim, warn, white);
+        pip::apply_load_effect_gpu(fb, effect, progress, norad ^ tick, prim, warn, white);
     }
     fb.draw_hud_ticks(edge);
-}
-
-fn draw_blueprint_grid(fb: &mut PixelFb, grid: [u8; 3], edge: [u8; 3]) {
-    for k in 1..4 {
-        fb.hline_1px((fb.h * k) / 4, grid, 0.18, 3);
-        fb.vline_1px((fb.w * k) / 4, grid, 0.18, 3);
-    }
-    let (w, h) = (fb.w.saturating_sub(1) as f32, fb.h.saturating_sub(1) as f32);
-    fb.line_aa((1.0, 1.0), (w - 1.0, 1.0), edge, 0.5, 0.0, 0.45, false);
-    fb.line_aa(
-        (1.0, h - 1.0),
-        (w - 1.0, h - 1.0),
-        edge,
-        0.5,
-        0.0,
-        0.45,
-        false,
-    );
-}
-
-fn apply_load_effect_gpu(
-    fb: &mut PixelFb,
-    effect: LoadEffect,
-    progress: f32,
-    seed: u64,
-    prim: [u8; 3],
-    warn: [u8; 3],
-    white: [u8; 3],
-) {
-    match effect {
-        LoadEffect::RfSnow => effect_rf_snow(fb, progress, seed, prim, white),
-        LoadEffect::SyncTear => effect_sync_tear(fb, progress, seed, prim, white),
-        LoadEffect::RadarWipe => effect_radar_wipe(fb, progress, seed, prim, warn),
-        LoadEffect::HexDecrypt => effect_hex_decrypt(fb, progress, seed, prim, warn),
-        LoadEffect::InterlaceBuild => effect_interlace(fb, progress, prim, white),
-        LoadEffect::BlockDecompress => effect_block_decomp(fb, progress, warn),
-    }
-}
-
-fn effect_rf_snow(fb: &mut PixelFb, progress: f32, seed: u64, prim: [u8; 3], white: [u8; 3]) {
-    let snow = (1.0 - progress).powf(1.25);
-    let step = 2usize;
-    for y in (0..fb.h).step_by(step) {
-        for x in (0..fb.w).step_by(step) {
-            let h = mix(seed ^ ((y as u64) << 16) ^ (x as u64));
-            let r = (h & 0xff) as f32 / 255.0;
-            if r < snow * 0.92 {
-                let col = if (h & 512) != 0 { white } else { prim };
-                fb.blend_block(
-                    x,
-                    y,
-                    step,
-                    col,
-                    (0.25 + 0.65 * (r / snow.max(0.01)).min(1.0)) * snow,
-                );
-            }
-        }
-    }
-}
-
-fn effect_sync_tear(fb: &mut PixelFb, progress: f32, seed: u64, prim: [u8; 3], white: [u8; 3]) {
-    let amp = ((1.0 - progress) * fb.w as f32 * 0.35) as isize;
-    let stride = fb.w * 4;
-    let mut row_tmp = vec![0u8; stride];
-    for y in 0..fb.h {
-        let band = y / 5;
-        let h = mix(seed ^ (band as u64).wrapping_mul(0x517c_c1b7));
-        let shift = (((h % 21) as isize - 10) * amp) / 10;
-        let base = y * stride;
-        row_tmp.copy_from_slice(&fb.rgba[base..base + stride]);
-        for x in 0..fb.w {
-            let sx = (x as isize + shift).rem_euclid(fb.w as isize) as usize;
-            fb.rgba[base + x * 4..base + x * 4 + 4].copy_from_slice(&row_tmp[sx * 4..sx * 4 + 4]);
-        }
-    }
-    let bar_y = ((progress * 2.5).fract() * fb.h as f32) as usize;
-    fb.hline_1px(
-        bar_y.min(fb.h.saturating_sub(1)),
-        white,
-        0.85 * (1.0 - progress),
-        1,
-    );
-    fb.hline_1px(
-        bar_y.saturating_add(2).min(fb.h.saturating_sub(1)),
-        prim,
-        0.6 * (1.0 - progress),
-        1,
-    );
-}
-
-fn effect_radar_wipe(fb: &mut PixelFb, progress: f32, seed: u64, prim: [u8; 3], warn: [u8; 3]) {
-    let cut = (progress * fb.h as f32) as usize;
-    for y in (cut..fb.h).step_by(2) {
-        for x in (0..fb.w).step_by(2) {
-            let h = mix(seed ^ ((y as u64) << 12) ^ x as u64);
-            let lum = ((h & 63) as u8).saturating_add(14);
-            fb.set_block(x, y, 2, [lum / 2, lum, lum]);
-        }
-    }
-    if cut < fb.h {
-        fb.hline_1px(cut, warn, 0.95, 1);
-        if cut > 1 {
-            fb.hline_1px(cut - 1, prim, 0.72, 1);
-        }
-    }
-}
-
-fn effect_hex_decrypt(fb: &mut PixelFb, progress: f32, seed: u64, prim: [u8; 3], warn: [u8; 3]) {
-    let cols = (fb.w / 6).max(1);
-    for c in 0..cols {
-        let h = mix(seed ^ (c as u64).wrapping_mul(0x9e37_79b9));
-        let col_done = (h & 255) as f32 / 255.0;
-        if progress > col_done {
-            continue;
-        }
-        let x0 = c * 6;
-        let head = ((progress * 3.0 + col_done) % 1.0 * fb.h as f32) as usize;
-        for dy in (0..fb.h).step_by(4) {
-            let col = if dy.abs_diff(head) < 6 { warn } else { prim };
-            let alpha = if dy.abs_diff(head) < 6 {
-                0.85
-            } else {
-                0.38 * (1.0 - progress)
-            };
-            fb.blend_block(x0, dy, 4, col, alpha);
-        }
-    }
-}
-
-fn effect_interlace(fb: &mut PixelFb, progress: f32, prim: [u8; 3], white: [u8; 3]) {
-    let stride = fb.w * 4;
-    let dim = (progress * 255.0) as u16;
-    for y in 0..fb.h {
-        let keep = if progress < 0.5 {
-            y.is_multiple_of(4)
-        } else {
-            y.is_multiple_of(2)
-        };
-        if !keep {
-            let row_off = y * stride;
-            for px in fb.rgba[row_off..row_off + stride].as_chunks_mut::<4>().0 {
-                px[0] = ((u16::from(px[0]) * dim) >> 8) as u8;
-                px[1] = ((u16::from(px[1]) * dim) >> 8) as u8;
-                px[2] = ((u16::from(px[2]) * dim) >> 8) as u8;
-            }
-        }
-    }
-    let rad = (fb.w.min(fb.h) as f32 * (0.15 + progress * 0.55)).max(4.0);
-    fb.ring_aa(
-        fb.w as f32 * 0.5,
-        fb.h as f32 * 0.5,
-        rad,
-        if progress < 0.5 { white } else { prim },
-        0.8,
-        2.0,
-        (1.0 - progress) * 0.75,
-        true,
-    );
-}
-
-fn effect_block_decomp(fb: &mut PixelFb, progress: f32, warn: [u8; 3]) {
-    let block = if progress < 0.25 {
-        16usize
-    } else if progress < 0.55 {
-        8
-    } else if progress < 0.82 {
-        4
-    } else {
-        2
-    };
-    for y in (0..fb.h).step_by(block) {
-        let sy = (y + block / 2).min(fb.h.saturating_sub(1));
-        for x in (0..fb.w).step_by(block) {
-            let sx = (x + block / 2).min(fb.w.saturating_sub(1));
-            let i = (sy * fb.w + sx) * 4;
-            let col = [fb.rgba[i], fb.rgba[i + 1], fb.rgba[i + 2]];
-            fb.set_block(x, y, block, col);
-        }
-    }
-    if progress < 0.85 {
-        fb.hline_1px(
-            (fb.h / 2).min(fb.h.saturating_sub(1)),
-            warn,
-            0.35 * (1.0 - progress),
-            4,
-        );
-    }
 }
 
 fn draw_viewport_braille(
@@ -687,7 +423,7 @@ fn draw_viewport_braille(
     state: &SceneState,
 ) {
     if progress < 0.92 {
-        draw_static_text(
+        pip::draw_static_text(
             buf,
             area,
             effect,
@@ -703,41 +439,6 @@ fn draw_viewport_braille(
     braille::with_braille(area, buf, state.ascii, state.reduced_color, |grid| {
         crate::sat_mesh::render_sat_3d_braille(grid, class, norad, state.tick);
     });
-}
-
-fn draw_static_text(
-    buf: &mut Buffer,
-    area: Rect,
-    effect: LoadEffect,
-    progress: f32,
-    seed: u64,
-    ascii: bool,
-    reduced: bool,
-) {
-    let glyphs: &[char] = if ascii {
-        &['.', ':', '-', '=', '+', '*', '#', '%']
-    } else {
-        match effect {
-            LoadEffect::HexDecrypt => &['0', '1', 'A', 'F', '7', '9', ':', '+'],
-            LoadEffect::InterlaceBuild | LoadEffect::SyncTear => &['─', '═', '·', '░', '▒', '▓'],
-            _ => &['░', '▒', '▓', '·', ':', '+', '*'],
-        }
-    };
-    let fg_col = if reduced { Color::White } else { TEAL };
-    let cut = (progress * f32::from(area.height)) as u16;
-    for dy in 0..area.height {
-        if effect == LoadEffect::RadarWipe && dy < cut {
-            continue;
-        }
-        for dx in 0..area.width {
-            let h = mix(seed ^ (u64::from(dy) << 12) ^ u64::from(dx));
-            if ((h & 255) as f32 / 255.0) > (1.0 - progress * 0.85) {
-                continue;
-            }
-            let ch = glyphs[(h as usize) % glyphs.len()];
-            buf[(area.x + dx, area.y + dy)].set_char(ch).set_fg(fg_col);
-        }
-    }
 }
 
 fn build_dossier_pairs(
@@ -819,7 +520,8 @@ fn draw_dossier_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use ratatui::style::Color;
+    use std::{collections::BTreeMap, sync::OnceLock};
 
     fn test_state(tick: u64, ascii: bool, reduced: bool) -> SceneState<'static> {
         static EMPTY: OnceLock<BTreeMap<String, crate::model::Snapshot>> = OnceLock::new();
@@ -839,6 +541,7 @@ mod tests {
             matrix_salt: 0,
             air_projection: Default::default(),
             opsec_ctrl: Default::default(),
+            global_threat_ctrl: Default::default(),
             accent: Color::Cyan,
             ascii,
             reduced_color: reduced,

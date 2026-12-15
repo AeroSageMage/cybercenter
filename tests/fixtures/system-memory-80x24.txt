@@ -1,7 +1,7 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ M View · V/T ┃
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ MEMORY ARCHITECTURE                           13.9 GiB / 32.0 GiB  (43.3%) │
  │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰···························· │
@@ -21,6 +21,6 @@
  ┃    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 085d7b21011f4d7a
+Styled buffer FNV: 6ddd0dea9f000217

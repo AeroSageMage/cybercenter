@@ -149,9 +149,9 @@ fn draw_tabs(buf: &mut Buffer, r: Rect, active: ScopeMode, ascii: bool) {
     let free = r.right().saturating_sub(x);
     if free >= 12 {
         let hint = if ascii {
-            "</> M Mode"
+            "</> D Mode"
         } else {
-            "←/→ M Mode"
+            "←/→ D Mode"
         };
         theme::right(buf, r, hint, fg(MUTED));
     }

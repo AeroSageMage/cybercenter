@@ -1,26 +1,26 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 NETWORK THREATS ─────────────────────────────────────────── [SIM] ━━┓
- ┃SOURCES                  REPORTS                  C2 ONLINE                 ┃
- │6                        333                      5                         │
+ ┃SOURCES                  REPORTS                  ACTIVE IPS                ┃
+ │6                        333                      33,849                    │
  │                                                                            │
- │SANS ISC  /  REPORT VOLUME                      FEODO  /  C2 INDICATORS     │
- │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━ 142  18 listed   5 online        │
- │02  198.51.100.8      ━━━━━━━━━━━━━········ 87  Emotet         ━━━━━━····· 9│
- │03  203.0.113.7       ━━━━━━━━············· 53  QakBot         ━━━━······· 6│
- │04  192.0.2.21        ━━━━················· 24  Dridex         ━━········· 3│
- │05  203.0.113.19      ━━━·················· 18                              │
- │06  198.51.100.4      ━····················· 9                              │
- │                                                                            │
+ │SANS ISC  /  REPORT VOLUME                      NETAPI  /  ATTACK VECTORS   │
+ │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━ 142  33,849 IPs   14 countries   │
+ │02  198.51.100.8      ━━━━━━━━━━━━━········ 87  ms17-010-expl… ━······· 6284│
+ │03  203.0.113.7       ━━━━━━━━············· 53  vpn-bruteforce ━······· 6128│
+ │04  192.0.2.21        ━━━━················· 24  router-rce     ━······· 3553│
+ │05  203.0.113.19      ━━━·················· 18  ssh-bruteforce ━······· 2767│
+ │06  198.51.100.4      ━····················· 9  ssh-tunnel-ab… ········ 1742│
+ │                                                telnet-brutef… ········ 1569│
  │ GLOBAL THREAT VECTORS  /  INCOMING TO SAN FRANCISCBALLISTIC INTERCEPT VIEW │
- │                ⠁ ⠁ ◆⡄◆⠤⠂⠒⠤⣤⠈⢀⡀⠠⣀⢀⣀⣀⣀⡀⠈                   ORIGIN  HITS  ST  │
- │                ⠉⠿⡔⊕⣩▲⡀⣟⠿⠚⠑⢉▲⣾⣋⢊⠉⠉⠊⠂⠠◆⡛⠟⠛                 US         9  APO │
- │                ⠃ ⢇⢄⣠⣠⠃⢏⣆ ⠃⡜⠉⠑⠻⣄⡳⢄⣤⣀⠜▲⠁ ⠂                 DE         5  TER │
- │                ⠃ ⠃⠉⠉ ⠈⢇▲⢶⠄⠈⠉⡆⢀⣼⠊ ⠊⠹⢇⢔⡦ ⠂                 BR         3  IMP │
- │                ⠃ ⠃ ⠃ ⠃⣼⠴⠁⠃ ⠊⠘⠊⠈⠊ ⠊ ⠑⠒⠾ ⠢                 JP         1  BOO │
- ┃                ⢀⢀⣠⠤⠤⠤⠤⣽⣖⣀⣀⠤⠤⠤⠤⠔⠒⠦⠒⠒⠒⠒⠢⢤⡀                                   ┃
+ │                ⠁⢀⠤⠔◆⡦◆⠤◆⠒⠒⠂⠢◆◆⠤⢄⣀⣀⣀⣀⡀⠈                   ORIGIN  HITS  ST  │
+ │                ⢠⠎⣔⊕◆◆⡋⡆⠿⠚⠑⢉▲⣿▲▲⣀⠈⠑⠢⣄⢸⡛⠟⠛                 US      4759  APO │
+ │                ⠘⡄⢟⢄⣡⣼⠃⡎⣆ ⠃⡜⠉⠑⠻⣄⠈◆⢆▲▲⠁⠁ ⠂                 UA      3197  TER │
+ │                ⠃⠘⠢⢍⣉⠤⠊⢇▲⢶⠄⠈⠉⡆⢀⣼⠊ ⠊▲⢇⢔⡦ ⠂                 CN      2519  IMP │
+ │                ⠃ ⠃ ⠃ ⠃◆⠴⠁⠃ ⠊⠘⠊⠈⠊ ⠊ ⠑⠒⠾ ⠢                 AR      1801  BOO │
+ ┃                ⢀⢀⣠⠤⠤⠤⠤⣽⣖⣀⣀⠤⠤⠤⠤⠔⠒⠦⠒⠒⠒⠒⠢⢤⡀                 IN      1692  APO ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 06f13e4ed019c5be
+Styled buffer FNV: 931d92cb68886b08

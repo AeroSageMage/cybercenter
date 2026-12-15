@@ -63,6 +63,7 @@ pub enum HitTarget {
     AirProjTab(u8),
     OpsecTab(u8),
     OpsecStrike,
+    GlobalThreatTab(u8),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -224,7 +225,9 @@ fn control_side_width(width: u16) -> u16 {
 }
 
 fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
-    let order = if widget_count >= 13 {
+    let order = if widget_count >= 14 {
+        [9, 13, 0, 5, 3, 8]
+    } else if widget_count >= 13 {
         [8, 12, 0, 5, 3, 9]
     } else {
         [8, 9, 0, 5, 3, 7]

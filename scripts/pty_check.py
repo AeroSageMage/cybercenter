@@ -104,7 +104,7 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
         age = time.monotonic() - started
         if navigate and not navigated and age >= 0.12:
             os.write(master, b"\t\r")  # select next panel and expand it
-            os.write(master, b"i\x1b")  # open/close source inspector
+            os.write(master, b"a\x1b")  # open/close source inspector
             navigated = True
         if resize_during_run and not resized and age >= 0.22:
             next_size = (80, 24) if initial_size != (80, 24) else (160, 50)

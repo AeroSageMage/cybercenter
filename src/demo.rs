@@ -66,20 +66,43 @@ pub fn threats(s: &mut Snapshot) {
         address: address.into(),
         reports,
     });
+    let records = demo_threat_records();
     let indicators = Indicators {
         countries: BTreeMap::from([
-            ("US".into(), 9),
-            ("DE".into(), 5),
-            ("BR".into(), 3),
-            ("JP".into(), 1),
+            ("US".into(), 4759),
+            ("UA".into(), 3197),
+            ("CN".into(), 2519),
+            ("AR".into(), 1801),
+            ("IN".into(), 1692),
+            ("RU".into(), 1497),
+            ("GB".into(), 1066),
+            ("BR".into(), 994),
+            ("ID".into(), 978),
+            ("KR".into(), 936),
+            ("DE".into(), 625),
+            ("NL".into(), 547),
+            ("JP".into(), 482),
+            ("FR".into(), 418),
         ]),
-        total: 18,
-        online: 5,
+        total: 33_849,
+        online: 33_849,
         families: BTreeMap::from([
-            ("Emotet".into(), 9),
-            ("QakBot".into(), 6),
-            ("Dridex".into(), 3),
+            ("ms17-010-exploit".into(), 6284),
+            ("vpn-bruteforce".into(), 6128),
+            ("router-rce".into(), 3553),
+            ("ssh-bruteforce".into(), 2767),
+            ("ssh-tunnel-abuse".into(), 1742),
+            ("telnet-bruteforce".into(), 1569),
+            ("shell-recon".into(), 1464),
+            ("malware-download".into(), 1441),
         ]),
+        categories: BTreeMap::from([
+            ("A".into(), 1708),
+            ("B".into(), 19_633),
+            ("C".into(), 12_500),
+            ("D".into(), 8),
+        ]),
+        records,
     };
     s.threats = Some(
         ThreatReport {
@@ -88,6 +111,61 @@ pub fn threats(s: &mut Snapshot) {
         }
         .into(),
     );
+}
+
+fn demo_threat_records() -> Vec<ThreatIp> {
+    const PROFILES: &[(&str, u64, &str, &str)] = &[
+        ("US", 14061, "DigitalOcean LLC", "198.51.100"),
+        ("UA", 15895, "Kyivstar PJSC", "203.0.113"),
+        ("CN", 45090, "Shenzhen Tencent Computer Systems", "192.0.2"),
+        ("AR", 7303, "Telecom Argentina S.A.", "198.51.100"),
+        ("IN", 55836, "Reliance Jio Infocomm Ltd", "203.0.113"),
+        ("RU", 12389, "PJSC Rostelecom", "192.0.2"),
+        ("GB", 5089, "Virgin Media Limited", "198.51.100"),
+        ("BR", 28573, "Claro S.A. Broadband", "203.0.113"),
+        ("ID", 7713, "PT Telekomunikasi Indonesia", "192.0.2"),
+        ("KR", 4766, "Korea Telecom Corp", "198.51.100"),
+        ("DE", 24940, "Hetzner Online GmbH", "203.0.113"),
+        ("NL", 20473, "The Constant Company LLC", "192.0.2"),
+        ("JP", 4713, "NTT Communications Corp", "198.51.100"),
+        ("FR", 16276, "OVH SAS Infrastructure", "203.0.113"),
+    ];
+    const VECTORS: &[(&str, &str, &str)] = &[
+        ("ms17-010-exploit", "ms17-010-exploit|smb-bruteforce", "C"),
+        ("vpn-bruteforce", "vpn-bruteforce|ike-probe", "B"),
+        ("router-rce", "router-rce|http-exploit|mirai-loader", "A"),
+        ("ssh-bruteforce", "ssh-bruteforce|shell-recon", "B"),
+        ("ssh-tunnel-abuse", "ssh-tunnel-abuse|socks-proxy", "B"),
+        ("malware-download", "malware-download|c2-beacon", "A"),
+        ("telnet-bruteforce", "telnet-bruteforce|mirai-loader", "C"),
+        ("rdp-bruteforce", "rdp-bruteforce|smb-bruteforce", "B"),
+    ];
+    let mut out = Vec::with_capacity(PROFILES.len() * 8);
+    for (ci, &(cc, asn, org, prefix)) in PROFILES.iter().enumerate() {
+        for j in 0..8usize {
+            let (top, all, cat) = VECTORS[(ci * 3 + j) % VECTORS.len()];
+            let host = 10 + ((ci * 17 + j * 29) % 235);
+            let sensors = 1 + ((ci + j * 3) % 9) as u32;
+            let day = 1 + ((ci * 2 + j) % 14);
+            out.push(ThreatIp {
+                ip: format!("{prefix}.{host}"),
+                country: cc.into(),
+                category: cat.into(),
+                top_threat: top.into(),
+                threats: all.split('|').map(String::from).collect(),
+                asn: asn + (j as u64) * 13,
+                as_name: org.into(),
+                sensors,
+                first_seen: format!("2026-12-{day:02}T{:02}:14:09Z", (ci + j * 3) % 24),
+                last_seen: format!(
+                    "2026-12-15T{:02}:{:02}:42Z",
+                    (j * 2 + ci) % 24,
+                    (j * 7) % 60
+                ),
+            });
+        }
+    }
+    out
 }
 pub fn aircraft(seed: u64, tick: u64, count: usize) -> Vec<Point> {
     use crate::orbit::{add, direction, dot, scale};

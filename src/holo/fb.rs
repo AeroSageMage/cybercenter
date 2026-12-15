@@ -1135,6 +1135,179 @@ impl PixelFb {
         }
         self.apply_px_u8(x, y, rgb, a, additive);
     }
+
+    /// Fast fixed-point horizontal alpha-over span fill (`x0..x1` on scanline `y`).
+    #[inline(always)]
+    pub fn blend_span_u8(&mut self, y: usize, x0: usize, x1: usize, rgb: [u8; 3], a: u32) {
+        if y >= self.h || a == 0 {
+            return;
+        }
+        let lo = x0.min(self.w);
+        let hi = x1.min(self.w);
+        if lo >= hi {
+            return;
+        }
+        let inv = 256 - a.min(256);
+        let (sr, sg, sb) = (
+            u32::from(rgb[0]) * a,
+            u32::from(rgb[1]) * a,
+            u32::from(rgb[2]) * a,
+        );
+        let row = (y * self.w + lo) * 4;
+        let len = (hi - lo) * 4;
+        for px in self.rgba[row..row + len].as_chunks_mut::<4>().0 {
+            px[0] = ((u32::from(px[0]) * inv + sr) >> 8) as u8;
+            px[1] = ((u32::from(px[1]) * inv + sg) >> 8) as u8;
+            px[2] = ((u32::from(px[2]) * inv + sb) >> 8) as u8;
+            px[3] = 255;
+        }
+    }
+
+    /// Fast fixed-point rectangle alpha-over fill.
+    pub fn fill_rect_over(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        w: usize,
+        h: usize,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        let a = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+        if a == 0 || w == 0 || h == 0 {
+            return;
+        }
+        let x1 = x0.saturating_add(w).min(self.w);
+        let y1 = y0.saturating_add(h).min(self.h);
+        for y in y0.min(self.h)..y1 {
+            self.blend_span_u8(y, x0, x1, rgb, a);
+        }
+    }
+
+    /// Fast fixed-point scanline triangle fill (alpha-over, zero allocations).
+    pub fn fill_tri_over(
+        &mut self,
+        a: (f32, f32),
+        b: (f32, f32),
+        c: (f32, f32),
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
+        let al = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+        if al == 0 || self.is_empty() {
+            return;
+        }
+        let mut pts = [a, b, c];
+        if pts[0].1 > pts[1].1 {
+            pts.swap(0, 1);
+        }
+        if pts[1].1 > pts[2].1 {
+            pts.swap(1, 2);
+        }
+        if pts[0].1 > pts[1].1 {
+            pts.swap(0, 1);
+        }
+        let [v0, v1, v2] = pts;
+        let total_dy = v2.1 - v0.1;
+        if total_dy < 0.25 {
+            return;
+        }
+        let y0 = (v0.1.ceil().max(0.0) as usize).min(self.h);
+        let y1 = (v2.1.floor().max(0.0) as usize + 1).min(self.h);
+        let inv_total = 1.0 / total_dy;
+        for y in y0..y1 {
+            let py = y as f32 + 0.5;
+            let xa = v0.0 + (v2.0 - v0.0) * ((py - v0.1) * inv_total).clamp(0.0, 1.0);
+            let xb = tri_short_edge_x(v0, v1, v2, py);
+            let lo = xa.min(xb).ceil().max(0.0) as usize;
+            let hi = (xa.max(xb).floor().max(0.0) as usize + 1).min(self.w);
+            self.blend_span_u8(y, lo, hi, rgb, al);
+        }
+    }
+
+    /// Fast fixed-point convex quad fill (alpha-over, zero allocations).
+    pub fn fill_quad_over(&mut self, q: [(f32, f32); 4], rgb: [u8; 3], alpha: f32) {
+        self.fill_tri_over(q[0], q[1], q[2], rgb, alpha);
+        self.fill_tri_over(q[0], q[2], q[3], rgb, alpha);
+    }
+
+    /// Copies a sub-framebuffer cleanly into `self` at `(dst_x, dst_y)`.
+    pub fn blit_fb(&mut self, dst_x: usize, dst_y: usize, src: &Self) {
+        if src.is_empty() || dst_x >= self.w || dst_y >= self.h {
+            return;
+        }
+        let copy_w = src.w.min(self.w - dst_x);
+        let copy_h = src.h.min(self.h - dst_y);
+        let row_bytes = copy_w * 4;
+        for y in 0..copy_h {
+            let src_off = y * src.w * 4;
+            let dst_off = ((dst_y + y) * self.w + dst_x) * 4;
+            self.rgba[dst_off..dst_off + row_bytes]
+                .copy_from_slice(&src.rgba[src_off..src_off + row_bytes]);
+        }
+    }
+
+    /// Zero-allocation even-odd scanline polygon filler (supports concave multi-rings & holes).
+    pub fn fill_poly_even_odd(
+        &mut self,
+        rings: &[&[(f32, f32)]],
+        y_lo: usize,
+        y_hi: usize,
+        mut span_fn: impl FnMut(&mut Self, usize, usize, usize),
+    ) {
+        thread_local! {
+            static XS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let y0 = y_lo.min(self.h);
+        let y1 = y_hi.min(self.h);
+        if y0 >= y1 || rings.is_empty() {
+            return;
+        }
+        XS.with(|cell| {
+            let mut xs = cell.borrow_mut();
+            for y in y0..y1 {
+                let py = y as f32 + 0.5;
+                xs.clear();
+                collect_poly_intersections(rings, py, &mut xs);
+                xs.sort_by(|a, b| a.total_cmp(b));
+                for pair in xs.as_chunks::<2>().0 {
+                    let lo = pair[0].ceil().max(0.0) as usize;
+                    let hi = (pair[1].floor().max(0.0) as usize + 1).min(self.w);
+                    if lo < hi {
+                        span_fn(self, y, lo, hi);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[inline(always)]
+fn tri_short_edge_x(v0: (f32, f32), v1: (f32, f32), v2: (f32, f32), py: f32) -> f32 {
+    if py < v1.1 && (v1.1 - v0.1) > 0.25 {
+        v0.0 + (v1.0 - v0.0) * ((py - v0.1) / (v1.1 - v0.1)).clamp(0.0, 1.0)
+    } else if (v2.1 - v1.1) > 0.25 {
+        v1.0 + (v2.0 - v1.0) * ((py - v1.1) / (v2.1 - v1.1)).clamp(0.0, 1.0)
+    } else {
+        v1.0
+    }
+}
+
+fn collect_poly_intersections(rings: &[&[(f32, f32)]], py: f32, xs: &mut Vec<f32>) {
+    for ring in rings {
+        if ring.len() < 3 {
+            continue;
+        }
+        let mut prev = ring[ring.len() - 1];
+        for &cur in *ring {
+            let crosses = (prev.1 <= py && cur.1 > py) || (cur.1 <= py && prev.1 > py);
+            if crosses {
+                let t = (py - prev.1) / (cur.1 - prev.1);
+                xs.push(prev.0 + (cur.0 - prev.0) * t);
+            }
+            prev = cur;
+        }
+    }
 }
 
 #[inline(always)]

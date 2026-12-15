@@ -122,7 +122,13 @@ pub(super) fn render_orbital_gpu(
     draw_orbital_overlays_gpu(fb, &globe, points, i, slew);
 }
 
-fn render_orbital_backdrop_gpu(fb: &mut PixelFb, globe: &Globe, zoom: f64, utc: u64, kp: f64) {
+pub(crate) fn render_orbital_backdrop_gpu(
+    fb: &mut PixelFb,
+    globe: &Globe,
+    zoom: f64,
+    utc: u64,
+    kp: f64,
+) {
     let pal = theme::pal();
     shade_orbital_sphere(
         fb,
@@ -179,7 +185,13 @@ fn render_orbital_backdrop_gpu(fb: &mut PixelFb, globe: &Globe, zoom: f64, utc: 
     fb.draw_hud_ticks(color_rgb(pal.edge));
 }
 
-fn shade_orbital_sphere(fb: &mut PixelFb, globe: &Globe, utc: u64, night: [u8; 3], rim: [u8; 3]) {
+pub(crate) fn shade_orbital_sphere(
+    fb: &mut PixelFb,
+    globe: &Globe,
+    utc: u64,
+    night: [u8; 3],
+    rim: [u8; 3],
+) {
     let sun = crate::astro::subsolar_vec(utc);
     let (de, dn, df) = (
         dot(globe.east, sun),
@@ -231,7 +243,7 @@ fn shade_orbital_sphere(fb: &mut PixelFb, globe: &Globe, utc: u64, night: [u8; 3
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_globe_path(
+pub(crate) fn draw_globe_path(
     fb: &mut PixelFb,
     globe: &Globe,
     pts: impl Iterator<Item = Vec3>,

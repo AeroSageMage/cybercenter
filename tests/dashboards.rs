@@ -11,7 +11,7 @@ fn legacy_migration_is_delayed_until_successful_save() {
     std::fs::write(&path, legacy).unwrap();
     let config = Config::load(Some(&path)).unwrap();
     assert_eq!(config.dashboards.len(), 1);
-    assert_eq!(config.dashboards[0].widgets.len(), 13);
+    assert_eq!(config.dashboards[0].widgets.len(), 14);
     assert_eq!(config.dashboards[0].widgets[0].symbols, ["AMD"]);
     assert_eq!(config.dashboards[0].widgets[0].refresh.stocks, 120);
     assert!(!config.animation);
@@ -135,6 +135,8 @@ fn new_dashboard_has_ascii_variety_and_keeps_globe_optional() {
     let dashboard = Dashboard::new(&Config::default());
     assert!(!dashboard.widgets.iter().any(|w| w.kind == Kind::Globe));
     for kind in [
+        Kind::Threats,
+        Kind::GlobalThreats,
         Kind::Wireframe,
         Kind::Matrix,
         Kind::Starfield,
@@ -143,6 +145,12 @@ fn new_dashboard_has_ascii_variety_and_keeps_globe_optional() {
     ] {
         assert!(dashboard.widgets.iter().any(|w| w.kind == kind));
     }
+    let th = dashboard
+        .widgets
+        .iter()
+        .position(|w| w.kind == Kind::Threats)
+        .unwrap();
+    assert_eq!(dashboard.widgets[th + 1].kind, Kind::GlobalThreats);
     assert!(cybercenter::scenes::PANELS.contains(&Kind::Globe));
 }
 #[test]

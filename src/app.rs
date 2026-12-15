@@ -97,6 +97,7 @@ impl App {
             matrix_salts: Default::default(),
             air_projections: Default::default(),
             opsec_ctrls: Default::default(),
+            global_threat_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),
@@ -354,32 +355,41 @@ impl App {
             _ => {}
         }
     }
+    fn screen_tracks(&self) -> bool {
+        matches!(
+            self.view.screen,
+            Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
+        )
+    }
+    fn fire_action(&mut self, key: KeyCode) {
+        self.view.track(&self.snapshots, key);
+        if self.view.opsec_active() {
+            self.fx.trigger_pulse(self.screen_area, false);
+        }
+    }
+    fn can_fire_action(&self) -> bool {
+        self.screen_tracks()
+            && (self.view.opsec_active()
+                || self.view.widget().kind == crate::scenes::Kind::GlobalThreats)
+    }
+    fn system_scroll(&self) -> bool {
+        matches!(self.view.screen, Screen::Fullscreen)
+            && self.view.widget().kind == crate::scenes::Kind::System
+    }
     fn control(&mut self, key: KeyCode) -> bool {
         match key {
             KeyCode::Char('q' | 'Q') => return true,
             KeyCode::Left
             | KeyCode::Right
             | KeyCode::Char('v' | 'V' | '+' | '=' | '-' | 't' | 'T')
-                if matches!(
-                    self.view.screen,
-                    Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
-                ) =>
+                if self.screen_tracks() =>
             {
                 self.view.track(&self.snapshots, key)
             }
-            KeyCode::Char('f' | 'F' | 'd' | 'D')
-                if matches!(
-                    self.view.screen,
-                    Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
-                ) && self.view.opsec_active() =>
-            {
-                self.view.track(&self.snapshots, key);
-                self.fx.trigger_pulse(self.screen_area, false);
+            KeyCode::Char('f' | 'F') if self.can_fire_action() => {
+                self.fire_action(key);
             }
-            KeyCode::Up | KeyCode::Down
-                if matches!(self.view.screen, Screen::Fullscreen)
-                    && self.view.widget().kind == crate::scenes::Kind::System =>
-            {
+            KeyCode::Up | KeyCode::Down if self.system_scroll() => {
                 self.view.track(&self.snapshots, key)
             }
             KeyCode::Tab | KeyCode::Down => self.select_widget(1),
@@ -438,14 +448,10 @@ impl App {
                 self.view.paused = !self.view.paused;
                 self.view.config.animation = !self.view.paused;
             }
-            'i' => self.open_overlay(Screen::Inspector),
-            '?' => self.open_overlay(Screen::Help),
-            ':' => self.open_commands(),
-            'm' => self.cycle_mesh(),
-            'a' => {
-                self.view.ascii = !self.view.ascii;
-                self.view.config.ascii = self.view.ascii;
-            }
+            'a' => self.open_overlay(Screen::Inspector),
+            'z' | '?' => self.open_overlay(Screen::Help),
+            '~' | '`' => self.open_commands(),
+            'd' => self.cycle_mesh(),
             'c' => {
                 self.view.reduced_color = !self.view.reduced_color;
                 self.view.config.reduced_color = self.view.reduced_color;
@@ -460,14 +466,14 @@ impl App {
                 self.rotation_elapsed = Duration::ZERO;
                 self.persist();
             }
-            'r' | ']' => {
+            ']' => {
                 self.select_dashboard((self.view.dashboard + 1) % self.view.config.dashboards.len())
             }
             '[' => self.select_dashboard(
                 (self.view.dashboard + self.view.config.dashboards.len() - 1)
                     % self.view.config.dashboards.len(),
             ),
-            'p' => {
+            'r' => {
                 self.open_overlay(Screen::Picker {
                     query: String::new(),
                     cursor: 0,
@@ -480,7 +486,7 @@ impl App {
     }
     fn observatory_character(&mut self, c: char) -> bool {
         match c {
-            'y' => self.cycle_theme(),
+            'e' => self.cycle_theme(),
             'w' => self.cycle_layout(),
             'x' => {
                 self.view.config.crt_scanlines = !self.view.config.crt_scanlines;
@@ -490,7 +496,6 @@ impl App {
                 self.view.config.audio_reactive = !self.view.config.audio_reactive;
                 self.persist();
             }
-            'o' => self.open_opsec(),
             'h' | 'j' | 'k' if self.view.widget().kind == crate::scenes::Kind::Wireframe => {
                 self.orbit_key(c);
             }
@@ -601,6 +606,11 @@ impl App {
                 self.view
                     .air_projections
                     .insert(id, crate::map_proj::AirProjection::from_index(tab));
+            }
+            MouseAction::SelectGlobalThreatTab(tab) => {
+                let id = self.view.widget().id.clone();
+                self.view.global_threat_ctrls.entry(id).or_default().view =
+                    crate::global_threats::GlobalThreatView::from_index(tab);
             }
             MouseAction::SelectOpsecTab(tab) => {
                 let id = self.view.opsec_key();
@@ -733,15 +743,23 @@ impl App {
                 if let Some(command) = crate::commands::items(&self.view, query).get(*cursor) {
                     let target = command.target;
                     self.return_screen();
-                    match target {
-                        crate::commands::Target::Key(key) => {
-                            self.control(key);
-                        }
-                        crate::commands::Target::Channel(index) => self.view.selected = index,
-                    }
+                    self.run_command(target);
                 }
             }
             _ => {}
+        }
+    }
+    fn run_command(&mut self, target: crate::commands::Target) {
+        match target {
+            crate::commands::Target::Key(key) => {
+                self.control(key);
+            }
+            crate::commands::Target::Channel(index) => self.view.selected = index,
+            crate::commands::Target::OpenOpsec => self.open_opsec(),
+            crate::commands::Target::ToggleAscii => {
+                self.view.ascii = !self.view.ascii;
+                self.view.config.ascii = self.view.ascii;
+            }
         }
     }
     fn cycle_mesh(&mut self) {
@@ -781,6 +799,14 @@ impl App {
             crate::scenes::Kind::System => {
                 let page = self.view.telemetry_pages.entry(id).or_default();
                 *page = page.step(true);
+                return;
+            }
+            crate::scenes::Kind::GlobalThreats => {
+                self.view
+                    .global_threat_ctrls
+                    .entry(id)
+                    .or_default()
+                    .step_view(true);
                 return;
             }
             crate::scenes::Kind::Opsec => {
@@ -1277,10 +1303,28 @@ mod tests {
             },
         )
     }
+
+    fn footer_line(view: &crate::ui::ViewState) -> String {
+        let width = 160;
+        let height = 50;
+        let mut terminal =
+            Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        let snapshots: std::collections::BTreeMap<String, crate::model::Snapshot> =
+            std::collections::BTreeMap::new();
+        terminal
+            .draw(|frame| crate::ui::draw(frame, view, &snapshots))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let start = ((height - 1) * width) as usize;
+        buffer.content[start..start + width as usize]
+            .iter()
+            .flat_map(|cell| cell.symbol().chars())
+            .collect()
+    }
     #[test]
     fn telemetry_keys_select_views_per_widget() {
         let mut a = app();
-        a.control(KeyCode::Char('9'));
+        a.control(KeyCode::Char('0'));
         assert_eq!(a.view.widget().kind, crate::scenes::Kind::System);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
@@ -1308,9 +1352,38 @@ mod tests {
         assert_eq!(ctrl.window_secs, 30);
         a.control(KeyCode::Char('5'));
         assert!(!a.view.task_table_visible());
-        a.control(KeyCode::Char('9'));
-        a.control(KeyCode::Char('i'));
+        a.control(KeyCode::Char('0'));
+        a.control(KeyCode::Char('a'));
         assert!(!a.view.task_table_visible());
+    }
+
+    #[test]
+    fn global_threats_hotkeys_and_tabs_work() {
+        use crate::global_threats::GlobalThreatView;
+        let mut a = app();
+        a.control(KeyCode::Char('9'));
+        assert_eq!(a.view.widget().kind, crate::scenes::Kind::GlobalThreats);
+        let id = a.view.widget().id.clone();
+        a.control(KeyCode::Char('d'));
+        assert_eq!(
+            a.view.global_threat_ctrls[&id].view,
+            GlobalThreatView::Globe
+        );
+        assert_eq!(a.view.global_threat_ctrls[&id].inspect_salt, 0);
+        a.control(KeyCode::Right);
+        assert_eq!(
+            a.view.global_threat_ctrls[&id].view,
+            GlobalThreatView::Country
+        );
+        a.control(KeyCode::Right);
+        assert!(a.view.global_threat_ctrls[&id].locked);
+        assert_eq!(a.view.global_threat_ctrls[&id].country_offset, 1);
+        a.control(KeyCode::Char('t'));
+        assert!(!a.view.global_threat_ctrls[&id].locked);
+        a.control(KeyCode::Char('f'));
+        assert_eq!(a.view.global_threat_ctrls[&id].inspect_salt, 1);
+        a.apply_mouse_action(crate::input::MouseAction::SelectGlobalThreatTab(3));
+        assert_eq!(a.view.global_threat_ctrls[&id].view, GlobalThreatView::Log);
     }
 
     #[test]
@@ -1336,6 +1409,56 @@ mod tests {
         assert!(matches!(a.view.screen, Screen::Dashboard));
     }
     #[test]
+    fn footer_shows_wasd_cluster_without_opsec() {
+        let a = app();
+        let footer = footer_line(&a.view);
+        for expected in [
+            "~ Commands",
+            "W Layout",
+            "E Theme",
+            "R Replace",
+            "A Source",
+            "S Settings",
+            "D Mode",
+            "X CRT",
+            "Z Help",
+            "Q Quit",
+        ] {
+            assert!(footer.contains(expected), "missing {expected}: {footer}");
+        }
+        assert!(!footer.contains("O Opsec"));
+        assert!(!footer.contains(": Commands"));
+    }
+
+    #[test]
+    fn help_z_alias_and_removed_opsec_shortcut() {
+        let mut a = app();
+        a.control(KeyCode::Char('z'));
+        assert!(matches!(a.view.screen, Screen::Help));
+        a.control(KeyCode::Esc);
+        assert!(matches!(a.view.screen, Screen::Dashboard));
+        a.control(KeyCode::Char('?'));
+        assert!(matches!(a.view.screen, Screen::Help));
+        a.control(KeyCode::Esc);
+        a.control(KeyCode::Char('o'));
+        assert!(matches!(a.view.screen, Screen::Dashboard));
+    }
+
+    #[test]
+    fn command_palette_runs_palette_only_ascii_and_opsec_targets() {
+        let mut a = app();
+        let key = |code| KeyEvent::new(code, event::KeyModifiers::NONE);
+        a.control(KeyCode::Char('~'));
+        a.paste("toggle ascii");
+        a.key(key(KeyCode::Enter));
+        assert!(a.view.ascii);
+        a.control(KeyCode::Char('~'));
+        a.paste("open opsec mainframe");
+        a.key(key(KeyCode::Enter));
+        assert!(a.view.opsec_active());
+    }
+
+    #[test]
     fn rotation_is_independent_and_suspended() {
         let mut a = app();
         a.view
@@ -1359,7 +1482,7 @@ mod tests {
     fn picker_consumes_shortcuts_and_preserves_id() {
         let mut a = app();
         let id = a.view.widget().id.clone();
-        a.control(KeyCode::Char('p'));
+        a.control(KeyCode::Char('r'));
         a.key(KeyEvent::new(KeyCode::Char('q'), event::KeyModifiers::NONE));
         assert!(matches!(&a.view.screen, Screen::Picker { query, .. } if query == "q"));
         a.replace(crate::scenes::Kind::Stocks);
@@ -1383,7 +1506,7 @@ mod tests {
         a.control(KeyCode::Char(']'));
         assert_eq!(a.view.dashboard, 12);
         a.update(Duration::from_secs(11));
-        a.control(KeyCode::Char('r'));
+        a.control(KeyCode::Char(']'));
         assert_eq!(a.view.dashboard, 13);
         a.update(Duration::from_secs(1));
         assert_eq!(a.view.dashboard, 13);
@@ -1414,12 +1537,16 @@ mod tests {
         assert_eq!(a.view.selected, 11);
         assert!(matches!(a.view.screen, Screen::Fullscreen));
         a.control(KeyCode::Char(':'));
+        assert!(matches!(a.view.screen, Screen::Fullscreen));
+        a.control(KeyCode::Char('~'));
+        assert!(matches!(a.view.screen, Screen::Commands { .. }));
         a.paste("inspect source");
         a.key(key(KeyCode::Enter));
         assert!(matches!(a.view.screen, Screen::Inspector));
         a.key(key(KeyCode::Esc));
         assert!(matches!(a.view.screen, Screen::Fullscreen));
-        a.control(KeyCode::Char(':'));
+        a.control(KeyCode::Char('`'));
+        assert!(matches!(a.view.screen, Screen::Commands { .. }));
         a.paste("unknown-action");
         a.key(key(KeyCode::Enter));
         assert!(matches!(a.view.screen, Screen::Commands { .. }));
@@ -1445,7 +1572,7 @@ mod tests {
             Mesh::HopfFibration,
             Mesh::Trefoil,
         ] {
-            a.control(KeyCode::Char('m'));
+            a.control(KeyCode::Char('d'));
             let saved = Config::load(Some(&a.path)).unwrap();
             assert_eq!(saved.dashboards[0].widgets[4].mesh, expected);
             assert_eq!(a.view.widget().id, id);
@@ -1492,7 +1619,7 @@ mod tests {
     #[test]
     fn observatory_hotkeys_cycle_theme_layout_scanlines_and_scope_modes() {
         let mut a = app();
-        a.control(KeyCode::Char('y'));
+        a.control(KeyCode::Char('e'));
         assert_eq!(a.view.config.theme, crate::palette::ThemeId::AmberCrt);
         a.control(KeyCode::Char('w'));
         assert_eq!(a.view.layout(), crate::layout::DeskLayout::CommandGrid);
@@ -1532,7 +1659,7 @@ mod tests {
         a.control(KeyCode::Char('t'));
         assert_eq!(a.view.tracking[&id].stock_index(6), None);
 
-        a.control(KeyCode::Char('y'));
+        a.control(KeyCode::Char('e'));
         assert!(a.fx.is_active());
         a.update(Duration::from_millis(400));
         assert!(a.last_dt_ms <= 45, "frame dt must clamp slow sync stalls");
@@ -1547,7 +1674,7 @@ mod tests {
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.plasma_modes[&id], PlasmaMode::TieDye);
-        a.control(KeyCode::Char('m'));
+        a.control(KeyCode::Char('d'));
         assert_eq!(a.view.plasma_modes[&id], PlasmaMode::Vortex);
         a.control(KeyCode::Left);
         assert_eq!(a.view.plasma_modes[&id], PlasmaMode::TieDye);
@@ -1568,7 +1695,7 @@ mod tests {
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::SpiralGalaxy);
-        a.control(KeyCode::Char('m'));
+        a.control(KeyCode::Char('d'));
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::MeteorShower);
         a.control(KeyCode::Char('t'));
         assert_eq!(a.view.starfield_salts[&id], 1);
@@ -1576,7 +1703,7 @@ mod tests {
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::WarpTunnel);
 
         a.view.config.dashboards[0].widgets[4].kind = Kind::Matrix;
-        a.control(KeyCode::Char('m'));
+        a.control(KeyCode::Char('d'));
         assert_eq!(a.view.matrix_modes[&id], MatrixMode::Binary);
         a.control(KeyCode::Right);
         assert_eq!(a.view.matrix_modes[&id], MatrixMode::Glitch);
@@ -1584,7 +1711,7 @@ mod tests {
         assert_eq!(a.view.matrix_modes[&id], MatrixMode::BioCode);
 
         a.view.config.dashboards[0].widgets[4].kind = Kind::Flights;
-        a.control(KeyCode::Char('m'));
+        a.control(KeyCode::Char('d'));
         assert_eq!(a.view.air_projections[&id], AirProjection::Equirectangular);
         a.apply_mouse_action(MouseAction::SelectAirProjTab(3));
         assert_eq!(a.view.air_projections[&id], AirProjection::Azimuthal);
@@ -1596,11 +1723,12 @@ mod tests {
             a.view.opsec_ctrls[&id].mode,
             crate::opsec::OpsecMode::Maze3d
         );
-        a.control(KeyCode::Char('m'));
+        a.control(KeyCode::Char('d'));
         assert_eq!(
             a.view.opsec_ctrls[&id].mode,
             crate::opsec::OpsecMode::Pipes4d
         );
+        assert_eq!(a.view.opsec_ctrls[&id].strikes, 0);
         a.control(KeyCode::Char('v'));
         assert_eq!(
             a.view.opsec_ctrls[&id].mode,

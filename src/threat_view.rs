@@ -48,8 +48,11 @@ fn summary_strip(buf: &mut Buffer, r: Rect, report: &ThreatReport, observer: (&s
         ),
         ("REPORTS", total.map(grouped), AMBER),
         (
-            "C2 ONLINE",
-            report.indicators.as_ref().map(|s| s.online.to_string()),
+            "ACTIVE IPS",
+            report
+                .indicators
+                .as_ref()
+                .map(|s| grouped(s.online as u128)),
             CORAL,
         ),
         ("HOST TARGET", Some(host), MINT),
@@ -321,12 +324,21 @@ fn leaderboard(buf: &mut Buffer, r: Rect, rows: Option<&[ReportedSource]>, ascii
 }
 
 fn families(buf: &mut Buffer, r: Rect, s: Option<&Indicators>, ascii: bool) {
-    write(buf, row(r, 0), "FEODO  /  C2 INDICATORS", bold(CORAL));
+    let title = if s.is_some_and(|i| !i.records.is_empty()) {
+        "NETAPI  /  ATTACK VECTORS"
+    } else {
+        "THREAT  /  INDICATORS"
+    };
+    write(buf, row(r, 0), title, bold(CORAL));
     let Some(s) = s else {
         write(buf, row(r, 1), "Feed unavailable", fg(MUTED));
         return;
     };
-    let count = format!("{} listed   {} online", s.total, s.online);
+    let count = format!(
+        "{} IPs   {} countries",
+        grouped(s.total as u128),
+        s.countries.len()
+    );
     write(buf, row(r, 1), &count, fg(TEXT));
     let mut items: Vec<_> = s.families.iter().collect();
     items.sort_by_key(|(k, n)| (std::cmp::Reverse(**n), *k));

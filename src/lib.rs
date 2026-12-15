@@ -4,6 +4,7 @@ pub mod config;
 pub mod credentials;
 pub mod dsp;
 pub mod fx;
+pub mod global_threats;
 pub mod holo;
 pub mod input;
 pub mod layout;

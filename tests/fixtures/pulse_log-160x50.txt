@@ -1,14 +1,14 @@
 
   █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
   █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] Feodo tracker: 5 active C2 endpoints observed
+  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
 
  ┏━━ ▸ 05 WORLD PULSE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [BUS] ━━┓
  ┃  WORLD PULSE   3 events   DRIVE 00%                                                                                                                · IDLE  ┃
  │                                                                                                                                                            │
  │  LIVE SPECTRUM (64-BAND FFT)                           IDLE  │  CROSS-FEED ANOMALY STREAM                                                          3 / 64  │
  │                                                              │ SEV  SRC    EVENT                                                                       AGE │
- │                                                              │ INFO THREAT Feodo tracker: 5 active C2 endpoints observed                                6s │
+ │                                                              │ INFO THREAT NetAPI feed: 33,849 compromised IPs across 14 regions                        6s │
  │                                                              │ WARN SOLAR  GOES X-ray flare C1.3 · solar wind 428 km/s                                 19s │
  │                                                              │ INFO ORBIT  KESTREL-01 ascending pass visible over horizon                              42s │
  │                                                              │                                                                                             │
@@ -47,6 +47,6 @@
  ┃                                                              │ MARKETS |move|>=3% · PROBE WARN/CRIT · AUDIO IDLE                                           ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: 814c32452ed20c07
+Styled buffer FNV: 67b1cd80663b997b

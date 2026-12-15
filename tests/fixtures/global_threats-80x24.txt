@@ -1,0 +1,26 @@
+ ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
+
+ ┏━━ ▸ 05 GLOBAL THREATS ──────────────────────────────────────────── [SIM] ━━┓
+ ┃  All   World Grid   Geo-Relief   IP Stream  33,849 IPS · 14 CC · 8 VECTORS ┃
+ │ WORLD THREAT GRID · US                                                     │
+ │                                                                            │
+ │                                   ⢀⠄⡄⠄⣠⡀                                   │
+ │                                  ⢠⠋⢰⢒⠲⡀⠈⠁⡀                                 │
+ │                                  ⡇⡸⠘⠤⠜⢄⡀⠈⡇                                 │
+ │                                  ⠱⣱⡟⠒⠘⠄⠡⣧⠃                                 │
+ │                                   ⠉⠓⠤⠤⠈⠋⠁                                  │
+ │                                                                            │
+ │ US US-CENT  4759 IPS  198.51.100.10                                        │
+ │ IP ANALYSIS STREAM · LIVE FEED                                 112 SAMPLES │
+ │ CAT CC IP ADDRESS       ASN      THREAT VECTOR        SEN  ST              │
+ │▸ A  ID 192.0.2.204     AS7739   router-rce            6S  INSP             │
+ │  B  US 198.51.100.126  AS14113  ssh-tunnel-abuse      4S  FLAG             │
+ │  A  US 198.51.100.155  AS14126  malware-download      7S  DROP             │
+ │  C  US 198.51.100.184  AS14139  telnet-bruteforce     1S  DROP             │
+ │  B  US 198.51.100.213  AS14152  rdp-bruteforce        4S  FLAG             │
+ ┃  B  UA 203.0.113.27    AS15895  ssh-bruteforce        2S  FLAG             ┃
+ ┗━━────────────────────────────────────────────────────────────────────────━━┛
+────────────────────────────────────────────────────────────────────────────────
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
+
+Styled buffer FNV: 8e1335194ba41ed0

@@ -11,8 +11,13 @@ code, binaries, or widget programs.
 
 Data source names and product names belong to their respective providers.
 Cybercenter is not affiliated with Yahoo Finance, Finnhub, OpenSky Network,
-adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, ip-api.com,
+adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, NetAPI, ip-api.com,
 abuse.ch, or NOAA SWPC.
+
+NetAPI Compromised IPs dataset
+https://netapi.com/compromised-ips/
+Published by NetAPI under the Creative Commons Attribution 4.0 International
+License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
 
 Sun and lunar coordinate formulas
 Copyright (c) 2026, Volodymyr Agafonkin
@@ -43,6 +48,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
-The embedded world map uses Natural Earth public-domain coastline and country label points.
+The embedded world map uses Natural Earth public-domain coastline, country border, and label data.
 https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-coastline/
+https://www.naturalearthdata.com/downloads/110m-cultural-vectors/110m-admin-0-countries/
 https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-countries-2/

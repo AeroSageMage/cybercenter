@@ -4,7 +4,7 @@
  ┃  WORLD PULSE   3 events   DRIVE 00%                                · IDLE  ┃
  │ BAS ············  MID ············  TRB ············  VIT ▰▰▰▰▰·······     │
  │                                                                            │
- │ INFO THREAT Feodo tracker: 5 active C2 endpoints observed               6s │
+ │ INFO THREAT NetAPI feed: 33,849 compromised IPs across 14 regions       6s │
  │ WARN SOLAR  GOES X-ray flare C1.3 · solar wind 428 km/s                19s │
  │ INFO ORBIT  KESTREL-01 ascending pass visible over horizon             42s │
  │                                                                            │
@@ -21,6 +21,6 @@
  ┃                                                                            ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 1798e563d3b1bee7
+Styled buffer FNV: 776bdbcf39c6d719

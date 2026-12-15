@@ -14,13 +14,13 @@
 │  6 ORBITAL OBJECTS                                                           │
 │  7 AIR TRAFFIC                                                               │
 │  8 NETWORK THREATS                                                           │
-│  9 SYSTEM TELEMETRY                                                          │
-│ 10 MATRIX                                                                    │
-│ 11 STARFIELD                                                                 │
-│ 12 PLASMA                                                                    │
-│ 13 OPSEC MAINFRAME                                                           │
+│  9 GLOBAL THREATS                                                            │
+│ 10 SYSTEM TELEMETRY                                                          │
+│ 11 MATRIX                                                                    │
+│ 12 STARFIELD                                                                 │
+│ 13 PLASMA                                                                    │
 │ ←/→ Section   ↑/↓ Field   Enter Edit                                         │
 │ [/] Dashboard   Ctrl+S Save   Esc Back                                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: 751e2ad79491cb71
+Styled buffer FNV: c53bd681c6d47ba1

@@ -1,10 +1,10 @@
 
   █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
   █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] Feodo tracker: 5 active C2 endpoints observed
+  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
 
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks                                                                                      ←/→ M View · V/T ┃
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks                                                                                      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                                                                CPU 54°C    Policy 0  4.06 GHz    Up 5d 08h │
  │ NETWORK STREAM                                             ±5.0 MiB/s  LIN  60s  DISK I/O STREAM                                     ±48.0 MiB/s  LIN  60s │
  │  RX 1.5 MiB/s                                      TX 425 KiB/s   PK 4.5 MiB/s    READ 30.8 MiB/s                         WRITE 5.7 MiB/s   PK 41.4 MiB/s  │
@@ -47,6 +47,6 @@
  ┃                                                                                  /boot      ▰▰▰▰▰▰▰▰▰···························   268 MiB / 1.0 GiB (26%) ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT  P Replace  I Source  ? Help  Q Quit         ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: a7ce99e5160e3d64
+Styled buffer FNV: 434771aa393ba9af

@@ -1,7 +1,7 @@
  ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
 
  ┏━━ ▸ 05 STARFIELD ─────────────────────────────────────────────── [SYNTH] ━━┓
- ┃  Deep   Galaxy   Meteors   Cluster   Pulsars   Warp              ←/→ M · T ┃
+ ┃  Deep   Galaxy   Meteors   Cluster   Pulsars   Warp              ←/→ D · T ┃
  │              ⠄                                        ⠤   ⠈                │
  │                     ⢀ ⠠          ⠠⠁⢀  ⠄⠐      ⠄⠁          ⢀                │
  │                     ⠐⠂⡀                   ⠈⠐   ⠐      ⠠ ⠈                  │
@@ -21,6 +21,6 @@
  ┃              ⠈               ⠈            ⠠           ⠠                    ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: d3f59074c4992c5f
+Styled buffer FNV: a2dfa293cf3dc7fa

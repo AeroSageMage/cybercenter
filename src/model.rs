@@ -69,12 +69,36 @@ pub struct ReportedSource {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ThreatIp {
+    pub ip: String,
+    pub country: String,
+    pub category: String,
+    pub top_threat: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threats: Vec<String>,
+    #[serde(default)]
+    pub asn: u64,
+    #[serde(default)]
+    pub as_name: String,
+    #[serde(default)]
+    pub sensors: u32,
+    #[serde(default)]
+    pub first_seen: String,
+    #[serde(default)]
+    pub last_seen: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Indicators {
     pub total: usize,
     pub online: usize,
     pub families: std::collections::BTreeMap<String, usize>,
     #[serde(default)]
     pub countries: std::collections::BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub categories: std::collections::BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub records: Vec<ThreatIp>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

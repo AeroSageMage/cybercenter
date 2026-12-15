@@ -244,7 +244,7 @@ impl SignalBus {
             Severity::Info,
             PulseSource::Threats,
             Some(Kind::Threats),
-            "Feodo tracker: 5 active C2 endpoints observed",
+            "NetAPI feed: 33,849 compromised IPs across 14 regions",
         ));
         self.rebuild_ticker();
     }

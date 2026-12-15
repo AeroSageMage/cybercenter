@@ -21,6 +21,6 @@
  ┃                                         NEW     1Q     FULL    3Q      NEW ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
- : Commands  Tab Channel  Esc Back  O Opsec  Y Theme  W Layout  X CRT     ▸ RUN
+ ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 7b67518848cfa147
+Styled buffer FNV: 126cd4a4ddbccbfd

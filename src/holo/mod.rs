@@ -9,6 +9,7 @@ pub mod hud;
 pub mod kitty;
 pub mod mesh3d;
 mod mesh3d_extra;
+pub mod pip;
 pub mod vector;
 
 use crate::{palette::Palette, theme};

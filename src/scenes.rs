@@ -15,6 +15,7 @@ pub enum Kind {
     Satellites,
     Flights,
     Threats,
+    GlobalThreats,
     Stocks,
     Weather,
     Solar,
@@ -46,6 +47,7 @@ pub const PANELS: &[Kind] = &[
     Kind::Satellites,
     Kind::Flights,
     Kind::Threats,
+    Kind::GlobalThreats,
     Kind::Stocks,
     Kind::Weather,
     Kind::Solar,
@@ -79,6 +81,7 @@ impl Kind {
             "satellites",
             "flights",
             "threats",
+            "global_threats",
             "stocks",
             "weather",
             "solar",
@@ -112,6 +115,7 @@ impl Kind {
             "ORBITAL OBJECTS",
             "AIR TRAFFIC",
             "NETWORK THREATS",
+            "GLOBAL THREATS",
             "MARKET TAPE",
             "WEATHER",
             "SOLAR ACTIVITY",
@@ -145,7 +149,8 @@ impl Kind {
             "Orbital, air and network overlays",
             "Earth and orbital paths",
             "World airspace and flight details",
-            "Source reports and C2 families",
+            "Source reports and NetAPI vectors",
+            "World threat grid, country map, IP stream",
             "Quotes and price history",
             "Conditions and seven-day outlook",
             "Solar disc and space weather",
@@ -178,7 +183,7 @@ impl Kind {
         match self {
             Self::Satellites => Some("satellites"),
             Self::Flights => Some("flights"),
-            Self::Threats => Some("threats"),
+            Self::Threats | Self::GlobalThreats => Some("threats"),
             Self::Stocks => Some("stocks"),
             Self::Weather => Some("weather"),
             Self::Solar => Some("solar"),
@@ -206,6 +211,7 @@ pub struct SceneState<'a> {
     pub matrix_salt: u64,
     pub air_projection: crate::map_proj::AirProjection,
     pub opsec_ctrl: crate::opsec::OpsecCtrl,
+    pub global_threat_ctrl: crate::global_threats::GlobalThreatCtrl,
     pub accent: Color,
     pub ascii: bool,
     pub reduced_color: bool,
@@ -230,6 +236,7 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::Satellites => satellite_board(buf, rect, state),
         Kind::Flights => flight_board(buf, rect, state),
         Kind::Threats => threat_board(buf, rect, state),
+        Kind::GlobalThreats => global_threat_board(buf, rect, state),
         Kind::System => host_board(buf, rect, state),
         Kind::Stocks | Kind::Weather | Kind::Solar | Kind::Moon => feed(buf, rect, kind, state),
         Kind::Matrix => {
@@ -590,6 +597,24 @@ fn flight_row(point: &crate::model::Point, width: u16) -> String {
 
 fn clipped_label(label: &str, width: usize) -> String {
     label.chars().take(width).collect()
+}
+
+fn global_threat_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
+    let Some((snapshot, top)) = observed_feed(buf, rect, state, "threats") else {
+        return;
+    };
+    if let Some(report) = snapshot.threats.as_deref() {
+        crate::global_threats::render(buf, below(rect, top), report, state);
+        return;
+    }
+    put(
+        buf,
+        rect,
+        1,
+        top,
+        "AWAITING NETAPI GLOBAL THREAT FEED",
+        ink(state, Color::DarkGray),
+    );
 }
 
 fn threat_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
@@ -1621,6 +1646,7 @@ mod tests {
             matrix_salt: 0,
             air_projection: Default::default(),
             opsec_ctrl: Default::default(),
+            global_threat_ctrl: Default::default(),
             accent: crate::theme::MINT,
             ascii,
             reduced_color: true,

@@ -1,4 +1,4 @@
-mod gpu;
+pub(crate) mod gpu;
 mod reticle;
 
 use crate::{
@@ -20,16 +20,16 @@ use ratatui::{
 };
 use std::{f64::consts::TAU, sync::OnceLock};
 
-pub(super) struct Vertex {
-    pub(super) lat: f64,
-    pub(super) lon: f64,
+pub(crate) struct Vertex {
+    pub(crate) lat: f64,
+    pub(crate) lon: f64,
     pub(super) mercator_y: f64,
-    pub(super) xyz: Vec3,
+    pub(crate) xyz: Vec3,
 }
-pub(super) struct CoastRing {
-    pub(super) verts: Vec<Vertex>,
-    pub(super) center: Vec3,
-    pub(super) sin_rad: f64,
+pub(crate) struct CoastRing {
+    pub(crate) verts: Vec<Vertex>,
+    pub(crate) center: Vec3,
+    pub(crate) sin_rad: f64,
 }
 
 fn build_ring(verts: Vec<Vertex>) -> CoastRing {
@@ -100,7 +100,7 @@ fn decimate_coasts(min_step_deg: f64) -> Vec<CoastRing> {
         .collect()
 }
 
-fn coasts() -> &'static [CoastRing] {
+pub(crate) fn coasts() -> &'static [CoastRing] {
     static COASTS: OnceLock<Vec<CoastRing>> = OnceLock::new();
     COASTS.get_or_init(|| {
         include_str!("../assets/coastlines.txt")
@@ -126,7 +126,7 @@ fn coasts() -> &'static [CoastRing] {
     })
 }
 
-pub(super) fn coasts_lod(sub_w: usize, zoom: f64) -> &'static [CoastRing] {
+pub(crate) fn coasts_lod(sub_w: usize, zoom: f64) -> &'static [CoastRing] {
     static FINE: OnceLock<Vec<CoastRing>> = OnceLock::new();
     static MEDIUM: OnceLock<Vec<CoastRing>> = OnceLock::new();
     static COARSE: OnceLock<Vec<CoastRing>> = OnceLock::new();
@@ -212,10 +212,10 @@ fn longitude(deg: f64) -> f64 {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Camera {
-    pub(super) lat: f64,
-    pub(super) lon: f64,
-    pub(super) zoom: f64,
+pub(crate) struct Camera {
+    pub(crate) lat: f64,
+    pub(crate) lon: f64,
+    pub(crate) zoom: f64,
 }
 fn camera(
     points: &[Point],
@@ -281,15 +281,15 @@ pub(super) fn globe_graticules() -> &'static [Vec<Vec3>] {
     })
 }
 
-pub(super) struct Globe {
-    pub(super) east: Vec3,
-    pub(super) north: Vec3,
-    pub(super) front: Vec3,
-    pub(super) center: (f64, f64),
-    pub(super) radius: f64,
+pub(crate) struct Globe {
+    pub(crate) east: Vec3,
+    pub(crate) north: Vec3,
+    pub(crate) front: Vec3,
+    pub(crate) center: (f64, f64),
+    pub(crate) radius: f64,
 }
 impl Globe {
-    pub(super) fn new_dims(width: f64, height: f64, camera: Camera) -> Self {
+    pub(crate) fn new_dims(width: f64, height: f64, camera: Camera) -> Self {
         let lat = (camera.lat + 8. / camera.zoom).clamp(-89., 89.);
         let lon = camera.lon - 22. / camera.zoom;
         let front = direction(lat, lon);
@@ -302,6 +302,18 @@ impl Globe {
             radius: width.min(height).max(1.) * 0.365 * camera.zoom,
         }
     }
+    pub(crate) fn centered(width: f64, height: f64, lat: f64, lon: f64, zoom: f64) -> Self {
+        let lat = lat.clamp(-85., 85.);
+        let front = direction(lat, lon);
+        let east = direction(0., lon + 90.);
+        Self {
+            east,
+            north: cross(front, east),
+            front,
+            center: (width / 2., height / 2.),
+            radius: width.min(height).max(1.) * 0.43 * zoom,
+        }
+    }
     fn new(grid: &BrailleGrid, camera: Camera) -> Self {
         Self::new_dims(grid.width(), grid.height(), camera)
     }
@@ -309,7 +321,7 @@ impl Globe {
         self.center.0 -= dot(position, self.east) * self.radius;
         self.center.1 += dot(position, self.north) * self.radius;
     }
-    pub(super) fn project(&self, v: Vec3) -> Option<(f64, f64)> {
+    pub(crate) fn project(&self, v: Vec3) -> Option<(f64, f64)> {
         let x = dot(v, self.east);
         let y = dot(v, self.north);
         if dot(v, self.front) < 0. && x * x + y * y <= 1.000001 {
@@ -320,7 +332,7 @@ impl Globe {
             self.center.1 - y * self.radius,
         ))
     }
-    fn path(
+    pub(crate) fn path(
         &self,
         grid: &mut BrailleGrid,
         points: impl Iterator<Item = Vec3>,
@@ -342,7 +354,7 @@ impl Globe {
             prev = Some(p);
         }
     }
-    fn earth(&self, grid: &mut BrailleGrid, utc: Option<u64>, kp: f64) {
+    pub(crate) fn earth(&self, grid: &mut BrailleGrid, utc: Option<u64>, kp: f64) {
         grid.ring(self.center, self.radius, TEAL, 2);
         for ring in globe_graticules() {
             self.path(grid, ring.iter().copied(), GRID, 0);

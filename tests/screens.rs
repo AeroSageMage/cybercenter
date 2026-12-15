@@ -41,6 +41,7 @@ fn view() -> ViewState {
         matrix_salts: Default::default(),
         air_projections: Default::default(),
         opsec_ctrls: Default::default(),
+        global_threat_ctrls: Default::default(),
         orbit_cameras: Default::default(),
         tracking: Default::default(),
         audio: Default::default(),
@@ -144,6 +145,7 @@ fn deterministic_screen_fixtures() {
             "satellites",
             "flights",
             "threats",
+            "global_threats",
             "stocks",
             "moon",
             "pulse_log",
@@ -184,6 +186,7 @@ fn all_screens_tolerate_tiny_terminals() {
             "satellites",
             "flights",
             "threats",
+            "global_threats",
             "stocks",
             "moon",
             "pulse_log",
@@ -198,7 +201,15 @@ fn all_screens_tolerate_tiny_terminals() {
 #[test]
 fn fullscreen_dedicated_pages_render_at_wide_and_ultrawide() {
     for (width, height) in [(160, 50), (240, 45)] {
-        for kind in ["stocks", "threats", "moon", "pulse_log", "probe", "weather"] {
+        for kind in [
+            "stocks",
+            "threats",
+            "global_threats",
+            "moon",
+            "pulse_log",
+            "probe",
+            "weather",
+        ] {
             let rendered = fixture(width, height, kind);
             assert!(!rendered.trim().is_empty(), "{kind} {width}x{height}");
         }
@@ -497,6 +508,40 @@ fn opsec_all_six_views_render_across_modes_and_themes() {
             let text: String = buf.content.iter().map(|c| c.symbol()).collect();
             assert!(text.contains("OPSEC MAINFRAME"));
             assert!(text.contains("OPS/s"));
+        }
+    }
+}
+
+#[test]
+fn global_threats_all_sections_render_across_sizes_and_themes() {
+    use cybercenter::{global_threats::GlobalThreatView, palette::ThemeId, scenes::Kind};
+    let empty = BTreeMap::new();
+    for gview in GlobalThreatView::ALL {
+        for (w, h, theme, ascii) in [
+            (80, 24, ThemeId::PhosphorMint, false),
+            (160, 50, ThemeId::AmberCrt, false),
+            (220, 55, ThemeId::CrimsonOps, false),
+            (100, 32, ThemeId::ArcticRadar, true),
+        ] {
+            let mut state = view();
+            state.config.theme = theme;
+            state.ascii = ascii;
+            state.screen = Screen::Fullscreen;
+            state.config.dashboards[0].widgets[4].kind = Kind::GlobalThreats;
+            let id = state.widget().id.clone();
+            state.global_threat_ctrls.entry(id).or_default().view = gview;
+            state.tick = 110;
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| draw(f, &state, &empty)).unwrap();
+            let buf = term.backend().buffer();
+            if ascii {
+                assert!(
+                    buf.content.iter().all(|c| c.symbol().is_ascii()),
+                    "{gview:?} {w}x{h} emitted non-ASCII"
+                );
+            }
+            let text: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(text.contains("GLOBAL THREATS"));
         }
     }
 }

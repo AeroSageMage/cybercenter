@@ -46,6 +46,7 @@ mod tests {
             matrix_salt: 0,
             air_projection: Default::default(),
             opsec_ctrl: Default::default(),
+            global_threat_ctrl: Default::default(),
             accent: crate::theme::MINT,
             ascii: true,
             reduced_color: false,

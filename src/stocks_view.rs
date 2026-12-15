@@ -1150,6 +1150,7 @@ mod tests {
                 matrix_salt: 0,
                 air_projection: Default::default(),
                 opsec_ctrl: Default::default(),
+                global_threat_ctrl: Default::default(),
                 accent: MINT,
                 ascii,
                 reduced_color: false,
