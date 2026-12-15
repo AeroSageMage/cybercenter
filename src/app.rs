@@ -98,6 +98,8 @@ impl App {
             air_projections: Default::default(),
             opsec_ctrls: Default::default(),
             global_threat_ctrls: Default::default(),
+            seismic_ctrls: Default::default(),
+            radar_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),
@@ -612,6 +614,17 @@ impl App {
                 self.view.global_threat_ctrls.entry(id).or_default().view =
                     crate::global_threats::GlobalThreatView::from_index(tab);
             }
+            MouseAction::SelectSeismicTab(tab) => {
+                let id = self.view.widget().id.clone();
+                self.view.seismic_ctrls.entry(id).or_default().view =
+                    crate::seismology::SeismicView::from_index(tab);
+            }
+            MouseAction::SelectRadarTab(tab) => {
+                let id = self.view.widget().id.clone();
+                self.view.radar_ctrls.entry(id).or_default().view =
+                    crate::radar_view::RadarView::from_index(tab);
+            }
+            MouseAction::OpenFlightSearch => {}
             MouseAction::SelectOpsecTab(tab) => {
                 let id = self.view.opsec_key();
                 self.view.opsec_ctrls.entry(id).or_default().mode =

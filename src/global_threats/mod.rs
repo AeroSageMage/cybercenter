@@ -658,6 +658,8 @@ mod tests {
                         view,
                         ..Default::default()
                     },
+                    seismic_ctrl: Default::default(),
+                    radar_ctrl: Default::default(),
                     accent: MINT,
                     ascii,
                     reduced_color: false,

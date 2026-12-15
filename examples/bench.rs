@@ -47,6 +47,8 @@ fn make_state(kind: Option<Kind>) -> ViewState {
         air_projections: Default::default(),
         opsec_ctrls: Default::default(),
         global_threat_ctrls: Default::default(),
+        seismic_ctrls: Default::default(),
+        radar_ctrls: Default::default(),
         orbit_cameras: Default::default(),
         tracking: Default::default(),
         audio: Default::default(),

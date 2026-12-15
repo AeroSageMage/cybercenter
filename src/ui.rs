@@ -53,6 +53,8 @@ pub struct ViewState {
     pub air_projections: BTreeMap<String, crate::map_proj::AirProjection>,
     pub opsec_ctrls: BTreeMap<String, crate::opsec::OpsecCtrl>,
     pub global_threat_ctrls: BTreeMap<String, crate::global_threats::GlobalThreatCtrl>,
+    pub seismic_ctrls: BTreeMap<String, crate::seismology::SeismicCtrl>,
+    pub radar_ctrls: BTreeMap<String, crate::radar_view::RadarCtrl>,
     pub orbit_cameras: BTreeMap<String, crate::input::OrbitCamera>,
     pub tracking: BTreeMap<String, crate::tracking::Tracking>,
     pub audio: crate::audio::AudioFrame,
@@ -809,6 +811,16 @@ fn scene<'a>(state: &'a ViewState, widget: &'a Widget, data: &'a Sources) -> Sce
             .get(&widget.id)
             .copied()
             .unwrap_or_default(),
+        seismic_ctrl: state
+            .seismic_ctrls
+            .get(&widget.id)
+            .copied()
+            .unwrap_or_default(),
+        radar_ctrl: state
+            .radar_ctrls
+            .get(&widget.id)
+            .copied()
+            .unwrap_or_default(),
         accent: theme::ink(widget.accent.parse().unwrap_or(Color::Cyan)),
         ascii: state.ascii,
         reduced_color: state.reduced_color,
@@ -1038,6 +1050,8 @@ mod tests {
             air_projections: Default::default(),
             opsec_ctrls: Default::default(),
             global_threat_ctrls: Default::default(),
+            seismic_ctrls: Default::default(),
+            radar_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),

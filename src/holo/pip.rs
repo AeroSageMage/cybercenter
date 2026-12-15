@@ -21,6 +21,9 @@ pub enum PipId {
     SatRecon = 0,
     GlobeThreat = 1,
     GeoRelief = 2,
+    Seismology = 3,
+    WeatherRadar = 4,
+    FlightDossier = 5,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,7 +87,7 @@ struct PipLock {
 }
 
 thread_local! {
-    static LOCKS: RefCell<[PipLock; 3]> = RefCell::new(Default::default());
+    static LOCKS: RefCell<[PipLock; 6]> = RefCell::new(Default::default());
     static SCRATCH_FB: RefCell<PixelFb> = RefCell::new(PixelFb::default());
 }
 

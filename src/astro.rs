@@ -310,6 +310,7 @@ mod tests {
                     heading: Some(90.0),
                     speed_ms: Some(246.0),
                     on_ground: Some(false),
+                    ..crate::model::Aircraft::default()
                 }
                 .into(),
             ),

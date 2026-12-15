@@ -29,7 +29,7 @@ pub struct Orbit {
     pub period_min: f64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Aircraft {
     pub icao: String,
     pub country: String,
@@ -37,6 +37,22 @@ pub struct Aircraft {
     pub heading: Option<f64>,
     pub speed_ms: Option<f64>,
     pub on_ground: Option<bool>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub registration: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub aircraft_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub operator: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub squawk: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baro_rate_fpm: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub emergency: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -107,6 +123,116 @@ pub struct ThreatReport {
     pub indicators: Option<Indicators>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeismicKind {
+    #[default]
+    Earthquake,
+    Volcano,
+    SubmarineVolcano,
+    PlateShift,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SeismicEvent {
+    pub id: String,
+    pub kind: SeismicKind,
+    pub name: String,
+    pub region: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub magnitude: f64,
+    pub depth_km: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plate: String,
+    #[serde(default)]
+    pub slip_mm_yr: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alert: String,
+    #[serde(default)]
+    pub tsunami: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    #[serde(default)]
+    pub observed: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SeismicReport {
+    pub events: Vec<SeismicEvent>,
+    pub quake_count: usize,
+    pub volcano_count: usize,
+    pub submarine_count: usize,
+    pub plate_shift_count: usize,
+    pub max_magnitude: f64,
+    pub tsunami_alerts: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct StormPoint {
+    pub lat: f64,
+    pub lon: f64,
+    pub wind_kt: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_mb: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub time: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Cyclone {
+    pub id: String,
+    pub name: String,
+    pub basin: String,
+    pub category: String,
+    pub saffir_level: u8,
+    pub lat: f64,
+    pub lon: f64,
+    pub wind_kt: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gust_kt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressure_mb: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heading_deg: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_kt: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub alert: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub region: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precip_mm_h: Option<f64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub updated: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track: Vec<StormPoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub radar_grid: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RadarReport {
+    pub cyclones: Vec<Cyclone>,
+    pub active_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global_grid: Vec<u8>,
+    #[serde(default)]
+    pub global_w: u16,
+    #[serde(default)]
+    pub global_h: u16,
+    #[serde(default)]
+    pub radar_stamp: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub radar_source: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: String,
@@ -122,6 +248,10 @@ pub struct Snapshot {
     pub weather: Vec<CityWeather>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threats: Option<Arc<ThreatReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seismic: Option<Arc<SeismicReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar: Option<Arc<RadarReport>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -135,6 +265,8 @@ impl Snapshot {
             || self.host.is_some()
             || !self.weather.is_empty()
             || self.threats.is_some()
+            || self.seismic.is_some()
+            || self.radar.is_some()
             || !self.histories.is_empty()
             || (self.id == "system" && !self.values.is_empty())
     }

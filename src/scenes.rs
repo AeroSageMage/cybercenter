@@ -40,6 +40,8 @@ pub enum Kind {
     PulseLog,
     Probe,
     Opsec,
+    Seismology,
+    WeatherRadar,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -48,8 +50,10 @@ pub const PANELS: &[Kind] = &[
     Kind::Flights,
     Kind::Threats,
     Kind::GlobalThreats,
+    Kind::Seismology,
     Kind::Stocks,
     Kind::Weather,
+    Kind::WeatherRadar,
     Kind::Solar,
     Kind::Moon,
     Kind::System,
@@ -106,6 +110,8 @@ impl Kind {
             "pulse_log",
             "probe",
             "opsec",
+            "seismology",
+            "weather_radar",
         ];
         KEYS[self as usize]
     }
@@ -140,6 +146,8 @@ impl Kind {
             "WORLD PULSE",
             "CUSTOM PROBE",
             "OPSEC MAINFRAME",
+            "SEISMOLOGY",
+            "WEATHER RADAR",
         ];
         TITLES[self as usize]
     }
@@ -175,6 +183,8 @@ impl Kind {
             "Cross-feed alerts and signal bus",
             "Declarative HTTP/JSON metric",
             "Mainframe breach: 3D maze, 4D pipes, glitch term, 0-day, onion",
+            "Earthquakes, active & subsea volcanoes, tectonic plate shifts",
+            "Live Doppler weather radar and tropical cyclone PIP tracker",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -184,8 +194,10 @@ impl Kind {
             Self::Satellites => Some("satellites"),
             Self::Flights => Some("flights"),
             Self::Threats | Self::GlobalThreats => Some("threats"),
+            Self::Seismology => Some("seismology"),
             Self::Stocks => Some("stocks"),
             Self::Weather => Some("weather"),
+            Self::WeatherRadar => Some("radar"),
             Self::Solar => Some("solar"),
             Self::Moon => Some("moon"),
             Self::System => Some("system"),
@@ -212,6 +224,8 @@ pub struct SceneState<'a> {
     pub air_projection: crate::map_proj::AirProjection,
     pub opsec_ctrl: crate::opsec::OpsecCtrl,
     pub global_threat_ctrl: crate::global_threats::GlobalThreatCtrl,
+    pub seismic_ctrl: crate::seismology::SeismicCtrl,
+    pub radar_ctrl: crate::radar_view::RadarCtrl,
     pub accent: Color,
     pub ascii: bool,
     pub reduced_color: bool,
@@ -262,7 +276,25 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::PulseLog => pulse_board(buf, rect, state),
         Kind::Probe => probe_board(buf, rect, state),
         Kind::Opsec => crate::opsec::render(buf, rect, state),
+        Kind::Seismology => seismology_board(buf, rect, state),
+        Kind::WeatherRadar => radar_board(buf, rect, state),
     }
+}
+
+fn seismology_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
+    let report = state
+        .snapshots
+        .get("seismology")
+        .and_then(|s| s.seismic.as_deref());
+    crate::seismology::render(buf, rect, report, state);
+}
+
+fn radar_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
+    let report = state
+        .snapshots
+        .get("radar")
+        .and_then(|s| s.radar.as_deref());
+    crate::radar_view::render(buf, rect, report, state);
 }
 
 fn pulse_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
@@ -1647,6 +1679,8 @@ mod tests {
             air_projection: Default::default(),
             opsec_ctrl: Default::default(),
             global_threat_ctrl: Default::default(),
+            seismic_ctrl: Default::default(),
+            radar_ctrl: Default::default(),
             accent: crate::theme::MINT,
             ascii,
             reduced_color: true,

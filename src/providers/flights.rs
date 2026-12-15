@@ -192,6 +192,9 @@ fn adsb_point(row: &Value) -> Option<Point> {
             heading: row["track"].as_f64(),
             speed_ms,
             on_ground: Some(on_ground),
+            registration,
+            aircraft_type,
+            ..Aircraft::default()
         })),
         ..Point::default()
     })
@@ -437,6 +440,7 @@ fn opensky_point(row: &Value) -> Option<Point> {
             heading: row[10].as_f64(),
             speed_ms,
             on_ground: row[8].as_bool(),
+            ..Aircraft::default()
         })),
         ..Point::default()
     })

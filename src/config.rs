@@ -31,6 +31,8 @@ pub struct Config {
     pub audio_reactive: bool,
     #[serde(default = "default_true")]
     pub ticker: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_channels: Vec<String>,
     pub refresh: Refresh,
 }
 
@@ -51,6 +53,18 @@ pub struct Refresh {
     pub weather: u64,
     pub threats: u64,
     pub solar: u64,
+    #[serde(default = "default_seismology_refresh")]
+    pub seismology: u64,
+    #[serde(default = "default_radar_refresh")]
+    pub radar: u64,
+}
+
+fn default_seismology_refresh() -> u64 {
+    300
+}
+
+fn default_radar_refresh() -> u64 {
+    600
 }
 
 impl Default for Refresh {
@@ -62,6 +76,8 @@ impl Default for Refresh {
             weather: 900,
             threats: 900,
             solar: 300,
+            seismology: 300,
+            radar: 600,
         }
     }
 }
@@ -104,6 +120,7 @@ impl Default for Config {
             fx_transitions: true,
             audio_reactive: true,
             ticker: true,
+            disabled_channels: vec![],
             refresh: Refresh::default(),
         }
     }
@@ -528,6 +545,7 @@ impl Dashboard {
         let kinds = [
             Stocks,
             Weather,
+            WeatherRadar,
             Solar,
             Scope,
             Wireframe,
@@ -535,6 +553,7 @@ impl Dashboard {
             Flights,
             Threats,
             GlobalThreats,
+            Seismology,
             System,
             Matrix,
             Starfield,
@@ -606,8 +625,8 @@ impl Dashboard {
         if self.name.trim().is_empty() || !valid_label(&self.name) {
             return Err("dashboard name must contain 1–80 characters".into());
         }
-        if !(12..=14).contains(&self.widgets.len()) {
-            return Err("each dashboard requires twelve to fourteen positions".into());
+        if !(12..=16).contains(&self.widgets.len()) {
+            return Err("each dashboard requires twelve to sixteen positions".into());
         }
         for widget in &self.widgets {
             valid_id(&widget.id, ids)?;
@@ -616,26 +635,52 @@ impl Dashboard {
         Ok(())
     }
 }
+impl Config {
+    pub fn is_channel_disabled(&self, kind: crate::scenes::Kind) -> bool {
+        let key = kind.config_key();
+        self.disabled_channels.iter().any(|k| k == key)
+    }
+
+    pub fn set_channel_disabled(&mut self, kind: crate::scenes::Kind, disabled: bool) {
+        let key = kind.config_key();
+        self.disabled_channels.retain(|k| k != key);
+        if disabled {
+            self.disabled_channels.push(key.into());
+        }
+    }
+}
+
 fn upgrade_dashboard_slots(dashboard: &mut Dashboard, template: &Config) {
     use crate::scenes::Kind;
-    if dashboard.widgets.len() <= 13
-        && !dashboard
-            .widgets
-            .iter()
-            .any(|w| w.kind == Kind::GlobalThreats)
+    insert_missing_after(dashboard, template, Kind::GlobalThreats, Kind::Threats);
+    insert_missing_after(dashboard, template, Kind::Seismology, Kind::GlobalThreats);
+    insert_missing_after(dashboard, template, Kind::WeatherRadar, Kind::Weather);
+    if dashboard.widgets.len() < 16
+        && !template.is_channel_disabled(Kind::Opsec)
+        && !dashboard.widgets.iter().any(|w| w.kind == Kind::Opsec)
     {
-        let pos = dashboard
-            .widgets
-            .iter()
-            .position(|w| w.kind == Kind::Threats)
-            .map_or(dashboard.widgets.len(), |i| i + 1);
-        dashboard
-            .widgets
-            .insert(pos, Widget::new(Kind::GlobalThreats, template));
-    }
-    if dashboard.widgets.len() <= 13 && !dashboard.widgets.iter().any(|w| w.kind == Kind::Opsec) {
         dashboard.widgets.push(Widget::new(Kind::Opsec, template));
     }
+}
+
+fn insert_missing_after(
+    dashboard: &mut Dashboard,
+    template: &Config,
+    kind: crate::scenes::Kind,
+    after: crate::scenes::Kind,
+) {
+    if dashboard.widgets.len() >= 16
+        || template.is_channel_disabled(kind)
+        || dashboard.widgets.iter().any(|w| w.kind == kind)
+    {
+        return;
+    }
+    let pos = dashboard
+        .widgets
+        .iter()
+        .position(|w| w.kind == after)
+        .map_or(dashboard.widgets.len(), |i| i + 1);
+    dashboard.widgets.insert(pos, Widget::new(kind, template));
 }
 
 fn valid_id(id: &str, ids: &mut std::collections::HashSet<String>) -> Result<(), String> {

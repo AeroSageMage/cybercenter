@@ -64,6 +64,9 @@ pub enum HitTarget {
     OpsecTab(u8),
     OpsecStrike,
     GlobalThreatTab(u8),
+    SeismicTab(u8),
+    RadarTab(u8),
+    FlightSearch,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

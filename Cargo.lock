@@ -189,6 +189,7 @@ version = "1.4.0"
 dependencies = [
  "capta",
  "crossterm",
+ "flate2",
  "libc",
  "ratatui",
  "rustix",

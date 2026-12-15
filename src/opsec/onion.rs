@@ -738,6 +738,8 @@ mod tests {
                 ..Default::default()
             },
             global_threat_ctrl: Default::default(),
+            seismic_ctrl: Default::default(),
+            radar_ctrl: Default::default(),
             accent: theme::MINT,
             ascii,
             reduced_color,

@@ -217,6 +217,7 @@ pub fn aircraft(seed: u64, tick: u64, count: usize) -> Vec<Point> {
                         heading: Some(heading),
                         speed_ms: Some(value),
                         on_ground: Some(false),
+                        ..Aircraft::default()
                     }
                     .into(),
                 ),
