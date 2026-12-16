@@ -875,20 +875,19 @@ fn compute_anchor_only(
     ))
 }
 
-fn draw_map_hint(buf: &mut Buffer, r: Rect, orbital_view: bool, ascii: bool) {
-    let arrows = if ascii { "</>" } else { "←/→" };
+fn draw_map_hint(buf: &mut Buffer, r: Rect, orbital_view: bool, _ascii: bool) {
     let guide = if r.width >= 66 {
         if orbital_view {
-            format!("{arrows}/Click Target   +/- Zoom   V Radar/List   T Lock/Tour")
+            "W/S/Click Target   +/- Zoom   V Radar/List   T Lock/Tour"
         } else {
-            format!("{arrows}/Click Target  +/- Zoom  F Search  D Proj  V List  T Lock/Tour")
+            "W/S/Click Flight  +/- Zoom  F Search  A/D Proj  V List  T Lock/Tour"
         }
     } else if orbital_view {
-        format!("{arrows} Pick  +/- Zoom  V View  T Lock/Tour")
+        "W/S Pick  +/- Zoom  V View  T Lock/Tour"
     } else {
-        format!("{arrows} Pick  F Search  D Proj  V List  T Lock/Tour")
+        "W/S Pick  F Search  A/D Proj  V List  T Lock/Tour"
     };
-    write(buf, row(r, r.height - 1), &guide, fg(MUTED));
+    write(buf, row(r, r.height - 1), guide, fg(MUTED));
 }
 
 pub(crate) fn tour_pill_rect(r: Rect) -> Rect {

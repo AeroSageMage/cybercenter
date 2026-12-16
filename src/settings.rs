@@ -2,6 +2,7 @@
 use crate::{
     config::{City, Config, Dashboard, TopBarModule},
     credentials::SavedCredentials,
+    keymap::{self, Dir},
     scenes::Kind,
     theme::{self, AMBER, BAR, BASE, MINT, MUTED, TEAL, TEXT, bold, fg, row, write},
 };
@@ -26,6 +27,7 @@ pub enum SettingsAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Home,
+    Slots,
     Channels,
     Feeds,
     Dashboards,
@@ -38,7 +40,22 @@ enum Section {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsPane {
+    Sections,
+    Fields,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct KindChooser {
+    slot: usize,
+    query: String,
+    cursor: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
+    Slot(usize),
+    WidgetKind,
     Channel(Kind),
     GoToSection(usize),
     DashboardName,
@@ -121,6 +138,7 @@ enum Activation {
 
 const SECTIONS: &[(Section, &str)] = &[
     (Section::Home, "Home"),
+    (Section::Slots, "Visible Widgets"),
     (Section::Channels, "Channels"),
     (Section::Display, "Display"),
     (Section::Feeds, "Feeds & Refresh"),
@@ -132,15 +150,25 @@ const SECTIONS: &[(Section, &str)] = &[
 ];
 const TOP_BAR_CONTROL_ROWS: usize = 7;
 
+fn section_index(target: Section) -> usize {
+    SECTIONS
+        .iter()
+        .position(|(section, _)| *section == target)
+        .unwrap_or(0)
+}
+
 pub struct Settings {
     active_id: String,
     config: Config,
     credentials: SavedCredentials,
     pub origin_dashboard: usize,
     pub origin_widget: Option<usize>,
+    visible_slots: Vec<usize>,
     dashboard: usize,
     section: usize,
     field: usize,
+    pane: SettingsPane,
+    chooser: Option<KindChooser>,
     editing: Option<(Field, String)>,
     edit_cursor: usize,
     select_all: bool,
@@ -148,6 +176,7 @@ pub struct Settings {
     prompt_choice: usize,
     dirty: bool,
     pub error: String,
+    pub info_note: String,
     pub connection_errors: Vec<String>,
     pub ai_status: String,
 }
@@ -159,19 +188,35 @@ impl Settings {
         dashboard: usize,
         widget: Option<usize>,
     ) -> Self {
+        Self::new_with_visible(config, credentials, dashboard, widget, Vec::new())
+    }
+    pub fn new_with_visible(
+        config: &Config,
+        credentials: &SavedCredentials,
+        dashboard: usize,
+        widget: Option<usize>,
+        visible_slots: Vec<usize>,
+    ) -> Self {
         let mut config = config.clone();
         config.ensure_dashboards();
         let dashboard = dashboard.min(config.dashboards.len().saturating_sub(1));
         let last = config.dashboards[dashboard].widgets.len().saturating_sub(1);
+        let (section, pane) = match widget {
+            Some(w) => (SECTIONS.len() + w.min(last), SettingsPane::Fields),
+            None => (section_index(Section::Slots), SettingsPane::Sections),
+        };
         Self {
             active_id: config.dashboards[dashboard].id.clone(),
             config,
             credentials: credentials.clone(),
             origin_dashboard: dashboard,
             origin_widget: widget,
+            visible_slots,
             dashboard,
-            section: widget.map_or(0, |w| SECTIONS.len() + w.min(last)),
+            section,
             field: 0,
+            pane,
+            chooser: None,
             editing: None,
             edit_cursor: 0,
             select_all: false,
@@ -179,6 +224,7 @@ impl Settings {
             prompt_choice: 0,
             dirty: false,
             error: String::new(),
+            info_note: String::new(),
             connection_errors: Vec::new(),
             ai_status: String::new(),
         }
@@ -205,10 +251,13 @@ impl Settings {
         self.dashboard
     }
     pub fn show_top_bar(&mut self) {
-        self.section = SECTIONS
-            .iter()
-            .position(|(section, _)| *section == Section::TopBar)
-            .unwrap_or(0);
+        self.section = section_index(Section::TopBar);
+        self.pane = SettingsPane::Fields;
+        self.field = 0;
+    }
+    pub fn show_slots(&mut self) {
+        self.section = section_index(Section::Slots);
+        self.pane = SettingsPane::Fields;
         self.field = 0;
     }
     pub fn key(&mut self, key: KeyEvent) -> SettingsAction {
@@ -218,7 +267,11 @@ impl Settings {
             return self.save_action();
         }
         if self.prompt.is_some() {
-            return self.prompt_key(key.code);
+            return self.prompt_key(key);
+        }
+        if self.chooser.is_some() {
+            self.chooser_key(key);
+            return SettingsAction::None;
         }
         if self.editing.is_some() {
             return self.edit_key(key);
@@ -226,6 +279,14 @@ impl Settings {
         self.navigation_key(key)
     }
     pub fn paste(&mut self, text: &str) {
+        if let Some(chooser) = &mut self.chooser {
+            let rem = 80usize.saturating_sub(chooser.query.chars().count());
+            chooser
+                .query
+                .extend(text.chars().filter(|c| !c.is_control()).take(rem));
+            chooser.cursor = 0;
+            return;
+        }
         self.insert_text(&text.chars().filter(|c| !c.is_control()).collect::<String>());
     }
     fn save_action(&mut self) -> SettingsAction {
@@ -243,20 +304,95 @@ impl Settings {
             }
         }
     }
-    fn prompt_key(&mut self, code: KeyCode) -> SettingsAction {
-        match code {
-            KeyCode::Left | KeyCode::Up | KeyCode::BackTab => {
+    fn prompt_key(&mut self, key: KeyEvent) -> SettingsAction {
+        match key.code {
+            KeyCode::Esc => self.prompt = None,
+            KeyCode::Enter | KeyCode::Char('e' | 'E') => return self.choose_prompt(),
+            KeyCode::BackTab => {
                 self.prompt_choice =
                     (self.prompt_choice + self.prompt_count() - 1) % self.prompt_count()
             }
-            KeyCode::Right | KeyCode::Down | KeyCode::Tab => {
-                self.prompt_choice = (self.prompt_choice + 1) % self.prompt_count()
-            }
-            KeyCode::Esc => self.prompt = None,
-            KeyCode::Enter => return self.choose_prompt(),
-            _ => {}
+            KeyCode::Tab => self.prompt_choice = (self.prompt_choice + 1) % self.prompt_count(),
+            _ => match keymap::nav_dir(key) {
+                Some(Dir::Up | Dir::Left) => {
+                    self.prompt_choice =
+                        (self.prompt_choice + self.prompt_count() - 1) % self.prompt_count();
+                }
+                Some(Dir::Down | Dir::Right) => {
+                    self.prompt_choice = (self.prompt_choice + 1) % self.prompt_count();
+                }
+                None => {}
+            },
         }
         SettingsAction::None
+    }
+    fn chooser_key(&mut self, key: KeyEvent) {
+        let Some(chooser) = &mut self.chooser else {
+            return;
+        };
+        let items = crate::ui::picker_items(&chooser.query);
+        let max_idx = items.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => self.chooser = None,
+            KeyCode::Up | KeyCode::BackTab => chooser.cursor = chooser.cursor.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => chooser.cursor = (chooser.cursor + 1).min(max_idx),
+            KeyCode::Enter => {
+                if let Some(&kind) = items.get(chooser.cursor) {
+                    let slot = chooser.slot;
+                    self.chooser = None;
+                    self.replace_slot_kind(slot, kind);
+                }
+            }
+            KeyCode::Backspace => {
+                chooser.query.pop();
+                chooser.cursor = 0;
+            }
+            KeyCode::Char(c)
+                if !c.is_control()
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && chooser.query.chars().count() < 80 =>
+            {
+                chooser.query.push(c);
+                chooser.cursor = 0;
+            }
+            _ => {}
+        }
+    }
+    fn open_chooser(&mut self, slot: usize) {
+        let current = self.config.dashboards[self.dashboard]
+            .widgets
+            .get(slot)
+            .map(|w| w.kind);
+        let items = crate::ui::picker_items("");
+        let cursor = current
+            .and_then(|kind| items.iter().position(|k| *k == kind))
+            .unwrap_or(0);
+        self.chooser = Some(KindChooser {
+            slot,
+            query: String::new(),
+            cursor,
+        });
+    }
+    fn replace_slot_kind(&mut self, slot: usize, kind: Kind) {
+        let was_off = self.config.is_channel_disabled(kind);
+        if was_off {
+            self.config.set_channel_disabled(kind, false);
+        }
+        if let Some(widget) = self.config.dashboards[self.dashboard].widgets.get_mut(slot) {
+            widget.kind = kind;
+            self.dirty = true;
+            self.error.clear();
+            self.info_note = if was_off {
+                format!(
+                    "Enabled {} and placed in slot {:02}",
+                    kind.title(),
+                    slot + 1
+                )
+            } else {
+                format!("Slot {:02} set to {}", slot + 1, kind.title())
+            };
+        }
+        self.clamp_position();
     }
     fn prompt_count(&self) -> usize {
         if self.prompt == Some(Prompt::Delete) {
@@ -313,8 +449,9 @@ impl Settings {
             }
             KeyCode::Tab | KeyCode::BackTab => (true, self.commit_edit_and_navigate(key.code)),
             KeyCode::Esc => {
-                self.prompt = Some(Prompt::Exit);
-                self.prompt_choice = 2;
+                self.editing = None;
+                self.select_all = false;
+                self.error.clear();
                 (true, SettingsAction::None)
             }
             _ => (false, SettingsAction::None),
@@ -329,7 +466,7 @@ impl Settings {
         } else {
             KeyCode::Up
         };
-        self.navigation_key(KeyEvent::new(code, KeyModifiers::NONE))
+        self.fields_key(KeyEvent::new(code, KeyModifiers::NONE))
     }
     fn edit_cursor_key(&mut self, code: KeyCode) -> bool {
         match code {
@@ -383,33 +520,124 @@ impl Settings {
         }
     }
     fn navigation_key(&mut self, key: KeyEvent) -> SettingsAction {
-        let code = key.code;
-        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        if self.top_bar_navigation_key(code, shift) {
-            return SettingsAction::None;
-        }
-        if self.dashboard_navigation_key(code) {
+        if self.dashboard_navigation_key(key.code) {
             self.clamp_position();
             return SettingsAction::None;
         }
-        match code {
+        if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            return self.leave(Prompt::Commands);
+        }
+        if matches!(key.code, KeyCode::Char('g' | 'G')) {
+            return self.leave(Prompt::Exit);
+        }
+        let action = match self.pane {
+            SettingsPane::Sections => self.sections_key(key),
+            SettingsPane::Fields => self.fields_key(key),
+        };
+        self.clamp_position();
+        action
+    }
+    fn sections_key(&mut self, key: KeyEvent) -> SettingsAction {
+        match key.code {
             KeyCode::Esc => return self.leave(Prompt::Exit),
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('1') => {
-                return self.leave(Prompt::Commands);
+            KeyCode::Enter | KeyCode::Char('e' | 'E' | ' ') => self.enter_fields(),
+            KeyCode::Char('r' | 'R') => {
+                if let Section::Widget(slot) = self.section() {
+                    self.open_chooser(slot);
+                }
             }
-            KeyCode::Left => self.change_section(-1),
-            KeyCode::Right => self.change_section(1),
-            KeyCode::Up => {
-                self.field = self.field.saturating_sub(1);
+            _ => match keymap::nav_dir(key) {
+                Some(Dir::Up) => self.change_section(-1),
+                Some(Dir::Down) => self.change_section(1),
+                Some(Dir::Right) => self.enter_fields(),
+                _ => {}
+            },
+        }
+        SettingsAction::None
+    }
+    fn enter_fields(&mut self) {
+        self.pane = SettingsPane::Fields;
+        self.field = 0;
+        self.info_note.clear();
+    }
+    fn fields_key(&mut self, key: KeyEvent) -> SettingsAction {
+        if self.handle_shift_reorder(key) {
+            return SettingsAction::None;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                self.pane = SettingsPane::Sections;
+                self.error.clear();
+                self.info_note.clear();
             }
-            KeyCode::Down => {
-                self.field = (self.field + 1).min(self.rows().len().saturating_sub(1));
+            KeyCode::Enter | KeyCode::Char('e' | 'E' | ' ') => self.activate(),
+            KeyCode::Char('r' | 'R') => self.activate_replace_shortcut(),
+            _ => match keymap::nav_dir(key) {
+                Some(Dir::Left) => {
+                    self.pane = SettingsPane::Sections;
+                    self.error.clear();
+                    self.info_note.clear();
+                }
+                Some(Dir::Right) => self.activate(),
+                Some(Dir::Up) => self.field = self.field.saturating_sub(1),
+                Some(Dir::Down) => {
+                    self.field = (self.field + 1).min(self.rows().len().saturating_sub(1));
+                }
+                None => {}
+            },
+        }
+        SettingsAction::None
+    }
+    fn handle_shift_reorder(&mut self, key: KeyEvent) -> bool {
+        let delta = match keymap::shift_arrow(key) {
+            Some(Dir::Up) => -1isize,
+            Some(Dir::Down) => 1isize,
+            _ => return false,
+        };
+        match self.section() {
+            Section::Slots => {
+                self.move_slot(delta);
+                true
             }
-            KeyCode::Enter | KeyCode::Char(' ') => self.activate(),
+            Section::TopBar => {
+                if let Some((module, row)) = self.current_top_bar_module() {
+                    self.move_top_bar_module(module, row, delta);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+    fn activate_replace_shortcut(&mut self) {
+        match self.section() {
+            Section::Slots => {
+                if let Some(Row {
+                    field: Field::Slot(slot),
+                    ..
+                }) = self.rows().get(self.field)
+                {
+                    self.open_chooser(*slot);
+                }
+            }
+            Section::Widget(slot) => self.open_chooser(slot),
             _ => {}
         }
-        self.clamp_position();
-        SettingsAction::None
+    }
+    fn move_slot(&mut self, delta: isize) {
+        let widgets = &mut self.config.dashboards[self.dashboard].widgets;
+        if widgets.len() <= 1 || self.field >= widgets.len() {
+            return;
+        }
+        let target = self.field as isize + delta;
+        if target < 0 || target as usize >= widgets.len() {
+            return;
+        }
+        widgets.swap(self.field, target as usize);
+        self.field = target as usize;
+        self.dirty = true;
+        self.info_note.clear();
     }
     fn dashboard_navigation_key(&mut self, code: KeyCode) -> bool {
         match code {
@@ -430,43 +658,13 @@ impl Settings {
             (self.section + 1).min(max_section)
         };
         self.field = 0;
+        self.info_note.clear();
     }
     fn clamp_position(&mut self) {
         self.section = self
             .section
             .min(SECTIONS.len() + self.config.dashboards[self.dashboard].widgets.len() - 1);
         self.field = self.field.min(self.rows().len().saturating_sub(1));
-    }
-    fn top_bar_navigation_key(&mut self, code: KeyCode, shift: bool) -> bool {
-        if self.section() != Section::TopBar {
-            return false;
-        }
-        let Some((module, row)) = self.current_top_bar_module() else {
-            return false;
-        };
-        if shift && code == KeyCode::Up {
-            self.move_top_bar_module(module, row, -1);
-            return true;
-        }
-        if shift && code == KeyCode::Down {
-            self.move_top_bar_module(module, row, 1);
-            return true;
-        }
-        match code {
-            KeyCode::Char('m' | 'M' | 'r' | 'R') => {
-                self.swap_top_bar_module(module);
-                true
-            }
-            KeyCode::Char('+' | '=' | 'k' | 'K') => {
-                self.move_top_bar_module(module, row, -1);
-                true
-            }
-            KeyCode::Char('-' | 'j' | 'J') => {
-                self.move_top_bar_module(module, row, 1);
-                true
-            }
-            _ => false,
-        }
     }
     fn current_top_bar_module(&self) -> Option<(TopBarModule, Option<u8>)> {
         let index = self.field.checked_sub(TOP_BAR_CONTROL_ROWS)?;
@@ -483,10 +681,35 @@ impl Settings {
         row1.chain(row2).chain(omitted).collect()
     }
     fn move_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>, delta: isize) {
-        if self.move_module_in_row(module, row, delta) {
-            self.track_top_bar_module(module, row);
+        if let Some(next_row) = self.move_module_or_cross_row(module, row, delta) {
+            self.track_top_bar_module(module, Some(next_row));
             self.dirty = true;
         }
+    }
+    fn move_module_or_cross_row(
+        &mut self,
+        module: TopBarModule,
+        row: Option<u8>,
+        delta: isize,
+    ) -> Option<u8> {
+        let r = row?;
+        if self.move_module_in_row(module, Some(r), delta) {
+            return Some(r);
+        }
+        if module == TopBarModule::Spacer {
+            return None;
+        }
+        if r == 0 && delta > 0 && self.config.top_bar.row2.len() < 12 {
+            self.config.top_bar.row1.retain(|&m| m != module);
+            self.config.top_bar.row2.insert(0, module);
+            return Some(1);
+        }
+        if r == 1 && delta < 0 && self.config.top_bar.row1.len() < 12 {
+            self.config.top_bar.row2.retain(|&m| m != module);
+            self.config.top_bar.row1.push(module);
+            return Some(0);
+        }
+        None
     }
     fn move_module_in_row(&mut self, module: TopBarModule, row: Option<u8>, delta: isize) -> bool {
         let list = match row {
@@ -504,18 +727,41 @@ impl Settings {
         list.swap(position, next as usize);
         true
     }
-    fn swap_top_bar_module(&mut self, module: TopBarModule) {
+    fn cycle_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>) {
         if module == TopBarModule::Spacer {
             return;
         }
-        if self.config.top_bar.swap_module_row(module) {
-            let target = self.config.top_bar.row_of(module);
-            if module == TopBarModule::Ticker {
-                self.config.ticker = true;
+        let target = match row {
+            Some(0) if self.config.top_bar.row2.len() < 12 => {
+                self.config.top_bar.row1.retain(|&m| m != module);
+                self.config.top_bar.row2.push(module);
+                if module == TopBarModule::Ticker {
+                    self.config.ticker = true;
+                }
+                Some(1)
             }
-            self.track_top_bar_module(module, target);
-            self.dirty = true;
-        }
+            Some(0) | Some(1) => {
+                self.config.top_bar.row1.retain(|&m| m != module);
+                self.config.top_bar.row2.retain(|&m| m != module);
+                if module == TopBarModule::Ticker {
+                    self.config.ticker = false;
+                }
+                None
+            }
+            _ => {
+                if module == TopBarModule::Ticker {
+                    self.set_ticker_module_enabled(true);
+                } else {
+                    self.make_top_bar_row1_space();
+                    if self.config.top_bar.row1.len() < 12 {
+                        self.config.top_bar.row1.push(module);
+                    }
+                }
+                self.config.top_bar.row_of(module)
+            }
+        };
+        self.track_top_bar_module(module, target);
+        self.dirty = true;
     }
     fn track_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>) {
         if let Some(index) = self
@@ -604,7 +850,14 @@ impl Settings {
         match field {
             Field::GoToSection(index) => {
                 self.section = index;
+                self.pane = SettingsPane::Fields;
                 self.field = 0;
+            }
+            Field::Slot(slot) => self.open_chooser(slot),
+            Field::WidgetKind => {
+                if let Section::Widget(slot) = self.section() {
+                    self.open_chooser(slot);
+                }
             }
             Field::Delete => {
                 self.prompt = Some(Prompt::Delete);
@@ -720,7 +973,7 @@ impl Settings {
                 let row = self
                     .current_top_bar_module()
                     .and_then(|(_, module_row)| module_row);
-                self.toggle_top_bar_module(module, row);
+                self.cycle_top_bar_module(module, row);
                 Activation::Clean
             }
             _ => Activation::Unhandled,
@@ -754,10 +1007,6 @@ impl Settings {
         self.select_all = false;
         self.editing = Some((field, value));
     }
-    fn is_top_bar_module_enabled(&self, module: TopBarModule) -> bool {
-        self.config.top_bar.has_module(module)
-            && (module != TopBarModule::Ticker || self.config.ticker)
-    }
     fn set_ticker_module_enabled(&mut self, enable: bool) {
         self.config.ticker = enable;
         if enable {
@@ -774,23 +1023,6 @@ impl Settings {
                 .row2
                 .retain(|&m| m != TopBarModule::Ticker);
         }
-    }
-    fn toggle_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>) {
-        if module == TopBarModule::Spacer {
-            return;
-        }
-        let was_enabled = row.is_some() && self.is_top_bar_module_enabled(module);
-        if module == TopBarModule::Ticker {
-            self.set_ticker_module_enabled(!was_enabled);
-        } else {
-            self.config.top_bar.toggle_module(module);
-        }
-        if was_enabled == self.is_top_bar_module_enabled(module) {
-            return;
-        }
-        let next_row = self.config.top_bar.row_of(module);
-        self.track_top_bar_module(module, next_row);
-        self.dirty = true;
     }
     fn ensure_ticker_module(&mut self) {
         if self.config.top_bar.row1.contains(&TopBarModule::Ticker) {
@@ -1095,6 +1327,7 @@ impl Settings {
         matches!(
             section,
             Section::Home
+                | Section::Slots
                 | Section::Channels
                 | Section::Feeds
                 | Section::Dashboards
@@ -1104,6 +1337,7 @@ impl Settings {
     fn primary_rows(&self, section: Section, add: &mut impl FnMut(Field, &str, String)) {
         match section {
             Section::Home => Self::home_rows(add),
+            Section::Slots => self.slot_rows(add),
             Section::Channels => self.channel_rows(add),
             Section::Feeds => self.feed_rows(add),
             Section::Dashboards => self.dashboard_rows(add),
@@ -1124,6 +1358,43 @@ impl Settings {
         for (i, (_, title)) in SECTIONS.iter().enumerate().skip(1) {
             add(Field::GoToSection(i), title, "Open →".into());
         }
+    }
+    fn slot_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        let widgets = &self.config.dashboards[self.dashboard].widgets;
+        let visible = self.effective_visible_slots();
+        let mut enabled_no = 0usize;
+        for (i, w) in widgets.iter().enumerate() {
+            let disabled = self.config.is_channel_disabled(w.kind);
+            if !disabled {
+                enabled_no += 1;
+            }
+            let (label, value) = slot_row_display(
+                w,
+                disabled,
+                visible.contains(&i),
+                enabled_no,
+                self.config.ascii,
+            );
+            add(Field::Slot(i), &label, value);
+        }
+    }
+    fn effective_visible_slots(&self) -> Vec<usize> {
+        if self.dashboard == self.origin_dashboard && !self.visible_slots.is_empty() {
+            return self.visible_slots.clone();
+        }
+        let d = &self.config.dashboards[self.dashboard];
+        let count = match d.layout {
+            crate::layout::DeskLayout::Cinema => 1,
+            crate::layout::DeskLayout::DualScope => 2,
+            crate::layout::DeskLayout::ControlDesk | crate::layout::DeskLayout::CommandGrid => 6,
+        };
+        d.widgets
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !self.config.is_channel_disabled(w.kind))
+            .map(|(i, _)| i)
+            .take(count)
+            .collect()
     }
     fn channel_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
         for &kind in crate::scenes::PANELS {
@@ -1200,7 +1471,7 @@ impl Settings {
             yes(self.config.animation),
         );
         add(
-            Field::GoToSection(8),
+            Field::GoToSection(section_index(Section::TopBar)),
             "Top Bar & Usage HUD →",
             "Open →".into(),
         );
@@ -1241,7 +1512,7 @@ impl Settings {
     fn top_bar_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
         let cfg = &self.config.top_bar;
         add(Field::TopBarStyle, "Bar style", cfg.style.name().into());
-        add(Field::AiUsage, "Usage HUD (U)", yes(cfg.ai_usage));
+        add(Field::AiUsage, "Usage HUD", yes(cfg.ai_usage));
         add(
             Field::AiRefresh,
             "Usage refresh (s)",
@@ -1275,11 +1546,18 @@ impl Settings {
     }
     fn top_bar_module_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
         let cfg = &self.config.top_bar;
-        for (row, prefix) in [(&cfg.row1, "R1"), (&cfg.row2, "R2")] {
+        for (row, prefix, tag_on) in [(&cfg.row1, "R1", "[ROW 1]"), (&cfg.row2, "R2", "[ROW 2]")] {
             for (index, module) in row.iter().copied().enumerate() {
                 let label = format!("{prefix} #{} {}", index + 1, module.label());
-                let active = module != TopBarModule::Ticker || self.config.ticker;
-                let tag = if active { "[ON]" } else { "[OFF]" };
+                let active = module != TopBarModule::Spacer
+                    && (module != TopBarModule::Ticker || self.config.ticker);
+                let tag = if module == TopBarModule::Spacer {
+                    "[SPACER]"
+                } else if active {
+                    tag_on
+                } else {
+                    "[OFF]"
+                };
                 add(Field::TopBarModule(module), &label, tag.into());
             }
         }
@@ -1305,6 +1583,11 @@ impl Settings {
     }
     fn widget_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
         let w = self.widget();
+        add(
+            Field::WidgetKind,
+            "Widget type",
+            format!("{}  ▸ Replace", w.kind.title()),
+        );
         add(Field::Title, "Custom title", w.title.clone());
         add(Field::Accent, "Accent color", w.accent.clone());
         add(Field::Animation, "Animation", yes(w.animation));
@@ -1498,26 +1781,7 @@ impl Settings {
             0
         };
         if rail > 0 {
-            let r = Rect::new(body.x, body.y, rail, body.height);
-            theme::fill(frame.buffer_mut(), r, BAR);
-            write(
-                frame.buffer_mut(),
-                theme::inset(r, 1, 0),
-                "SECTIONS",
-                bold(MUTED),
-            );
-            let items: Vec<_> = titles
-                .iter()
-                .map(|t| ListItem::new(format!(" {t}")))
-                .collect();
-            let mut state = ListState::default().with_selected(Some(self.section));
-            frame.render_stateful_widget(
-                List::new(items)
-                    .style(fg(TEXT).bg(BAR))
-                    .highlight_style(theme::selected()),
-                Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1)),
-                &mut state,
-            );
+            self.draw_sections_rail(frame, Rect::new(body.x, body.y, rail, body.height), &titles);
         }
         let form = Rect::new(body.x + rail, body.y, body.width - rail, body.height);
         self.draw_form(
@@ -1527,32 +1791,96 @@ impl Settings {
             mode,
             ai_usage,
         );
-        if hint_rows > 0 {
-            let (first, second) = self.footer_hints();
-            let footer = row(inner, inner.height - hint_rows);
-            write(frame.buffer_mut(), footer, first, fg(TEAL));
-            write(
-                frame.buffer_mut(),
-                row(inner, inner.height - 1),
-                second,
-                fg(TEAL),
-            );
+        self.draw_footer(frame, inner, hint_rows);
+        if let Some(chooser) = &self.chooser {
+            self.draw_chooser(frame, chooser);
         }
         if let Some(prompt) = self.prompt {
             self.draw_prompt(frame, prompt);
         }
     }
+    fn draw_sections_rail(&self, frame: &mut Frame<'_>, r: Rect, titles: &[String]) {
+        let rail_focus = self.pane == SettingsPane::Sections;
+        theme::fill(frame.buffer_mut(), r, BAR);
+        let header = if rail_focus {
+            "▸ SECTIONS"
+        } else {
+            "SECTIONS"
+        };
+        let header_style = if rail_focus { bold(MINT) } else { bold(MUTED) };
+        write(
+            frame.buffer_mut(),
+            theme::inset(r, 1, 0),
+            header,
+            header_style,
+        );
+        let items: Vec<_> = titles
+            .iter()
+            .map(|t| ListItem::new(format!(" {t}")))
+            .collect();
+        let mut state = ListState::default().with_selected(Some(self.section));
+        let hl = if rail_focus {
+            theme::selected()
+        } else {
+            bold(TEAL).bg(BAR)
+        };
+        frame.render_stateful_widget(
+            List::new(items).style(fg(TEXT).bg(BAR)).highlight_style(hl),
+            Rect::new(r.x, r.y + 1, r.width, r.height.saturating_sub(1)),
+            &mut state,
+        );
+    }
+    fn draw_footer(&self, frame: &mut Frame<'_>, inner: Rect, hint_rows: u16) {
+        if hint_rows == 0 {
+            return;
+        }
+        let (first, second) = self.footer_hints();
+        write(
+            frame.buffer_mut(),
+            row(inner, inner.height - hint_rows),
+            first,
+            fg(TEAL),
+        );
+        write(
+            frame.buffer_mut(),
+            row(inner, inner.height - 1),
+            second,
+            fg(TEAL),
+        );
+    }
     fn footer_hints(&self) -> (&'static str, &'static str) {
-        if self.section() == Section::TopBar {
+        if self.chooser.is_some() {
             return (
-                " ←/→ Section  ↑/↓ Field  Enter/Space Toggle  M/R Swap row",
-                " +/K/Shift+↑ Earlier  -/J/Shift+↓ Later  Ctrl+S Save  Esc Back",
+                " ↑/↓ Select widget   Type to filter   Enter Replace",
+                " Esc Cancel chooser",
             );
         }
-        (
-            " ←/→ Section   ↑/↓ Field   Enter Edit   Space Toggle",
-            " [/] Dashboard   Ctrl+S Save   Tab Commands   Esc Back",
-        )
+        if self.editing.is_some() {
+            return (
+                " Type to edit   ←/→ Cursor   Enter Apply   Tab Next field",
+                " Ctrl+A Select all   Esc Cancel edit   Ctrl+S Save",
+            );
+        }
+        if self.pane == SettingsPane::Sections {
+            return (
+                " ↑/↓ or W/S Section   →/D/Enter Open fields   [/] Dashboard",
+                " Tab Commands   Ctrl+S Save   Esc/G Close",
+            );
+        }
+        match self.section() {
+            Section::Slots => (
+                " ↑/↓ or W/S Slot   Enter/R Replace widget   Shift+↑/↓ Reorder",
+                " ←/A/Esc Sections   [/] Dashboard   Ctrl+S Save   Tab Commands",
+            ),
+            Section::TopBar => (
+                " ↑/↓ or W/S Item   Enter/Space Cycle R1/R2/Off   Shift+↑/↓ Reorder",
+                " ←/A/Esc Sections   Ctrl+S Save   Tab Commands",
+            ),
+            _ => (
+                " ↑/↓ or W/S Field   Enter/E/Space Activate   ←/A/Esc Sections",
+                " [/] Dashboard   Ctrl+S Save   Tab Commands",
+            ),
+        }
     }
     fn section_titles(&self) -> Vec<String> {
         let mut labels: Vec<_> = SECTIONS
@@ -1607,12 +1935,13 @@ impl Settings {
         let top = base_top.saturating_add(preview_rows);
         let visible = area.height.saturating_sub(top + error_rows) as usize;
         let offset = (self.field + 1).saturating_sub(visible);
+        let fields_focus = self.pane == SettingsPane::Fields;
         for (i, field) in rows.iter().enumerate().skip(offset).take(visible) {
             self.draw_field(
                 frame,
                 row(area, top + (i - offset) as u16),
                 field,
-                i == self.field,
+                fields_focus && i == self.field,
             );
         }
         if !error.is_empty() {
@@ -1622,6 +1951,14 @@ impl Settings {
                     .style(fg(AMBER))
                     .wrap(ratatui::widgets::Wrap { trim: false }),
                 Rect::new(area.x, y, area.width, error_rows.min(area.height)),
+            );
+        } else if !self.info_note.is_empty() && area.height > top {
+            let y = area.bottom().saturating_sub(1);
+            write(
+                frame.buffer_mut(),
+                Rect::new(area.x, y, area.width, 1),
+                &self.info_note,
+                fg(MINT),
             );
         }
     }
@@ -1689,18 +2026,7 @@ impl Settings {
             style,
         );
         let Some((key, input)) = edit else {
-            let value_style = if active {
-                style
-            } else if field.field == Field::Info {
-                fg(MUTED)
-            } else {
-                fg(TEAL)
-            };
-            if self.config.ascii {
-                ascii_ellipsize(frame.buffer_mut(), value, &field.value, value_style);
-            } else {
-                theme::ellipsize(frame.buffer_mut(), value, &field.value, value_style);
-            }
+            self.draw_readonly_value(frame, value, field, active, style);
             return;
         };
         if value.is_empty() {
@@ -1718,6 +2044,81 @@ impl Settings {
             value.x + Line::raw(&display[visible..cursor]).width() as u16,
             value.y,
         ));
+    }
+    fn draw_readonly_value(
+        &self,
+        frame: &mut Frame<'_>,
+        value: Rect,
+        field: &Row,
+        active: bool,
+        style: ratatui::style::Style,
+    ) {
+        let value_style = if active {
+            style
+        } else if field.field == Field::Info {
+            fg(MUTED)
+        } else {
+            fg(TEAL)
+        };
+        if self.config.ascii {
+            ascii_ellipsize(frame.buffer_mut(), value, &field.value, value_style);
+        } else {
+            theme::ellipsize(frame.buffer_mut(), value, &field.value, value_style);
+        }
+    }
+    fn draw_chooser(&self, frame: &mut Frame<'_>, chooser: &KindChooser) {
+        let area = frame.area();
+        if area.width < 12 || area.height < 8 {
+            return;
+        }
+        let tag = format!("SLOT {:02}", chooser.slot + 1);
+        let inner = theme::dialog(frame, area, (78, 24), "REPLACE WIDGET", &tag);
+        let inner = theme::inset(inner, 1, 0);
+        if inner.height < 4 {
+            return;
+        }
+        let search_row = row(inner, 0);
+        theme::fill(frame.buffer_mut(), search_row, BAR);
+        let prompt = if chooser.query.is_empty() {
+            " / Type to filter widgets..."
+        } else {
+            " / "
+        };
+        write(frame.buffer_mut(), search_row, prompt, bold(MINT));
+        if !chooser.query.is_empty() && search_row.width > 4 {
+            let text_area = Rect::new(search_row.x + 3, search_row.y, search_row.width - 3, 1);
+            write(
+                frame.buffer_mut(),
+                text_area,
+                &format!("{}▏", chooser.query),
+                fg(TEXT),
+            );
+        }
+        let items = crate::ui::picker_items(&chooser.query);
+        let list_h = inner.height.saturating_sub(3) as usize;
+        let cursor = chooser.cursor.min(items.len().saturating_sub(1));
+        let start = (cursor + 1).saturating_sub(list_h.max(1));
+        for (idx, kind) in items.iter().enumerate().skip(start).take(list_h) {
+            let y = inner.y + 2 + (idx - start) as u16;
+            let line = Rect::new(inner.x, y, inner.width, 1);
+            let active = idx == cursor;
+            let style = if active { theme::selected() } else { fg(TEXT) };
+            frame.buffer_mut().set_style(line, style);
+            let mark = if active { "▸" } else { " " };
+            let off = if self.config.is_channel_disabled(*kind) {
+                "[OFF] "
+            } else {
+                ""
+            };
+            let text = format!("{mark} {:<20} {off}{}", kind.title(), kind.description());
+            theme::ellipsize(frame.buffer_mut(), line, &text, style);
+        }
+        write(
+            frame.buffer_mut(),
+            row(inner, inner.height.saturating_sub(1)),
+            "↑/↓ Select   Enter Replace   Esc Cancel",
+            fg(TEAL),
+        );
     }
     fn draw_prompt(&self, frame: &mut Frame<'_>, prompt: Prompt) {
         let area = frame.area();
@@ -1755,6 +2156,40 @@ impl Settings {
             );
         }
     }
+}
+
+fn slot_row_display(
+    w: &crate::config::Widget,
+    disabled: bool,
+    visible: bool,
+    enabled_no: usize,
+    ascii: bool,
+) -> (String, String) {
+    let marker = match (disabled, visible, ascii) {
+        (true, _, true) => "x",
+        (true, _, false) => "⊘",
+        (false, true, true) => "*",
+        (false, true, false) => "●",
+        (false, false, true) => "o",
+        (false, false, false) => "○",
+    };
+    let prefix = if disabled {
+        format!("-- {marker}")
+    } else {
+        format!("{enabled_no:02} {marker}")
+    };
+    let label = format!("{prefix} {}", w.kind.title());
+    let base = match (disabled, visible) {
+        (true, _) => "[OFF]",
+        (false, true) => "VISIBLE  ▸ Replace",
+        (false, false) => "off-page ▸ Replace",
+    };
+    let value = if !w.title.is_empty() && !disabled {
+        format!("{} · {base}", w.title)
+    } else {
+        base.into()
+    };
+    (label, value)
 }
 
 fn update_default<T: PartialEq + Clone>(
@@ -1999,7 +2434,9 @@ mod tests {
     #[test]
     fn channels_toggle_every_kind_and_keep_a_dashboard_visible() {
         let mut s = settings(None);
+        s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Right));
+        assert_eq!(s.section(), Section::Channels);
         assert_eq!(s.rows().len(), 31);
         for i in 0..s.rows().len() {
             s.field = i;
@@ -2016,7 +2453,8 @@ mod tests {
     #[test]
     fn feed_defaults_preserve_local_overrides() {
         let mut s = settings(None);
-        s.section = 3;
+        s.section = section_index(Section::Feeds);
+        s.pane = SettingsPane::Fields;
         s.config.dashboards[0].widgets[0].symbols = vec!["AMD".into()];
         s.set_text(Field::Symbols, "INTC").unwrap();
         s.set_text(Field::RefreshSeismology, "450").unwrap();
@@ -2033,6 +2471,7 @@ mod tests {
     #[test]
     fn stages_widget_edits_independently() {
         let mut s = settings(Some(0));
+        s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Enter));
         s.paste("Custom");
         s.key(key(KeyCode::Enter));
@@ -2043,7 +2482,11 @@ mod tests {
     #[test]
     fn invalid_edit_keeps_previous_value() {
         let mut s = settings(Some(0));
-        s.field = 3;
+        s.field = s
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::Speed)
+            .unwrap();
         s.key(key(KeyCode::Enter));
         s.editing = Some((Field::Speed, "99".into()));
         s.key(key(KeyCode::Enter));
@@ -2053,7 +2496,8 @@ mod tests {
     #[test]
     fn duplicate_uses_new_ids_and_delete_confirms() {
         let mut s = settings(None);
-        s.section = 4;
+        s.section = section_index(Section::Dashboards);
+        s.pane = SettingsPane::Fields;
         s.field = 2;
         s.key(key(KeyCode::Enter));
         assert_eq!(s.config.dashboards.len(), 2);
@@ -2068,7 +2512,8 @@ mod tests {
     #[test]
     fn secret_is_masked_and_environment_action_clears_override() {
         let mut s = settings(None);
-        s.section = 6;
+        s.section = section_index(Section::Finnhub);
+        s.pane = SettingsPane::Fields;
         s.credentials.finnhub_token = Some("sensitive-token".into());
         assert!(!s.rows()[0].value.contains("sensitive-token"));
         s.field = 1;
@@ -2078,50 +2523,64 @@ mod tests {
     #[test]
     fn escape_with_edits_offers_three_choices() {
         let mut s = settings(None);
-        s.section = 5;
+        s.section = section_index(Section::Rotation);
+        s.pane = SettingsPane::Fields;
         s.key(key(KeyCode::Enter));
+        s.key(key(KeyCode::Esc));
+        assert_eq!(s.pane, SettingsPane::Sections);
+        assert_eq!(s.prompt, None);
         s.key(key(KeyCode::Esc));
         assert_eq!(s.prompt, Some(Prompt::Exit));
         s.prompt_choice = 1;
         assert_eq!(s.key(key(KeyCode::Enter)), SettingsAction::Close);
     }
     #[test]
-    fn escape_from_title_edit_preserves_draft_until_choice() {
+    fn escape_from_inline_edit_discards_draft_cleanly_and_exit_prompts_after_commit() {
         let mut s = settings(Some(0));
+        s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Enter));
         s.paste("Draft title");
-        let cursor = s.edit_cursor;
+        s.key(key(KeyCode::Esc));
+        assert_eq!(s.prompt, None);
+        assert!(s.editing.is_none());
+        assert!(!s.is_dirty());
+        assert_eq!(s.widget().title, "");
+
+        s.key(key(KeyCode::Enter));
+        s.paste("Committed title");
+        s.key(key(KeyCode::Enter));
+        assert!(s.is_dirty());
+        s.key(key(KeyCode::Esc));
+        assert_eq!(s.pane, SettingsPane::Sections);
         s.key(key(KeyCode::Esc));
         assert_eq!(s.prompt, Some(Prompt::Exit));
-        assert_eq!(s.editing.as_ref().unwrap().1, "Draft title");
-        assert_eq!(s.prompt_choice, 2);
-        assert_eq!(s.key(key(KeyCode::Enter)), SettingsAction::None);
-        assert_eq!(s.edit_cursor, cursor);
-        s.key(key(KeyCode::Esc));
         s.prompt_choice = 0;
         assert_eq!(s.key(key(KeyCode::Enter)), SettingsAction::SaveAndClose);
         assert_eq!(
             s.candidate().unwrap().0.dashboards[0].widgets[0].title,
-            "Draft title"
+            "Committed title"
         );
     }
     #[test]
-    fn escape_from_credential_edit_can_discard_without_staging() {
+    fn escape_from_credential_edit_discards_without_staging() {
         let mut s = settings(None);
-        s.section = 6;
+        s.section = section_index(Section::Finnhub);
+        s.pane = SettingsPane::Fields;
         s.key(key(KeyCode::Enter));
         s.paste("private-token");
         s.key(key(KeyCode::Esc));
-        assert_eq!(s.prompt, Some(Prompt::Exit));
-        s.prompt_choice = 1;
-        assert_eq!(s.key(key(KeyCode::Enter)), SettingsAction::Close);
+        assert!(s.editing.is_none());
+        assert_eq!(s.prompt, None);
         assert!(s.credentials.finnhub_token.is_none());
         assert!(!s.is_dirty());
+        s.key(key(KeyCode::Esc));
+        assert_eq!(s.key(key(KeyCode::Esc)), SettingsAction::Close);
     }
     #[test]
     fn tab_commits_and_moves_only_after_valid_edit() {
         let mut s = settings(None);
-        s.section = 2;
+        s.section = section_index(Section::Display);
+        s.pane = SettingsPane::Fields;
         s.key(key(KeyCode::Enter));
         s.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
         s.paste("0");
@@ -2141,6 +2600,7 @@ mod tests {
     #[test]
     fn editing_uses_unicode_character_positions() {
         let mut s = settings(Some(0));
+        s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Enter));
         s.paste("東京");
         s.key(key(KeyCode::Left));
@@ -2172,12 +2632,13 @@ mod tests {
             .position(|f| *f == Field::ProviderLink)
             .unwrap();
         s.key(key(KeyCode::Enter));
-        assert_eq!(s.section, 7);
+        assert_eq!(s.section, section_index(Section::OpenSky));
     }
     #[test]
     fn dashboard_limit_error_remains_visible() {
         let mut s = settings(None);
-        s.section = 4;
+        s.section = section_index(Section::Dashboards);
+        s.pane = SettingsPane::Fields;
         while s.config.dashboards.len() < 99 {
             s.add_dashboard();
         }
@@ -2191,11 +2652,13 @@ mod tests {
     #[test]
     fn unsaved_save_and_failed_write_stay_staged() {
         let mut s = settings(None);
-        s.section = 5;
+        s.section = section_index(Section::Rotation);
+        s.pane = SettingsPane::Fields;
         s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Enter));
         s.editing = Some((Field::RotationSeconds, "20".into()));
         s.key(key(KeyCode::Enter));
+        s.key(key(KeyCode::Esc));
         s.key(key(KeyCode::Esc));
         s.prompt_choice = 0;
         assert_eq!(s.key(key(KeyCode::Enter)), SettingsAction::SaveAndClose);
@@ -2365,7 +2828,8 @@ mod tests {
     #[test]
     fn feeds_cities_show_preview_and_edit_raw_coordinates() {
         let mut settings = settings(None);
-        settings.section = 3;
+        settings.section = section_index(Section::Feeds);
+        settings.pane = SettingsPane::Fields;
         let index = settings
             .rows()
             .iter()
@@ -2395,9 +2859,9 @@ mod tests {
             "weather: timeout".into(),
             "flights: OpenSky 429 rate limited".into(),
         ];
-        s.section = 6; // Finnhub
+        s.section = section_index(Section::Finnhub);
         assert_eq!(s.form_error(), "");
-        s.section = 7; // OpenSky
+        s.section = section_index(Section::OpenSky);
         assert!(s.form_error().contains("OpenSky"));
     }
 
@@ -2412,23 +2876,25 @@ mod tests {
     #[test]
     fn top_bar_section_link_rows_status_and_source_editor() {
         let mut s = settings(None);
-        assert_eq!(SECTIONS[8], (Section::TopBar, "Top Bar"));
-        s.section = 2;
+        let top_bar_idx = section_index(Section::TopBar);
+        assert_eq!(SECTIONS[top_bar_idx], (Section::TopBar, "Top Bar"));
+        s.section = section_index(Section::Display);
+        s.pane = SettingsPane::Fields;
         let link = s
             .rows()
             .iter()
-            .position(|row| row.field == Field::GoToSection(8))
+            .position(|row| row.field == Field::GoToSection(top_bar_idx))
             .unwrap();
         assert_eq!(s.rows()[link].label, "Top Bar & Usage HUD →");
         s.field = link;
         s.key(key(KeyCode::Enter));
-        assert_eq!(s.section, 8);
+        assert_eq!(s.section, top_bar_idx);
 
         s.ai_status = "LIVE · usage.json (3s ago)".into();
         let rows = s.rows();
         for label in [
             "Bar style",
-            "Usage HUD (U)",
+            "Usage HUD",
             "Usage refresh (s)",
             "Usage source JSON",
             "Usage command",
@@ -2491,7 +2957,7 @@ mod tests {
             .iter()
             .position(|module| *module == TopBarModule::Clock)
             .unwrap();
-        s.key(key(KeyCode::Char('+')));
+        s.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
         let after = s
             .config
             .top_bar
@@ -2505,7 +2971,7 @@ mod tests {
             Field::TopBarModule(TopBarModule::Clock)
         );
 
-        s.key(key(KeyCode::Char('m')));
+        s.key(key(KeyCode::Enter));
         assert_eq!(s.config.top_bar.row_of(TopBarModule::Clock), Some(1));
         assert_eq!(
             s.rows()[s.field].field,
@@ -2540,6 +3006,10 @@ mod tests {
         let mut s = settings(None);
         s.show_top_bar();
         s.field = top_bar_module_index(&s, TopBarModule::Ticker);
+        // Row 1 -> Row 2 (still enabled) -> Off -> Row 1.
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.config.top_bar.row_of(TopBarModule::Ticker), Some(1));
+        assert!(s.config.ticker);
         s.key(key(KeyCode::Enter));
         assert!(!s.config.top_bar.has_module(TopBarModule::Ticker));
         assert!(!s.config.ticker);
@@ -2625,7 +3095,8 @@ mod tests {
         let mut s = settings(None);
         s.config.top_bar.toggle_module(TopBarModule::Ticker);
         s.config.ticker = false;
-        s.section = 2;
+        s.section = section_index(Section::Display);
+        s.pane = SettingsPane::Fields;
         s.field = s
             .rows()
             .iter()
@@ -2655,7 +3126,71 @@ mod tests {
         let mut s = settings(None);
         s.show_top_bar();
         let lines = render_lines(&s);
-        assert!(lines.iter().any(|line| line.contains("M/R")));
+        assert!(lines.iter().any(|line| line.contains("Cycle R1/R2/Off")));
         assert!(lines.iter().any(|line| line.contains("Shift+")));
+    }
+
+    #[test]
+    fn visible_widgets_section_lists_markers_replaces_and_reorders_slots() {
+        let mut config = Config::default();
+        config.ensure_dashboards();
+        config.set_channel_disabled(Kind::Plasma, true);
+        let mut s = Settings::new_with_visible(
+            &config,
+            &SavedCredentials::default(),
+            0,
+            None,
+            vec![0, 1, 2, 3, 4, 5],
+        );
+        assert_eq!(s.section(), Section::Slots);
+        assert_eq!(s.pane, SettingsPane::Sections);
+        // Enter Fields pane via Right arrow.
+        s.key(key(KeyCode::Right));
+        assert_eq!(s.pane, SettingsPane::Fields);
+        let rows = s.rows();
+        assert!(rows[0].label.starts_with("01 ●"));
+        assert!(rows[6].label.starts_with("07 ○"));
+
+        // Move down to slot 1 with Down / 's', replace via chooser with disabled Plasma.
+        let slot1_id = s.config.dashboards[0].widgets[1].id.clone();
+        s.key(key(KeyCode::Down));
+        assert_eq!(s.field, 1);
+        s.key(key(KeyCode::Enter));
+        assert!(s.chooser.is_some());
+        s.paste("plasma");
+        s.key(key(KeyCode::Enter));
+        assert!(s.chooser.is_none());
+        assert_eq!(s.config.dashboards[0].widgets[1].kind, Kind::Plasma);
+        assert_eq!(s.config.dashboards[0].widgets[1].id, slot1_id);
+        assert!(!s.config.is_channel_disabled(Kind::Plasma));
+        assert!(s.info_note.contains(Kind::Plasma.title()));
+        assert!(s.info_note.starts_with("Enabled "));
+
+        // Shift+Up reorders slot 1 into slot 0, preserving its ID and kind.
+        s.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(s.field, 0);
+        assert_eq!(s.config.dashboards[0].widgets[0].kind, Kind::Plasma);
+        assert_eq!(s.config.dashboards[0].widgets[0].id, slot1_id);
+
+        // Caps-Lock 'S' navigates without reordering slots.
+        s.key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT));
+        assert_eq!(s.field, 1);
+        assert_eq!(s.config.dashboards[0].widgets[0].id, slot1_id);
+    }
+
+    #[test]
+    fn widget_section_row_zero_replaces_widget_kind_and_left_returns_to_sections() {
+        let mut s = settings(Some(2));
+        assert_eq!(s.pane, SettingsPane::Fields);
+        assert_eq!(s.rows()[0].field, Field::WidgetKind);
+        let id = s.config.dashboards[0].widgets[2].id.clone();
+        s.key(key(KeyCode::Char('r')));
+        assert!(s.chooser.is_some());
+        s.paste("opsec");
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.config.dashboards[0].widgets[2].kind, Kind::Opsec);
+        assert_eq!(s.config.dashboards[0].widgets[2].id, id);
+        s.key(key(KeyCode::Left));
+        assert_eq!(s.pane, SettingsPane::Sections);
     }
 }

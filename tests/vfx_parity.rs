@@ -44,6 +44,7 @@ fn build_state(kind: Option<Kind>, theme: ThemeId, layout: DeskLayout, tick: u64
         seed: 42,
         selected: 4,
         secondary: 5,
+        nav: Default::default(),
         paused: false,
         ascii: false,
         reduced_color: false,

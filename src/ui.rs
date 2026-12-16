@@ -81,12 +81,25 @@ impl FlightSearch {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DeskNav {
+    pub focus: crate::keymap::FocusMode,
+    pub zone: crate::layout::DeskZone,
+    pub hero: Option<usize>,
+    pub pins: [Option<usize>; 5],
+    pub last_move: Option<(crate::keymap::Dir, crate::layout::DeskZone)>,
+    pub fullscreen_from: crate::keymap::FocusMode,
+    pub quit_armed: bool,
+    pub screen_area: Rect,
+}
+
 pub struct ViewState {
     pub flight_search: FlightSearch,
     pub tick: u64,
     pub seed: u64,
     pub selected: usize,
     pub secondary: usize,
+    pub nav: DeskNav,
     pub paused: bool,
     pub ascii: bool,
     pub reduced_color: bool,
@@ -157,6 +170,90 @@ impl ViewState {
         if !enabled.contains(&self.secondary) {
             self.secondary = self.selected;
         }
+        if self.nav.hero.is_some_and(|h| !enabled.contains(&h)) {
+            self.nav.hero = Some(self.selected);
+        }
+        let hero = self.desk_hero();
+        let page = self.desk_page_slice(&enabled, hero);
+        self.nav.pins = crate::layout::sync_desk_pins(self.nav.pins, &page, hero);
+        if self.layout() != crate::layout::DeskLayout::ControlDesk
+            && self.nav.zone == crate::layout::DeskZone::Rail
+        {
+            self.nav.zone = crate::layout::DeskZone::Pane(0);
+        }
+    }
+
+    pub(crate) fn desk_hero(&self) -> usize {
+        self.nav.hero.unwrap_or(self.selected)
+    }
+
+    pub(crate) fn effective_area(&self) -> Rect {
+        if !self.nav.screen_area.is_empty() {
+            return self.nav.screen_area;
+        }
+        match self.capacity {
+            0..=1 => Rect::new(0, 0, 40, 12),
+            2..=11 => Rect::new(0, 0, 80, 24),
+            _ => Rect::new(0, 0, 160, 50),
+        }
+    }
+
+    pub(crate) fn effective_body(&self) -> Rect {
+        let area = self.effective_area();
+        let header = top_bar::height(area, self);
+        crate::layout::body_rect(area, header)
+    }
+
+    fn desk_page_slice(&self, enabled: &[usize], hero: usize) -> Vec<usize> {
+        if enabled.is_empty() {
+            return Vec::new();
+        }
+        let n = self.capacity.max(1);
+        let pos = enabled.iter().position(|&i| i == hero).unwrap_or(0);
+        let start = (pos / n) * n;
+        enabled[start..(start + n).min(enabled.len())].to_vec()
+    }
+
+    pub(crate) fn current_plan(&self) -> crate::layout::LayoutPlan {
+        let enabled = self.enabled_widget_indices();
+        self.layout_plan(self.effective_body(), self.capacity, &enabled)
+    }
+
+    pub(crate) fn visible_widget_indices(&self) -> Vec<usize> {
+        if matches!(self.screen, Screen::Fullscreen) {
+            return vec![self.selected];
+        }
+        self.current_plan()
+            .panes_slice()
+            .iter()
+            .flatten()
+            .map(|p| p.index)
+            .collect()
+    }
+
+    pub(crate) fn is_widget_active(&self) -> bool {
+        matches!(self.screen, Screen::Fullscreen)
+            || self.nav.focus == crate::keymap::FocusMode::Widget
+            || self.capacity <= 1
+    }
+
+    pub(crate) fn clear_widget_state(&mut self, id: &str) {
+        self.telemetry_pages.remove(id);
+        self.telemetry_ctrls.remove(id);
+        self.scope_modes.remove(id);
+        self.plasma_modes.remove(id);
+        self.plasma_salts.remove(id);
+        self.starfield_modes.remove(id);
+        self.starfield_salts.remove(id);
+        self.matrix_modes.remove(id);
+        self.matrix_salts.remove(id);
+        self.air_projections.remove(id);
+        self.opsec_ctrls.remove(id);
+        self.global_threat_ctrls.remove(id);
+        self.seismic_ctrls.remove(id);
+        self.radar_ctrls.remove(id);
+        self.orbit_cameras.remove(id);
+        self.tracking.remove(id);
     }
 
     fn layout_plan(
@@ -165,19 +262,15 @@ impl ViewState {
         capacity: usize,
         enabled: &[usize],
     ) -> crate::layout::LayoutPlan {
-        let position = |index| enabled.iter().position(|&i| i == index).unwrap_or(0);
-        let mut plan = crate::layout::solve(
+        crate::layout::solve_anchored(
             self.layout(),
             area,
-            position(self.selected),
-            position(self.secondary),
-            enabled.len(),
+            enabled,
+            self.selected,
+            self.desk_hero(),
+            self.nav.pins,
             capacity,
-        );
-        for pane in plan.panes.iter_mut().flatten() {
-            pane.index = enabled[pane.index];
-        }
-        plan
+        )
     }
 
     pub fn widget(&self) -> &crate::config::Widget {
@@ -206,14 +299,8 @@ impl ViewState {
         }
     }
     fn visible_in_layout(&self, wanted: impl Fn(&Widget) -> bool) -> bool {
-        let enabled = self.enabled_widget_indices();
-        let (width, height) = match self.capacity {
-            0..=1 => (40, 12),
-            2..=11 => (80, 20),
-            _ => (160, 42),
-        };
-        self.layout_plan(Rect::new(0, 0, width, height), self.capacity, &enabled)
-            .panes
+        self.current_plan()
+            .panes_slice()
             .iter()
             .flatten()
             .any(|slot| wanted(&self.widgets()[slot.index]))
@@ -312,7 +399,6 @@ impl ViewState {
     }
 
     fn lock_flight_point(&mut self, point: Point) -> FlightAction {
-        use crossterm::event::KeyCode;
         let result = Snapshot {
             points: vec![point.clone()],
             ..Snapshot::default()
@@ -321,38 +407,50 @@ impl ViewState {
         let lock = self.tracking.entry(id).or_default();
         lock.table = false;
         lock.radar = false;
-        lock.action(Kind::Flights, &result, 0, KeyCode::Right);
+        lock.action(Kind::Flights, &result, 0, crate::keymap::WidgetOp::Item(1));
         self.flight_search = FlightSearch::default();
         FlightAction::Locked(point)
     }
 
-    pub(crate) fn track(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    pub(crate) fn track(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
         let kind = self.widget().kind;
         match kind {
-            Kind::Seismology => self.track_seismic(raw, key),
-            Kind::WeatherRadar => self.track_radar(raw, key),
-            Kind::System => self.track_system(key),
-            Kind::Scope if matches!(key, KeyCode::Left | KeyCode::Right) => {
-                let id = self.widget().id.clone();
-                let mode = self.scope_modes.entry(id).or_default();
-                *mode = mode.step(key == KeyCode::Right);
+            Kind::Seismology => self.track_seismic(raw, op),
+            Kind::WeatherRadar => self.track_radar(raw, op),
+            Kind::System => self.track_system(op),
+            Kind::Scope => {
+                if let crate::keymap::WidgetOp::Tab(delta) = op {
+                    let id = self.widget().id.clone();
+                    let mode = self.scope_modes.entry(id).or_default();
+                    *mode = mode.step(delta >= 0);
+                }
             }
-            Kind::Plasma => self.track_plasma(key),
-            Kind::Starfield => self.track_starfield(key),
-            Kind::Matrix => self.track_matrix(key),
-            Kind::Opsec => self.track_opsec(key),
-            Kind::GlobalThreats => self.track_global_threats(raw, key),
-            Kind::Wireframe => self.track_camera(key),
-            Kind::Satellites | Kind::Flights | Kind::Weather | Kind::Stocks => {
-                self.track_feed(raw, key);
+            Kind::Plasma => self.track_plasma(op),
+            Kind::Starfield => self.track_starfield(op),
+            Kind::Matrix => self.track_matrix(op),
+            Kind::Opsec => self.track_opsec(op),
+            Kind::GlobalThreats => self.track_global_threats(raw, op),
+            Kind::Wireframe => self.track_camera(op),
+            Kind::Flights => self.track_flights(raw, op),
+            Kind::Satellites | Kind::Weather | Kind::Stocks => {
+                self.track_feed(raw, op);
             }
             _ => {}
         }
     }
 
-    fn track_seismic(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode::*;
+    fn track_flights(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        if let crate::keymap::WidgetOp::Tab(delta) = op {
+            let id = self.widget().id.clone();
+            let proj = self.air_projections.entry(id).or_default();
+            *proj = proj.step(delta >= 0);
+            return;
+        }
+        self.track_feed(raw, op);
+    }
+
+    fn track_seismic(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let data = instance_snapshots(self, self.selected, raw);
         let tick = widget_tick(self, self.widget());
         let id = self.widget().id.clone();
@@ -361,9 +459,9 @@ impl ViewState {
         let events = crate::seismology::filtered_events(report, ctrl.view);
         let count = events.len().max(1);
         let current = ctrl.resolved_index(&events, tick);
-        match key {
-            Left | Right | Char('d' | 'D' | 'v' | 'V') => {
-                ctrl.view = if key == Left {
+        match op {
+            Tab(delta) => {
+                ctrl.view = if delta < 0 {
                     ctrl.view.prev()
                 } else {
                     ctrl.view.next()
@@ -371,11 +469,12 @@ impl ViewState {
                 ctrl.cursor = 0;
                 ctrl.pinned_id = None;
             }
-            Char('f' | 'F') => {
-                let next = (current + 1) % count;
+            Item(delta) => {
+                let step = if delta < 0 { count - 1 } else { 1 };
+                let next = (current + step) % count;
                 ctrl.pin_event(&events, next);
             }
-            Char('t' | 'T') => {
+            Tour => {
                 if ctrl.locked {
                     ctrl.locked = false;
                     ctrl.pinned_id = None;
@@ -384,12 +483,13 @@ impl ViewState {
                     ctrl.locked = true;
                 }
             }
-            _ => adjust_zoom(&mut ctrl.zoom_step, key),
+            Zoom(delta) => adjust_zoom(&mut ctrl.zoom_step, delta),
+            _ => {}
         }
     }
 
-    fn track_radar(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode::*;
+    fn track_radar(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let data = instance_snapshots(self, self.selected, raw);
         let cyclones = storms(&data);
         let count = cyclones.len().max(1);
@@ -397,19 +497,19 @@ impl ViewState {
         let id = self.widget().id.clone();
         let ctrl = self.radar_ctrls.entry(id).or_default();
         let current = ctrl.resolved_index(cyclones, tick);
-        match key {
-            Left | Right | Char('f' | 'F') => {
-                let step = if key == Left { count - 1 } else { 1 };
+        match op {
+            Tab(_) => ctrl.view = ctrl.view.next(),
+            Item(delta) => {
+                let step = if delta < 0 { count - 1 } else { 1 };
                 let next = (current + step) % count;
                 ctrl.pin_cyclone(cyclones, next);
                 ctrl.locked = true;
             }
-            Char('d' | 'D') => {
+            View => {
                 ctrl.view = crate::radar_view::RadarView::Cyclone;
                 ctrl.projection = ctrl.projection.step(true);
             }
-            Char('v' | 'V') => ctrl.view = ctrl.view.next(),
-            Char('t' | 'T') => {
+            Tour => {
                 if ctrl.locked {
                     ctrl.locked = false;
                     ctrl.pinned_id = None;
@@ -418,7 +518,8 @@ impl ViewState {
                     ctrl.locked = true;
                 }
             }
-            _ => adjust_zoom(&mut ctrl.zoom_step, key),
+            Zoom(delta) => adjust_zoom(&mut ctrl.zoom_step, delta),
+            _ => {}
         }
     }
 
@@ -500,22 +601,18 @@ impl ViewState {
         }
     }
 
-    fn track_system(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_system(&mut self, op: crate::keymap::WidgetOp) {
         let id = self.widget().id.clone();
-        if matches!(key, KeyCode::Left | KeyCode::Right) {
+        if let crate::keymap::WidgetOp::Tab(delta) = op {
             let page = self.telemetry_pages.entry(id).or_default();
-            *page = page.step(key == KeyCode::Right);
+            *page = page.step(delta >= 0);
             return;
         }
         let page = self.telemetry_pages.get(&id).copied().unwrap_or_default();
-        self.telemetry_ctrls
-            .entry(id)
-            .or_default()
-            .action(page, key);
+        self.telemetry_ctrls.entry(id).or_default().action(page, op);
     }
 
-    fn track_feed(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
+    fn track_feed(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
         let w = self.widget();
         let (id, kind, tick) = (w.id.clone(), w.kind, widget_tick(self, w));
         let data = widget_snapshots(self, w, raw);
@@ -523,33 +620,31 @@ impl ViewState {
             self.tracking
                 .entry(id)
                 .or_default()
-                .action(kind, s, tick, key);
+                .action(kind, s, tick, op);
         }
     }
 
-    fn track_camera(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_camera(&mut self, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
         let cam = self.orbit_cameras.entry(id).or_default();
-        match key {
-            KeyCode::Char('+' | '=') => cam.zoom_step(1),
-            KeyCode::Char('-') => cam.zoom_step(-1),
-            KeyCode::Left => cam.drag(-6, 0),
-            KeyCode::Right => cam.drag(6, 0),
-            KeyCode::Char('t' | 'T') => cam.reset(),
+        match op {
+            Zoom(delta) => cam.zoom_step(delta),
+            Orbit(dx, dy) => cam.drag(dx, dy),
+            Tour => cam.reset(),
             _ => {}
         }
     }
 
-    fn track_plasma(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_plasma(&mut self, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
-        match key {
-            KeyCode::Left | KeyCode::Right => {
+        match op {
+            Tab(delta) => {
                 let mode = self.plasma_modes.entry(id).or_default();
-                *mode = mode.step(key == KeyCode::Right);
+                *mode = mode.step(delta >= 0);
             }
-            KeyCode::Char('t' | 'T') => {
+            Tour => {
                 let salt = self.plasma_salts.entry(id).or_insert(0);
                 *salt = salt.wrapping_add(1);
             }
@@ -557,15 +652,15 @@ impl ViewState {
         }
     }
 
-    fn track_starfield(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_starfield(&mut self, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
-        match key {
-            KeyCode::Left | KeyCode::Right => {
+        match op {
+            Tab(delta) => {
                 let mode = self.starfield_modes.entry(id).or_default();
-                *mode = mode.step(key == KeyCode::Right);
+                *mode = mode.step(delta >= 0);
             }
-            KeyCode::Char('t' | 'T') => {
+            Tour => {
                 let salt = self.starfield_salts.entry(id).or_insert(0);
                 *salt = salt.wrapping_add(1);
             }
@@ -573,15 +668,15 @@ impl ViewState {
         }
     }
 
-    fn track_matrix(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_matrix(&mut self, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
-        match key {
-            KeyCode::Left | KeyCode::Right => {
+        match op {
+            Tab(delta) => {
                 let mode = self.matrix_modes.entry(id).or_default();
-                *mode = mode.step(key == KeyCode::Right);
+                *mode = mode.step(delta >= 0);
             }
-            KeyCode::Char('t' | 'T') => {
+            Tour => {
                 let salt = self.matrix_salts.entry(id).or_insert(0);
                 *salt = salt.wrapping_add(1);
             }
@@ -589,23 +684,20 @@ impl ViewState {
         }
     }
 
-    fn track_opsec(&mut self, key: crossterm::event::KeyCode) {
-        use crossterm::event::KeyCode;
+    fn track_opsec(&mut self, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
         let ctrl = self.opsec_ctrls.entry(id).or_default();
-        match key {
-            KeyCode::Left => ctrl.step_mode(false),
-            KeyCode::Right | KeyCode::Char('v' | 'V') => ctrl.step_mode(true),
-            KeyCode::Char('t' | 'T') => ctrl.shuffle(),
-            KeyCode::Char('f' | 'F') => ctrl.trigger_strike(self.tick),
-            KeyCode::Char('+' | '=') => ctrl.adjust_intensity(1),
-            KeyCode::Char('-') => ctrl.adjust_intensity(-1),
+        match op {
+            Tab(delta) => ctrl.step_mode(delta >= 0),
+            Tour => ctrl.shuffle(),
+            Verb => ctrl.trigger_strike(self.tick),
+            Zoom(delta) => ctrl.adjust_intensity(delta),
             _ => {}
         }
     }
-    fn track_global_threats(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
-        use crate::global_threats::GlobalThreatView;
-        use crossterm::event::KeyCode;
+    fn track_global_threats(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
         let tick = widget_tick(self, self.widget());
         let data = instance_snapshots(self, self.selected, raw);
         let ind = data
@@ -614,23 +706,10 @@ impl ViewState {
             .and_then(|r| r.indicators.as_ref());
         let id = self.widget().id.clone();
         let ctrl = self.global_threat_ctrls.entry(id).or_default();
-        match key {
-            KeyCode::Left => {
-                if ctrl.view == GlobalThreatView::Country {
-                    ctrl.step_country(false);
-                } else {
-                    ctrl.step_view(false);
-                }
-            }
-            KeyCode::Right => {
-                if ctrl.view == GlobalThreatView::Country {
-                    ctrl.step_country(true);
-                } else {
-                    ctrl.step_view(true);
-                }
-            }
-            KeyCode::Char('v' | 'V') => ctrl.step_view(true),
-            KeyCode::Char('t' | 'T') => {
+        match op {
+            Tab(delta) => ctrl.step_view(delta >= 0),
+            Item(delta) => ctrl.step_country(delta >= 0),
+            Tour => {
                 if !ctrl.locked
                     && let Some(ind) = ind
                 {
@@ -640,21 +719,15 @@ impl ViewState {
                     ctrl.toggle_lock();
                 }
             }
-            KeyCode::Char('f' | 'F') => ctrl.reroll_inspect(),
+            Verb => ctrl.reroll_inspect(),
             _ => {}
         }
     }
     pub fn page_start(&self) -> usize {
-        (self.channel_number(self.selected) - 1) / self.capacity * self.capacity
+        self.current_plan().page_start
     }
 }
-fn adjust_zoom(step: &mut i8, key: crossterm::event::KeyCode) {
-    use crossterm::event::KeyCode::Char;
-    let delta = match key {
-        Char('+' | '=') => 1,
-        Char('-') => -1,
-        _ => 0,
-    };
+fn adjust_zoom(step: &mut i8, delta: i8) {
     *step = (*step + delta).clamp(-1, 3);
 }
 
@@ -809,7 +882,7 @@ pub fn draw_with_fx(
             Screen::Help => {
                 desk::draw_into(frame, state, snapshots, hits);
                 remap_skip(frame.buffer_mut(), area, pal);
-                let rect = dialogs::help(frame);
+                let rect = dialogs::help(frame, state);
                 crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
             }
             _ => {
@@ -1449,6 +1522,7 @@ mod tests {
             seed: 1,
             selected: 5,
             secondary: 6,
+            nav: Default::default(),
             paused: false,
             ascii: false,
             reduced_color: false,
@@ -1568,7 +1642,7 @@ mod tests {
     fn sound_inputs_follow_visible_panes() {
         let mut view = state();
         assert!(!view.scope_visible());
-        view.capacity = 12;
+        view.capacity = 16;
         assert!(view.scope_visible());
         view.screen = Screen::Fullscreen;
         assert!(!view.scope_visible());
@@ -1584,9 +1658,10 @@ mod tests {
         view.config.dashboards[0].layout = crate::layout::DeskLayout::Cinema;
         assert!(!view.scope_visible());
         view.config.dashboards[0].layout = crate::layout::DeskLayout::DualScope;
-        view.secondary = 5;
+        // Anchored DualScope pairs: (0,1), (2,3), (4,5); Scope is index 4.
+        view.selected = 0;
         assert!(!view.scope_visible());
-        view.secondary = 4;
+        view.selected = 5;
         assert!(view.scope_visible());
     }
 

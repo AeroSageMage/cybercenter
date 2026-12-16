@@ -1,26 +1,26 @@
 ▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
- ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
- ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
- │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
- │ NETWORK STREAM                         DISK I/O STREAM                     │
- │  RX 1.5 MiB/s                           READ 30.8 MiB/s                    │
- │ RX  ⠁ ⠁ ⡠⠤⠤⢤⡀ ⠁⠁⠁ ⠁ ⠉ ⠁ ⠁⠈⣀⠤⠒⢢⠁⠁⠁ ⠁ ⠉  R   ⠁ ⠁ ⠁⠁⡦⡀⠁ ⠁ ⠁ ⠁⠈⠁ ⢀⡀⠉ ⠁ ⠁⠈⠁ ⠁ ⢀ │
- │     ⠁ ⢀⠔⠁⠅⠅⢐⠑⠤⣀⢤⡀   ⠈⢀⣠⣀⣀⠔⠁ ⢕⠅⠙⣄   ⢀⣀      ⠁    ⡜⠅⠱⡀ ⠁  ⢀ ⠈ ⢠⠃⠹⣄⣀   ⠈  ⢀⠤⠃ │
- │ 0   ⠒⢚⣉⡤⠤⠤⠤⠤⢤⣀⡀⠔⠉⠒⠒⢒⣒⣩⠤⠤⠤⠤⠤⣄⡀⠅⠅⠈⠙⢒⣒⡩⠤  0   ⠶⢖⠒⠒⠚⠁⣀⣠⠽⠶⠶⠶⠶⠥⠵⠶⢖⡁⠄⠕⢈⡨⠷⠶⠶⠶⠶⠶⠯⠤⣀ │
- │     ⠉⠉   ⠈    ⠈⠉⠓⠚⠉⠁⠈    ⠈  ⠈⠉⠒⠒⠉⠁  ⠈      ⠁ ⠉⠒⠒⠊    ⠁    ⠈ ⠙⠢⠴⠋    ⠈    ⠈ │
- │ TX  ⡁ ⡀ ⡀⠈⡀ ⡀ ⡀⠁⡀ ⡀ ⡈ ⡀ ⡀⠈⡀ ⡀ ⡀⠁⡀ ⡀ ⡈  W   ⡁ ⡀ ⡀⠁⡀ ⡀ ⡁ ⡀ ⡀⠈⡀ ⡀ ⡈ ⡀ ⡀⠈⡀ ⡀ ⡈ │
- │ −60s                              now  −60s                            now │
- │                                                                            │
- │ NETWORK INTERFACES                     BLOCK DEVICES              2 drives │
- │ IFACE      ST  LINK     RX/s       TX  DRIVE    READ/s     WRITE/s     IOP │
- │ enp5s0     UP 2500M   1.2 MiB/s   276  nvme0n1  22.1 MiB/s  4.7 MiB/s   17 │
- │ wlan0      UP 866M    199 KiB/s   106  nvme1n1   8.6 MiB/s  992 KiB/s    6 │
- │ wg0        UP 1000M  76.7 KiB/s  42.5  STORAGE MOUNTS            3 volumes │
- │                                        /           201 GiB / 512 GiB (39%) │
- │                                        /home       1.2 TiB / 2.0 TiB (59%) │
+ ┏ ◆ 05 SYSTEM TELEMETRY ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [ESC] ┓
+ ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks        A/D Page · V/T ┃
+ ┃ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h ┃
+ ┃ NETWORK STREAM                         DISK I/O STREAM                     ┃
+ ┃  RX 1.5 MiB/s                           READ 30.8 MiB/s                    ┃
+ ┃ RX  ⠁ ⠁ ⡠⠤⠤⢤⡀ ⠁⠁⠁ ⠁ ⠉ ⠁ ⠁⠈⣀⠤⠒⢢⠁⠁⠁ ⠁ ⠉  R   ⠁ ⠁ ⠁⠁⡦⡀⠁ ⠁ ⠁ ⠁⠈⠁ ⢀⡀⠉ ⠁ ⠁⠈⠁ ⠁ ⢀ ┃
+ ┃     ⠁ ⢀⠔⠁⠅⠅⢐⠑⠤⣀⢤⡀   ⠈⢀⣠⣀⣀⠔⠁ ⢕⠅⠙⣄   ⢀⣀      ⠁    ⡜⠅⠱⡀ ⠁  ⢀ ⠈ ⢠⠃⠹⣄⣀   ⠈  ⢀⠤⠃ ┃
+ ┃ 0   ⠒⢚⣉⡤⠤⠤⠤⠤⢤⣀⡀⠔⠉⠒⠒⢒⣒⣩⠤⠤⠤⠤⠤⣄⡀⠅⠅⠈⠙⢒⣒⡩⠤  0   ⠶⢖⠒⠒⠚⠁⣀⣠⠽⠶⠶⠶⠶⠥⠵⠶⢖⡁⠄⠕⢈⡨⠷⠶⠶⠶⠶⠶⠯⠤⣀ ┃
+ ┃     ⠉⠉   ⠈    ⠈⠉⠓⠚⠉⠁⠈    ⠈  ⠈⠉⠒⠒⠉⠁  ⠈      ⠁ ⠉⠒⠒⠊    ⠁    ⠈ ⠙⠢⠴⠋    ⠈    ⠈ ┃
+ ┃ TX  ⡁ ⡀ ⡀⠈⡀ ⡀ ⡀⠁⡀ ⡀ ⡈ ⡀ ⡀⠈⡀ ⡀ ⡀⠁⡀ ⡀ ⡈  W   ⡁ ⡀ ⡀⠁⡀ ⡀ ⡁ ⡀ ⡀⠈⡀ ⡀ ⡈ ⡀ ⡀⠈⡀ ⡀ ⡈ ┃
+ ┃ −60s                              now  −60s                            now ┃
+ ┃                                                                            ┃
+ ┃ NETWORK INTERFACES                     BLOCK DEVICES              2 drives ┃
+ ┃ IFACE      ST  LINK     RX/s       TX  DRIVE    READ/s     WRITE/s     IOP ┃
+ ┃ enp5s0     UP 2500M   1.2 MiB/s   276  nvme0n1  22.1 MiB/s  4.7 MiB/s   17 ┃
+ ┃ wlan0      UP 866M    199 KiB/s   106  nvme1n1   8.6 MiB/s  992 KiB/s    6 ┃
+ ┃ wg0        UP 1000M  76.7 KiB/s  42.5  STORAGE MOUNTS            3 volumes ┃
+ ┃                                        /           201 GiB / 512 GiB (39%) ┃
+ ┃                                        /home       1.2 TiB / 2.0 TiB (59%) ┃
  ┃                                        /boot       268 MiB / 1.0 GiB (26%) ┃
- ┗━━────────────────────────────────────────────────────────────────────────━━┛
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ────────────────────────────────────────────────────────────────────────────────
- ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
+ ◆ SYSTEM TELEMETRY  A/D Page  W/S Row  V Sort/GPU/Scale  T Flip/Reset    ▸ RUN
 
-Styled buffer FNV: 6ed83c087387f362
+Styled buffer FNV: 27db5b8aae3dc86b

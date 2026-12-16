@@ -3,12 +3,13 @@ use crate::{
     dsp::DspScratch,
     fx::FxEngine,
     input::{MouseAction, MouseState},
-    layout::HitMap,
+    keymap::{self, DeskIntent, Dir, FocusMode, WidgetOp},
+    layout::{DeskLayout, DeskZone, HitMap},
     metrics::{Metrics, moon},
     model::{Mode, Snapshot, now},
     providers::FeedManager,
     scenes::Kind,
-    ui::{FlightAction, Screen, ViewState, draw_with_fx},
+    ui::{DeskNav, FlightAction, Screen, ViewState, draw_with_fx},
 };
 use crossterm::{
     cursor,
@@ -49,6 +50,8 @@ pub struct App {
     path: std::path::PathBuf,
     credentials: crate::credentials::SavedCredentials,
     return_fullscreen: bool,
+    return_focus: FocusMode,
+    quit_armed_at: Option<Instant>,
     demo_sig_cache: Option<(u64, u64, BTreeMap<String, Snapshot>)>,
     flight_lookup_rx: Option<FlightLookupRx>,
     ai_poller: Option<crate::ai_usage::AiUsagePoller>,
@@ -85,11 +88,27 @@ impl App {
         if options.mode == Mode::Demo {
             signals.seed_demo_pulses(1_791_072_000);
         }
+        let start_focus = if config.dashboards[0].layout == DeskLayout::Cinema {
+            FocusMode::Widget
+        } else {
+            FocusMode::Mainframe
+        };
+        let screen_area = ratatui::layout::Rect::new(0, 0, 160, 50);
         let view = ViewState {
             tick: 0,
             seed: options.seed,
             selected: 5,
             secondary: 6,
+            nav: DeskNav {
+                focus: start_focus,
+                zone: DeskZone::Pane(0),
+                hero: Some(5),
+                pins: [None; 5],
+                last_move: None,
+                fullscreen_from: FocusMode::Mainframe,
+                quit_armed: false,
+                screen_area,
+            },
             paused: !config.animation,
             ascii: options.ascii || config.ascii,
             reduced_color: config.reduced_color || std::env::var_os("NO_COLOR").is_some(),
@@ -132,7 +151,7 @@ impl App {
             hits: HitMap::default(),
             started: Instant::now(),
             booted: false,
-            screen_area: ratatui::layout::Rect::new(0, 0, 160, 50),
+            screen_area,
             last_dt_ms: 33,
             elapsed: Duration::ZERO,
             sampled: Duration::from_secs(2),
@@ -143,6 +162,8 @@ impl App {
                 .unwrap_or_else(crate::config::config_path),
             credentials,
             return_fullscreen: false,
+            return_focus: start_focus,
+            quit_armed_at: None,
             demo_sig_cache: None,
             flight_lookup_rx: None,
             ai_poller: None,
@@ -189,6 +210,13 @@ impl App {
             .unwrap_or(u32::MAX)
             .clamp(1, 45);
         let clock_changed = self.advance_clocks(delta);
+        if self
+            .quit_armed_at
+            .is_some_and(|at| at.elapsed() >= Duration::from_millis(1500))
+        {
+            self.disarm_quit();
+            changed = true;
+        }
         changed |= self.poll_ai_usage();
         self.sync_settings_errors();
         if self.should_step_signals(listen, changed || clock_changed) {
@@ -384,6 +412,7 @@ impl App {
         if self.view.config.rotation.enabled
             && !self.view.flight_search.active
             && matches!(self.view.screen, Screen::Dashboard)
+            && self.view.nav.focus == FocusMode::Mainframe
         {
             self.rotation_elapsed += delta;
             if self.rotation_elapsed >= Duration::from_secs(self.view.config.rotation.seconds) {
@@ -489,6 +518,8 @@ impl App {
     pub fn resize(&mut self, width: u16, height: u16) {
         self.view.capacity = crate::ui::capacity(width, height);
         self.screen_area = ratatui::layout::Rect::new(0, 0, width, height);
+        self.view.nav.screen_area = self.screen_area;
+        self.view.normalize_selection();
         self.hits.clear();
         self.mouse.reset();
         self.dirty = true;
@@ -523,13 +554,12 @@ impl App {
         if key.kind == KeyEventKind::Release {
             return false;
         }
-        if key.modifiers.contains(event::KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('c' | 'C'))
-        {
+        if keymap::is_instant_quit(key) {
             return true;
         }
         self.dirty = true;
         if self.view.flight_search.active {
+            self.disarm_quit();
             if key.modifiers.contains(event::KeyModifiers::CONTROL) {
                 return false;
             }
@@ -542,21 +572,48 @@ impl App {
         }
         match self.view.screen {
             Screen::Picker { .. } | Screen::Commands { .. } => {
-                self.search_key(key.code);
-                false
+                self.disarm_quit();
+                self.search_key(key.code)
             }
             Screen::Settings(_) => {
+                self.disarm_quit();
                 self.settings_key(key);
                 false
             }
-            _ if key.modifiers.contains(event::KeyModifiers::CONTROL)
-                && key.code == KeyCode::Char('k') =>
-            {
-                self.open_commands();
+            Screen::Inspector | Screen::Help => {
+                self.disarm_quit();
+                self.overlay_key(key);
                 false
             }
-            _ => self.control(key.code),
+            Screen::Dashboard | Screen::Fullscreen => self.handle_desk_key(key),
         }
+    }
+    fn overlay_key(&mut self, key: KeyEvent) {
+        let close = matches!(
+            (&self.view.screen, key.code),
+            (_, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('e' | 'E'))
+                | (Screen::Help, KeyCode::Char('z' | 'Z' | '?'))
+                | (Screen::Inspector, KeyCode::Char('x' | 'X'))
+        );
+        if close {
+            self.return_screen();
+        }
+    }
+    fn disarm_quit(&mut self) {
+        self.quit_armed_at = None;
+        self.view.nav.quit_armed = false;
+    }
+    fn arm_or_quit(&mut self) -> bool {
+        if self
+            .quit_armed_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(1500))
+        {
+            self.disarm_quit();
+            return true;
+        }
+        self.quit_armed_at = Some(Instant::now());
+        self.view.nav.quit_armed = true;
+        false
     }
     pub fn paste(&mut self, text: &str) {
         self.dirty = true;
@@ -581,20 +638,6 @@ impl App {
                 .config
                 .is_channel_disabled(self.view.widget().kind)
     }
-    fn fire_action(&mut self, key: KeyCode) {
-        match self.view.widget().kind {
-            Kind::Flights => self.open_flight_search(),
-            _ if key == KeyCode::Char('/') => {}
-            Kind::Opsec => {
-                self.view.track(&self.snapshots, key);
-                self.fx.trigger_pulse(self.screen_area, false);
-            }
-            Kind::GlobalThreats | Kind::Seismology | Kind::WeatherRadar => {
-                self.view.track(&self.snapshots, key)
-            }
-            _ => {}
-        }
-    }
     fn open_flight_search(&mut self) {
         if self.screen_tracks() && self.view.widget().kind == Kind::Flights {
             self.view.flight_search = crate::ui::FlightSearch {
@@ -604,161 +647,327 @@ impl App {
             self.mouse.reset();
         }
     }
-    fn system_scroll(&self) -> bool {
-        matches!(self.view.screen, Screen::Fullscreen)
-            && self.view.widget().kind == Kind::System
-            && self.view.telemetry_pages.get(&self.view.widget().id)
-                == Some(&crate::telemetry::Page::Tasks)
+    fn handle_desk_key(&mut self, key: KeyEvent) -> bool {
+        let fullscreen = matches!(self.view.screen, Screen::Fullscreen);
+        let focus = if self.view.capacity <= 1 {
+            FocusMode::Widget
+        } else {
+            self.view.nav.focus
+        };
+        let kind = self.view.widget().kind;
+        let intent = keymap::resolve_desk(key, focus, fullscreen, kind);
+        if intent == DeskIntent::QuitTap {
+            return self.arm_or_quit();
+        }
+        let was_armed = self.quit_armed_at.is_some();
+        self.disarm_quit();
+        if was_armed && intent == DeskIntent::Back {
+            return false;
+        }
+        self.apply_desk_intent(intent)
     }
-    fn control(&mut self, key: KeyCode) -> bool {
-        match key {
-            KeyCode::Char('q' | 'Q') => return true,
-            KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Char('v' | 'V' | '+' | '=' | '-' | 't' | 'T')
-                if self.screen_tracks() =>
-            {
-                self.view.track(&self.snapshots, key)
+    fn apply_desk_intent(&mut self, intent: DeskIntent) -> bool {
+        match intent {
+            DeskIntent::None => {}
+            DeskIntent::InstantQuit => return true,
+            DeskIntent::QuitTap => return self.arm_or_quit(),
+            DeskIntent::OpenCommands => self.open_commands(),
+            DeskIntent::OpenConfig => self.open_settings(true),
+            DeskIntent::ReplaceWidget => self.open_picker(),
+            DeskIntent::OpenInspector if self.screen_tracks() => {
+                self.open_overlay(Screen::Inspector)
             }
-            KeyCode::Char('f' | 'F' | '/') if self.screen_tracks() => {
-                self.fire_action(key);
-            }
-            KeyCode::Up | KeyCode::Down if self.system_scroll() => {
-                self.view.track(&self.snapshots, key)
-            }
-            KeyCode::Tab | KeyCode::Down => self.select_widget(1),
-            KeyCode::BackTab | KeyCode::Up => self.select_widget(-1),
-            KeyCode::PageDown => self.page(1),
-            KeyCode::PageUp => self.page(-1),
-            KeyCode::Enter => {
-                self.view.screen = if matches!(self.view.screen, Screen::Fullscreen) {
-                    Screen::Dashboard
-                } else {
-                    Screen::Fullscreen
-                };
-                self.fx.trigger_focus(self.screen_area, self.view.palette());
-            }
-            KeyCode::Esc if matches!(self.view.screen, Screen::Inspector | Screen::Help) => {
-                self.return_screen()
-            }
-            KeyCode::Esc => self.view.screen = Screen::Dashboard,
-            KeyCode::F(index) => self.select_dashboard(index.saturating_sub(1) as usize),
-            KeyCode::Char(c) => self.character(c.to_ascii_lowercase()),
-            _ => {}
+            DeskIntent::OpenHelp => self.open_overlay(Screen::Help),
+            DeskIntent::CycleTheme => self.cycle_theme(),
+            DeskIntent::CycleLayout => self.cycle_layout(),
+            DeskIntent::ToggleRotation => self.toggle_rotation(),
+            DeskIntent::TogglePause => self.toggle_pause(),
+            DeskIntent::StepChannel(dir) => self.step_channel(dir),
+            DeskIntent::StepPage(dir) => self.page(dir),
+            DeskIntent::JumpChannel(pos) => self.jump_channel(pos),
+            DeskIntent::SelectDashboard(idx) => self.select_dashboard(idx),
+            DeskIntent::StepDashboard(dir) => self.step_dashboard(dir),
+            DeskIntent::Engage => self.engage(),
+            DeskIntent::Back => self.back(),
+            DeskIntent::MoveHighlight(dir) => self.move_highlight(dir),
+            DeskIntent::ReorderSlot(dir) => self.reorder_slot(dir),
+            DeskIntent::Widget(op) if self.screen_tracks() => self.apply_widget_op(op),
+            DeskIntent::OpenInspector | DeskIntent::Widget(_) => {}
         }
         false
     }
-    fn select_widget(&mut self, direction: isize) {
-        if self.view.capacity == 1 {
-            self.page(direction);
+    fn open_picker(&mut self) {
+        self.open_overlay(Screen::Picker {
+            query: String::new(),
+            cursor: 0,
+        });
+    }
+    fn toggle_rotation(&mut self) {
+        self.view.config.rotation.enabled = !self.view.config.rotation.enabled;
+        self.rotation_elapsed = Duration::ZERO;
+        self.persist();
+    }
+    fn toggle_pause(&mut self) {
+        self.view.paused = !self.view.paused;
+        self.view.config.animation = !self.view.paused;
+    }
+    fn step_dashboard(&mut self, dir: isize) {
+        let len = self.view.config.dashboards.len();
+        if len > 0 {
+            let next = (self.view.dashboard as isize + dir).rem_euclid(len as isize) as usize;
+            self.select_dashboard(next);
+        }
+    }
+    fn engage(&mut self) {
+        if matches!(self.view.screen, Screen::Fullscreen) {
+            self.view.screen = Screen::Dashboard;
+            self.view.nav.focus = self.view.nav.fullscreen_from;
+            self.fx.trigger_focus(self.screen_area, self.view.palette());
             return;
         }
-        let enabled = self.view.enabled_widget_indices();
-        let Some(pos) = enabled.iter().position(|&i| i == self.view.selected) else {
-            self.view.normalize_selection();
+        if self.view.nav.focus == FocusMode::Mainframe {
+            if self.view.layout() == DeskLayout::ControlDesk && self.view.nav.zone == DeskZone::Rail
+            {
+                self.view.nav.zone = DeskZone::Pane(0);
+                self.view.selected = self.view.desk_hero();
+            }
+            if self.view.widget().kind.is_interactive() {
+                self.view.nav.focus = FocusMode::Widget;
+            } else {
+                self.view.nav.fullscreen_from = FocusMode::Mainframe;
+                self.view.screen = Screen::Fullscreen;
+                self.fx.trigger_focus(self.screen_area, self.view.palette());
+            }
+            return;
+        }
+        self.view.nav.fullscreen_from = FocusMode::Widget;
+        self.view.screen = Screen::Fullscreen;
+        self.fx.trigger_focus(self.screen_area, self.view.palette());
+    }
+    fn back(&mut self) {
+        if matches!(self.view.screen, Screen::Fullscreen) {
+            self.view.screen = Screen::Dashboard;
+            self.view.nav.focus = self.view.nav.fullscreen_from;
+            self.fx.trigger_focus(self.screen_area, self.view.palette());
+            return;
+        }
+        if self.view.nav.focus == FocusMode::Widget {
+            self.view.nav.focus = FocusMode::Mainframe;
+            self.view.nav.last_move = None;
+        }
+    }
+    fn apply_widget_op(&mut self, op: WidgetOp) {
+        let kind = self.view.widget().kind;
+        match (kind, op) {
+            (Kind::Flights, WidgetOp::Verb) => self.open_flight_search(),
+            (Kind::Opsec, WidgetOp::Verb) => {
+                self.view.track(&self.snapshots, op);
+                self.fx.trigger_pulse(self.screen_area, false);
+            }
+            (Kind::Wireframe, WidgetOp::View) => self.cycle_wireframe_mesh(),
+            _ => self.view.track(&self.snapshots, op),
+        }
+    }
+    fn set_desk_hero(&mut self, next_hero: usize) {
+        let old_hero = self.view.desk_hero();
+        if old_hero != next_hero {
+            for pin in &mut self.view.nav.pins {
+                if *pin == Some(next_hero) {
+                    *pin = Some(old_hero);
+                }
+            }
+        }
+        self.view.nav.hero = Some(next_hero);
+        self.view.selected = next_hero;
+        self.view.normalize_selection();
+    }
+    fn move_highlight(&mut self, dir: Dir) {
+        let plan = self.view.current_plan();
+        if self.view.layout() == DeskLayout::ControlDesk
+            && plan.rail.is_some()
+            && self.view.nav.zone == DeskZone::Rail
+        {
+            self.move_in_rail(dir, &plan);
+            return;
+        }
+        let from = plan
+            .slot_for_widget(self.view.selected)
+            .map_or(self.view.nav.zone, DeskZone::Pane);
+        let Some(next) = crate::layout::neighbor(&plan, from, dir, self.view.nav.last_move) else {
             return;
         };
-        let start = self.view.page_start();
-        let count = self.view.capacity.min(enabled.len() - start);
-        let offset = ((pos - start) as isize + direction).rem_euclid(count as isize);
-        self.view.selected = enabled[start + offset as usize];
+        self.view.nav.last_move = Some((dir, from));
+        self.view.nav.zone = next;
+        match next {
+            DeskZone::Rail => self.view.selected = self.view.desk_hero(),
+            DeskZone::Pane(slot) => {
+                if let Some(p) = plan.panes_slice().get(slot).and_then(|s| *s) {
+                    self.view.selected = p.index;
+                }
+            }
+        }
+    }
+    fn move_in_rail(&mut self, dir: Dir, plan: &crate::layout::LayoutPlan) {
+        match dir {
+            Dir::Up | Dir::Down => {
+                let enabled = self.view.enabled_widget_indices();
+                let end = (plan.page_start + plan.page_len).min(enabled.len());
+                let page = &enabled[plan.page_start..end];
+                if page.is_empty() {
+                    return;
+                }
+                let cur = page
+                    .iter()
+                    .position(|&i| i == self.view.desk_hero())
+                    .unwrap_or(0);
+                let step = if dir == Dir::Down { 1isize } else { -1 };
+                let next_pos = (cur as isize + step).rem_euclid(page.len() as isize) as usize;
+                self.set_desk_hero(page[next_pos]);
+                self.view.nav.last_move = None;
+            }
+            Dir::Right => {
+                if let Some(p) = plan.panes_slice().first().and_then(|s| *s) {
+                    self.view.nav.last_move = Some((Dir::Right, DeskZone::Rail));
+                    self.view.nav.zone = DeskZone::Pane(0);
+                    self.view.selected = p.index;
+                }
+            }
+            Dir::Left => {}
+        }
+    }
+    fn reorder_slot(&mut self, dir: Dir) {
+        let plan = self.view.current_plan();
+        if self.view.layout() == DeskLayout::ControlDesk
+            && plan.rail.is_some()
+            && self.view.nav.zone == DeskZone::Rail
+        {
+            self.reorder_rail_slot(dir);
+            return;
+        }
+        let from = plan
+            .slot_for_widget(self.view.selected)
+            .map_or(self.view.nav.zone, DeskZone::Pane);
+        let Some(DeskZone::Pane(other_slot)) = crate::layout::neighbor(&plan, from, dir, None)
+        else {
+            return;
+        };
+        let Some(other_pane) = plan.panes_slice().get(other_slot).and_then(|s| *s) else {
+            return;
+        };
+        let a = self.view.selected;
+        let b = other_pane.index;
+        if a == b {
+            return;
+        }
+        let mut candidate = self.view.config.clone();
+        candidate.dashboards[self.view.dashboard].widgets.swap(a, b);
+        if self.save_candidate(candidate) {
+            self.swap_nav_refs(a, b);
+            self.view.selected = b;
+            self.view.nav.zone = DeskZone::Pane(other_slot);
+            self.view.nav.last_move = None;
+            self.configure_feeds();
+        }
+    }
+    fn reorder_rail_slot(&mut self, dir: Dir) {
+        let delta = match dir {
+            Dir::Up => -1isize,
+            Dir::Down => 1isize,
+            _ => return,
+        };
+        let enabled = self.view.enabled_widget_indices();
+        let Some(pos) = enabled.iter().position(|&i| i == self.view.selected) else {
+            return;
+        };
+        let next_pos = pos as isize + delta;
+        if next_pos < 0 || next_pos as usize >= enabled.len() {
+            return;
+        }
+        let a = enabled[pos];
+        let b = enabled[next_pos as usize];
+        let mut candidate = self.view.config.clone();
+        candidate.dashboards[self.view.dashboard].widgets.swap(a, b);
+        if self.save_candidate(candidate) {
+            self.swap_nav_refs(a, b);
+            self.view.selected = b;
+            self.view.nav.hero = Some(b);
+            self.configure_feeds();
+        }
+    }
+    fn swap_nav_refs(&mut self, a: usize, b: usize) {
+        if self.view.nav.hero == Some(a) {
+            self.view.nav.hero = Some(b);
+        } else if self.view.nav.hero == Some(b) {
+            self.view.nav.hero = Some(a);
+        }
+        for pin in &mut self.view.nav.pins {
+            if *pin == Some(a) {
+                *pin = Some(b);
+            } else if *pin == Some(b) {
+                *pin = Some(a);
+            }
+        }
+    }
+    fn step_channel(&mut self, direction: isize) {
+        let enabled = self.view.enabled_widget_indices();
+        if enabled.is_empty() {
+            return;
+        }
+        let cur = enabled
+            .iter()
+            .position(|&i| i == self.view.selected)
+            .unwrap_or(0);
+        let next = enabled[(cur as isize + direction).rem_euclid(enabled.len() as isize) as usize];
+        self.select_channel_preserving_depth(next);
+    }
+    fn jump_channel(&mut self, pos: usize) {
+        if let Some(&index) = self.view.enabled_widget_indices().get(pos) {
+            self.select_channel_preserving_depth(index);
+        }
+    }
+    fn select_channel_preserving_depth(&mut self, next: usize) {
+        self.view.nav.last_move = None;
+        if self.view.layout() == DeskLayout::ControlDesk {
+            self.set_desk_hero(next);
+            if self.view.nav.zone != DeskZone::Rail {
+                self.view.nav.zone = DeskZone::Pane(0);
+            }
+        } else {
+            self.view.selected = next;
+            self.view.nav.hero = Some(next);
+            let plan = self.view.current_plan();
+            if let Some(slot) = plan.slot_for_widget(next) {
+                self.view.nav.zone = DeskZone::Pane(slot);
+            }
+        }
+        if self.view.nav.focus == FocusMode::Widget
+            && !matches!(self.view.screen, Screen::Fullscreen)
+            && !self.view.widget().kind.is_interactive()
+        {
+            self.view.nav.focus = FocusMode::Mainframe;
+        }
     }
     fn page(&mut self, direction: isize) {
         let enabled = self.view.enabled_widget_indices();
-        let Some(pos) = enabled.iter().position(|&i| i == self.view.selected) else {
-            self.view.normalize_selection();
+        if enabled.is_empty() {
             return;
+        }
+        let body = self.view.effective_body();
+        let size = crate::layout::page_size(self.view.layout(), body, self.view.capacity).max(1);
+        let anchor = if self.view.layout() == DeskLayout::ControlDesk {
+            self.view.desk_hero()
+        } else {
+            self.view.selected
         };
-        let size = self.view.capacity;
+        let pos = enabled.iter().position(|&i| i == anchor).unwrap_or(0);
         let pages = enabled.len().div_ceil(size);
-        let page = (pos as isize / size as isize + direction).rem_euclid(pages as isize);
-        self.view.selected = enabled[(page as usize * size + pos % size).min(enabled.len() - 1)];
-    }
-    fn character(&mut self, c: char) {
-        if let Some(digit) = c.to_digit(10) {
-            let pos = (digit as usize + 9) % 10;
-            if let Some(&index) = self.view.enabled_widget_indices().get(pos) {
-                self.view.selected = index;
-                self.view.screen = Screen::Fullscreen;
-            }
-            return;
+        let next_page = (pos as isize / size as isize + direction).rem_euclid(pages as isize);
+        let next_pos = (next_page as usize * size + pos % size).min(enabled.len() - 1);
+        let next = enabled[next_pos];
+        if self.view.layout() == DeskLayout::ControlDesk {
+            self.view.nav.pins = [None; 5];
         }
-        if self.navigation_character(c) || self.observatory_character(c) {
-            return;
-        }
-        match c {
-            ' ' => {
-                self.view.paused = !self.view.paused;
-                self.view.config.animation = !self.view.paused;
-            }
-            'a' if self.screen_tracks() => self.open_overlay(Screen::Inspector),
-            'z' | '?' => self.open_overlay(Screen::Help),
-            '~' | '`' => self.open_commands(),
-            'd' if self.screen_tracks() => self.cycle_mesh(),
-            'c' => {
-                self.view.reduced_color = !self.view.reduced_color;
-                self.view.config.reduced_color = self.view.reduced_color;
-            }
-            _ => {}
-        }
-    }
-    fn navigation_character(&mut self, c: char) -> bool {
-        match c {
-            'l' => {
-                self.view.config.rotation.enabled = !self.view.config.rotation.enabled;
-                self.rotation_elapsed = Duration::ZERO;
-                self.persist();
-            }
-            ']' => {
-                self.select_dashboard((self.view.dashboard + 1) % self.view.config.dashboards.len())
-            }
-            '[' => self.select_dashboard(
-                (self.view.dashboard + self.view.config.dashboards.len() - 1)
-                    % self.view.config.dashboards.len(),
-            ),
-            'r' => {
-                self.open_overlay(Screen::Picker {
-                    query: String::new(),
-                    cursor: 0,
-                });
-            }
-            's' | 'g' => self.open_settings(c == 's'),
-            _ => return false,
-        }
-        true
-    }
-    fn observatory_character(&mut self, c: char) -> bool {
-        match c {
-            'e' => self.cycle_theme(),
-            'w' => self.cycle_layout(),
-            'x' => {
-                self.view.config.crt_scanlines = !self.view.config.crt_scanlines;
-                self.persist();
-            }
-            'b' => {
-                self.view.config.audio_reactive = !self.view.config.audio_reactive;
-                self.persist();
-            }
-            'u' => self.toggle_ai_usage(),
-            'h' | 'j' | 'k'
-                if self.screen_tracks()
-                    && self.view.widget().kind == crate::scenes::Kind::Wireframe =>
-            {
-                self.orbit_key(c);
-            }
-            _ => return false,
-        }
-        true
-    }
-    fn orbit_key(&mut self, c: char) {
-        let id = self.view.widget().id.clone();
-        let cam = self.view.orbit_cameras.entry(id).or_default();
-        match c {
-            'h' => cam.drag(-6, 0),
-            'j' => cam.drag(0, 6),
-            'k' => cam.drag(0, -6),
-            _ => {}
-        }
+        self.select_channel_preserving_depth(next);
     }
     fn toggle_ai_usage(&mut self) {
         self.view.config.top_bar.ai_usage = !self.view.config.top_bar.ai_usage;
@@ -775,6 +984,12 @@ impl App {
             settings.show_top_bar();
         }
     }
+    fn open_visible_widgets_settings(&mut self) {
+        self.open_settings(false);
+        if let Screen::Settings(settings) = &mut self.view.screen {
+            settings.show_slots();
+        }
+    }
     fn cycle_theme(&mut self) {
         self.view.config.theme = self.view.config.theme.next();
         self.persist();
@@ -787,10 +1002,20 @@ impl App {
             .layout
             .next();
         self.view.config.dashboards[self.view.dashboard].layout = next;
+        self.view.nav.hero = Some(self.view.selected);
+        self.view.nav.zone = DeskZone::Pane(0);
+        self.view.nav.last_move = None;
+        self.view.nav.focus = if next == DeskLayout::Cinema {
+            FocusMode::Widget
+        } else {
+            FocusMode::Mainframe
+        };
+        self.view.normalize_selection();
         self.persist();
         self.trigger_switch_fx();
     }
     pub fn mouse_event(&mut self, event: MouseEvent) {
+        self.disarm_quit();
         if self.view.flight_search.active || !self.screen_tracks() {
             return;
         }
@@ -798,6 +1023,10 @@ impl App {
         let action = self.mouse.handle(event, &self.hits, now_ms);
         self.dirty |= action != MouseAction::None;
         self.apply_mouse_action_at(action, event.column, event.row);
+    }
+    #[cfg(test)]
+    fn control(&mut self, code: KeyCode) -> bool {
+        self.key(KeyEvent::new(code, event::KeyModifiers::NONE))
     }
     #[cfg(test)]
     fn apply_mouse_action(&mut self, action: MouseAction) {
@@ -812,19 +1041,9 @@ impl App {
             return;
         }
         match action {
-            MouseAction::FocusPane(index) => {
-                if index == self.view.selected {
-                    if let Some(inner) = self.hits.focused_inner {
-                        self.view.pick_map_item(&self.snapshots, inner, col, row);
-                    }
-                } else {
-                    self.focus_pane(index);
-                }
-            }
-            MouseAction::ToggleFullscreen(index) => {
-                self.focus_pane(index);
-                self.control(KeyCode::Enter);
-            }
+            MouseAction::FocusPane(index) => self.click_pane(index, col, row),
+            MouseAction::FocusRail(index) => self.click_rail(index),
+            MouseAction::ToggleFullscreen(index) => self.double_click_pane(index),
             MouseAction::CycleLayout => self.cycle_layout(),
             MouseAction::CycleTheme => self.cycle_theme(),
             MouseAction::SelectScopeTab(tab) => {
@@ -886,7 +1105,7 @@ impl App {
                 ctrl.projection = crate::map_proj::AirProjection::from_index(tab);
             }
             MouseAction::OpenFlightSearch => self.open_flight_search(),
-            MouseAction::ToggleTour => self.view.track(&self.snapshots, KeyCode::Char('t')),
+            MouseAction::ToggleTour => self.view.track(&self.snapshots, WidgetOp::Tour),
             MouseAction::SelectTrackItem(idx) => {
                 self.view.select_track_item(&self.snapshots, idx);
             }
@@ -904,58 +1123,80 @@ impl App {
                     .trigger_strike(self.view.tick);
                 self.fx.trigger_pulse(self.screen_area, false);
             }
-            MouseAction::ScrollChannel(delta) => self.select_widget(if delta > 0 { -1 } else { 1 }),
+            MouseAction::ScrollChannel(delta) => self.step_channel(if delta > 0 { -1 } else { 1 }),
             MouseAction::ScrollPane { index, delta } => self.scroll_pane(index, delta),
             MouseAction::DragPane { index, dx, dy } => self.drag_pane(index, dx, dy),
             MouseAction::None | MouseAction::EndDrag => {}
         }
     }
+    fn click_pane(&mut self, index: usize, col: u16, row: u16) {
+        let already_active = index == self.view.selected && self.view.is_widget_active();
+        if already_active {
+            if let Some(inner) = self.hits.focused_inner {
+                self.view.pick_map_item(&self.snapshots, inner, col, row);
+            }
+            return;
+        }
+        self.focus_pane(index);
+        if self.view.widget().kind.is_interactive() {
+            self.view.nav.focus = FocusMode::Widget;
+        }
+    }
+    fn click_rail(&mut self, index: usize) {
+        if !self.view.enabled_widget_indices().contains(&index) {
+            return;
+        }
+        self.set_desk_hero(index);
+        self.view.nav.zone = DeskZone::Rail;
+        self.view.nav.focus = FocusMode::Mainframe;
+        self.view.nav.last_move = None;
+    }
+    fn double_click_pane(&mut self, index: usize) {
+        self.focus_pane(index);
+        if matches!(self.view.screen, Screen::Fullscreen) {
+            self.back();
+        } else {
+            self.view.nav.fullscreen_from = self.view.nav.focus;
+            self.view.screen = Screen::Fullscreen;
+            self.fx.trigger_focus(self.screen_area, self.view.palette());
+        }
+    }
     fn focus_pane(&mut self, index: usize) {
-        if self.view.enabled_widget_indices().contains(&index) && index != self.view.selected {
+        if !self.view.enabled_widget_indices().contains(&index) {
+            return;
+        }
+        if index != self.view.selected {
             self.view.secondary = self.view.selected;
             self.view.selected = index;
         }
+        let plan = self.view.current_plan();
+        if let Some(slot) = plan.slot_for_widget(index) {
+            self.view.nav.zone = DeskZone::Pane(slot);
+        } else if self.view.layout() == DeskLayout::ControlDesk {
+            self.set_desk_hero(index);
+            self.view.nav.zone = DeskZone::Pane(0);
+        }
+        self.view.nav.last_move = None;
     }
     fn scroll_pane(&mut self, index: usize, delta: i8) {
-        self.focus_pane(index);
-        let key = if delta > 0 {
-            KeyCode::Char('+')
-        } else {
-            KeyCode::Char('-')
-        };
-        let kind = self.view.widget().kind;
-        if matches!(
-            kind,
-            crate::scenes::Kind::Wireframe
-                | crate::scenes::Kind::Satellites
-                | crate::scenes::Kind::Flights
-                | Kind::Seismology
-                | Kind::WeatherRadar
-        ) {
-            self.view.track(&self.snapshots, key);
-        } else if kind == crate::scenes::Kind::System
-            && matches!(self.view.screen, Screen::Fullscreen)
-            && self.view.task_table_visible()
-        {
-            let dir = if delta > 0 {
-                KeyCode::Up
-            } else {
-                KeyCode::Down
-            };
-            self.view.track(&self.snapshots, dir);
-        } else {
-            let dir = if delta > 0 {
-                KeyCode::Left
-            } else {
-                KeyCode::Right
-            };
-            self.view.track(&self.snapshots, dir);
+        if index != self.view.selected || !self.view.is_widget_active() {
+            self.focus_pane(index);
+            return;
         }
+        let op = scroll_widget_op(
+            self.view.widget().kind,
+            self.view.task_table_visible(),
+            delta,
+        );
+        self.apply_widget_op(op);
     }
     fn drag_pane(&mut self, index: usize, dx: i16, dy: i16) {
         self.focus_pane(index);
+        if self.view.widget().kind.is_interactive() {
+            self.view.nav.focus = FocusMode::Widget;
+        }
         let kind = self.view.widget().kind;
-        let can_orbit = kind == crate::scenes::Kind::Wireframe
+        let can_orbit = kind == Kind::Wireframe
             || kind == Kind::Seismology
             || (kind == Kind::WeatherRadar
                 && self
@@ -977,11 +1218,18 @@ impl App {
         } else {
             Screen::Dashboard
         };
+        self.view.nav.focus = self.return_focus;
     }
     fn open_overlay(&mut self, screen: Screen) {
         match self.view.screen {
-            Screen::Dashboard => self.return_fullscreen = false,
-            Screen::Fullscreen => self.return_fullscreen = true,
+            Screen::Dashboard => {
+                self.return_fullscreen = false;
+                self.return_focus = self.view.nav.focus;
+            }
+            Screen::Fullscreen => {
+                self.return_fullscreen = true;
+                self.return_focus = self.view.nav.focus;
+            }
             _ => {}
         }
         self.view.screen = screen;
@@ -992,37 +1240,32 @@ impl App {
             cursor: 0,
         });
     }
-    fn search_key(&mut self, code: KeyCode) {
-        if let Screen::Commands { query, .. } = &self.view.screen {
-            if matches!(code, KeyCode::Tab | KeyCode::BackTab)
-                || (query.is_empty() && code == KeyCode::Char('2'))
-            {
-                self.open_settings(false);
-                return;
-            }
-            if query.is_empty() && code == KeyCode::Char('1') {
-                return;
-            }
+    fn search_key(&mut self, code: KeyCode) -> bool {
+        if matches!(self.view.screen, Screen::Commands { .. })
+            && matches!(code, KeyCode::Tab | KeyCode::BackTab)
+        {
+            self.open_settings(false);
+            return false;
         }
-        self.search_input(code);
+        self.search_input(code)
     }
-    fn search_input(&mut self, code: KeyCode) {
+    fn search_input(&mut self, code: KeyCode) -> bool {
         let count = match &self.view.screen {
             Screen::Commands { query, .. } => crate::commands::items(&self.view, query).len(),
             Screen::Picker { query, .. } => crate::ui::picker_items(query).len(),
-            _ => return,
+            _ => return false,
         };
         let (query, cursor) = match &mut self.view.screen {
             Screen::Commands { query, cursor } | Screen::Picker { query, cursor } => {
                 (query, cursor)
             }
-            _ => return,
+            _ => return false,
         };
         match code {
             KeyCode::Esc => self.return_screen(),
             KeyCode::Up | KeyCode::BackTab => *cursor = cursor.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => *cursor = (*cursor + 1).min(count.saturating_sub(1)),
-            KeyCode::Enter => self.accept_search(),
+            KeyCode::Enter => return self.accept_search(),
             KeyCode::Backspace => {
                 query.pop();
                 *cursor = 0;
@@ -1033,91 +1276,66 @@ impl App {
             }
             _ => {}
         }
+        false
     }
-    fn accept_search(&mut self) {
+    fn accept_search(&mut self) -> bool {
         match &self.view.screen {
             Screen::Picker { query, cursor } => {
                 if let Some(kind) = crate::ui::picker_items(query).get(*cursor) {
                     self.replace(*kind);
                 }
+                false
             }
             Screen::Commands { query, cursor } => {
                 if let Some(command) = crate::commands::items(&self.view, query).get(*cursor) {
                     let target = command.target;
                     self.return_screen();
-                    self.run_command(target);
+                    self.run_command(target)
+                } else {
+                    false
                 }
             }
-            _ => {}
+            _ => false,
         }
     }
-    fn run_command(&mut self, target: crate::commands::Target) {
+    fn run_command(&mut self, target: crate::commands::Target) -> bool {
+        use crate::commands::Target;
         match target {
-            crate::commands::Target::Key(key) => {
-                self.control(key);
+            Target::Key(key) => {
+                let ev = KeyEvent::new(key, event::KeyModifiers::NONE);
+                return self.handle_desk_key(ev);
             }
-            crate::commands::Target::Channel(index) => self.view.selected = index,
-            crate::commands::Target::ToggleAscii => {
+            Target::Widget(op) => {
+                if self.screen_tracks() {
+                    self.apply_widget_op(op);
+                }
+            }
+            Target::Channel(index) => self.select_channel_preserving_depth(index),
+            Target::ToggleAscii => {
                 self.view.ascii = !self.view.ascii;
                 self.view.config.ascii = self.view.ascii;
             }
-            crate::commands::Target::CycleTopBarStyle => self.cycle_top_bar_style(),
-            crate::commands::Target::OpenTopBarSettings => self.open_top_bar_settings(),
+            Target::ToggleReducedColor => {
+                self.view.reduced_color = !self.view.reduced_color;
+                self.view.config.reduced_color = self.view.reduced_color;
+            }
+            Target::ToggleCrt => {
+                self.view.config.crt_scanlines = !self.view.config.crt_scanlines;
+                self.persist();
+            }
+            Target::ToggleReactive => {
+                self.view.config.audio_reactive = !self.view.config.audio_reactive;
+                self.persist();
+            }
+            Target::ToggleUsageHud => self.toggle_ai_usage(),
+            Target::CycleTopBarStyle => self.cycle_top_bar_style(),
+            Target::OpenTopBarSettings => self.open_top_bar_settings(),
+            Target::OpenVisibleWidgets => self.open_visible_widgets_settings(),
+            Target::Quit => return true,
         }
+        false
     }
-    fn cycle_mesh(&mut self) {
-        let kind = self.view.widget().kind;
-        let id = self.view.widget().id.clone();
-        match kind {
-            crate::scenes::Kind::Plasma => {
-                let mode = self.view.plasma_modes.entry(id).or_default();
-                *mode = mode.step(true);
-                return;
-            }
-            crate::scenes::Kind::Starfield => {
-                let mode = self.view.starfield_modes.entry(id).or_default();
-                *mode = mode.step(true);
-                return;
-            }
-            crate::scenes::Kind::Matrix => {
-                let mode = self.view.matrix_modes.entry(id).or_default();
-                *mode = mode.step(true);
-                return;
-            }
-            crate::scenes::Kind::Flights => {
-                let proj = self.view.air_projections.entry(id).or_default();
-                *proj = proj.step(true);
-                return;
-            }
-            crate::scenes::Kind::Scope => {
-                let mode = self.view.scope_modes.entry(id).or_default();
-                *mode = mode.step(true);
-                return;
-            }
-            crate::scenes::Kind::System => {
-                let page = self.view.telemetry_pages.entry(id).or_default();
-                *page = page.step(true);
-                return;
-            }
-            crate::scenes::Kind::GlobalThreats => {
-                self.view
-                    .global_threat_ctrls
-                    .entry(id)
-                    .or_default()
-                    .step_view(true);
-                return;
-            }
-            crate::scenes::Kind::Opsec => {
-                self.view.opsec_ctrls.entry(id).or_default().step_mode(true);
-                return;
-            }
-            Kind::Seismology | Kind::WeatherRadar => {
-                self.view.track(&self.snapshots, KeyCode::Char('d'));
-                return;
-            }
-            crate::scenes::Kind::Wireframe => {}
-            _ => return,
-        }
+    fn cycle_wireframe_mesh(&mut self) {
         let mut candidate = self.view.config.clone();
         let widget = &mut candidate.dashboards[self.view.dashboard].widgets[self.view.selected];
         widget.mesh = widget.mesh.next();
@@ -1127,8 +1345,13 @@ impl App {
         let mut candidate = self.view.config.clone();
         candidate.set_channel_disabled(kind, false);
         let widget = &mut candidate.dashboards[self.view.dashboard].widgets[self.view.selected];
+        let old_id = widget.id.clone();
+        let changed = widget.kind != kind;
         widget.kind = kind;
         if self.save_candidate(candidate) {
+            if changed {
+                self.view.clear_widget_state(&old_id);
+            }
             self.configure_feeds();
             self.return_screen();
         }
@@ -1143,11 +1366,13 @@ impl App {
         true
     }
     fn open_settings(&mut self, widget: bool) {
-        let mut settings = crate::settings::Settings::new(
+        let visible = self.view.visible_widget_indices();
+        let mut settings = crate::settings::Settings::new_with_visible(
             &self.view.config,
             &self.credentials,
             self.view.dashboard,
             widget.then_some(self.view.selected),
+            visible,
         );
         settings.ai_status = self.view.ai_usage.summary_line(self.view.clock());
         self.open_overlay(Screen::Settings(Box::new(settings)));
@@ -1196,13 +1421,36 @@ impl App {
         config: Config,
         credentials: crate::credentials::SavedCredentials,
     ) -> Result<(), String> {
-        let old_top_bar = &self.view.config.top_bar;
-        let new_top_bar = &config.top_bar;
-        let ai_changed = old_top_bar.ai_usage != new_top_bar.ai_usage
-            || old_top_bar.ai_source != new_top_bar.ai_source
-            || old_top_bar.ai_command != new_top_bar.ai_command
-            || old_top_bar.ai_refresh_secs != new_top_bar.ai_refresh_secs;
-        let changed = credentials != self.credentials;
+        let ai_changed = ai_usage_config_changed(&self.view.config.top_bar, &config.top_bar);
+        self.persist_settings_bundle(&config, &credentials)?;
+        let changed_ids = changed_widget_ids(&self.view.config, &config);
+        let id = self.view.config.dashboards[self.view.dashboard].id.clone();
+        self.view.dashboard = config
+            .dashboards
+            .iter()
+            .position(|d| d.id == id)
+            .unwrap_or(0);
+        self.view.paused = !config.animation;
+        self.view.ascii = config.ascii;
+        self.view.reduced_color = config.reduced_color;
+        self.view.config = config;
+        for wid in &changed_ids {
+            self.view.clear_widget_state(wid);
+        }
+        self.credentials = credentials;
+        self.rotation_elapsed = Duration::ZERO;
+        if ai_changed {
+            self.rebuild_ai_poller();
+        }
+        self.configure_feeds();
+        Ok(())
+    }
+    fn persist_settings_bundle(
+        &self,
+        config: &Config,
+        credentials: &crate::credentials::SavedCredentials,
+    ) -> Result<(), String> {
+        let changed = *credentials != self.credentials;
         if changed {
             credentials.save()?;
         }
@@ -1214,24 +1462,47 @@ impl App {
             }
             return Err(error);
         }
-        let id = self.view.config.dashboards[self.view.dashboard].id.clone();
-        self.view.dashboard = config
-            .dashboards
-            .iter()
-            .position(|d| d.id == id)
-            .unwrap_or(0);
-        self.view.paused = !config.animation;
-        self.view.ascii = config.ascii;
-        self.view.reduced_color = config.reduced_color;
-        self.view.config = config;
-        self.credentials = credentials;
-        self.rotation_elapsed = Duration::ZERO;
-        if ai_changed {
-            self.rebuild_ai_poller();
-        }
-        self.configure_feeds();
         Ok(())
     }
+}
+
+fn scroll_widget_op(kind: Kind, task_table_visible: bool, delta: i8) -> WidgetOp {
+    let dir = if delta > 0 { -1 } else { 1 };
+    if matches!(
+        kind,
+        Kind::Wireframe | Kind::Satellites | Kind::Flights | Kind::Seismology | Kind::WeatherRadar
+    ) {
+        WidgetOp::Zoom(-dir)
+    } else if kind == Kind::System && task_table_visible {
+        WidgetOp::Item(dir)
+    } else if keymap::widget_keys(kind).tab.is_some() {
+        WidgetOp::Tab(dir)
+    } else {
+        WidgetOp::Item(dir)
+    }
+}
+
+fn ai_usage_config_changed(
+    old: &crate::config::TopBarConfig,
+    new: &crate::config::TopBarConfig,
+) -> bool {
+    old.ai_usage != new.ai_usage
+        || old.ai_source != new.ai_source
+        || old.ai_command != new.ai_command
+        || old.ai_refresh_secs != new.ai_refresh_secs
+}
+
+fn changed_widget_ids(old: &Config, new: &Config) -> Vec<String> {
+    let mut old_kinds = BTreeMap::new();
+    for w in old.dashboards.iter().flat_map(|d| &d.widgets) {
+        old_kinds.insert(w.id.as_str(), w.kind);
+    }
+    new.dashboards
+        .iter()
+        .flat_map(|d| &d.widgets)
+        .filter(|w| old_kinds.get(w.id.as_str()).is_some_and(|&k| k != w.kind))
+        .map(|w| w.id.clone())
+        .collect()
 }
 
 // A PTY can disappear between a frame and the cursor restoration in Terminal::drop.
@@ -1694,7 +1965,7 @@ mod tests {
         a.control(KeyCode::Char('5'));
         assert!(!a.view.task_table_visible());
         a.view.selected = 11;
-        a.control(KeyCode::Char('a'));
+        a.control(KeyCode::Char('x'));
         assert!(!a.view.task_table_visible());
     }
 
@@ -1704,6 +1975,8 @@ mod tests {
         let mut a = app();
         a.control(KeyCode::Char('0'));
         assert_eq!(a.view.widget().kind, crate::scenes::Kind::GlobalThreats);
+        a.control(KeyCode::Enter);
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Char('d'));
         assert_eq!(
@@ -1716,7 +1989,7 @@ mod tests {
             a.view.global_threat_ctrls[&id].view,
             GlobalThreatView::Country
         );
-        a.control(KeyCode::Right);
+        a.control(KeyCode::Down);
         assert!(a.view.global_threat_ctrls[&id].locked);
         assert_eq!(a.view.global_threat_ctrls[&id].country_offset, 1);
         a.control(KeyCode::Char('t'));
@@ -1733,11 +2006,14 @@ mod tests {
         a.resize(80, 24);
         a.view.selected = 5;
         a.control(KeyCode::Tab);
-        assert_eq!(a.view.selected, 0);
+        assert_eq!(a.view.selected, 6);
         a.control(KeyCode::BackTab);
         assert_eq!(a.view.selected, 5);
         a.control(KeyCode::PageDown);
         assert_eq!(a.view.selected, 11);
+        a.control(KeyCode::Enter);
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
+        assert!(matches!(a.view.screen, Screen::Dashboard));
         a.control(KeyCode::Enter);
         assert!(matches!(a.view.screen, Screen::Fullscreen));
         a.control(KeyCode::Char('0'));
@@ -1748,22 +2024,27 @@ mod tests {
         assert_eq!(a.view.selected, 1);
         a.control(KeyCode::Esc);
         assert!(matches!(a.view.screen, Screen::Dashboard));
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
+        a.control(KeyCode::Esc);
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Mainframe);
     }
     #[test]
     fn footer_shows_wasd_cluster_without_opsec() {
         let a = app();
         let footer = footer_line(&a.view);
         for expected in [
-            "~ Commands",
-            "W Layout",
-            "E Theme",
+            "WASD Move",
+            "E Engage",
             "R Replace",
-            "A Source",
-            "S Settings",
-            "D Mode",
-            "X CRT",
+            "G Config",
+            "V Layout",
+            "T Rotate",
+            "Tab Ch",
+            "C Theme",
+            "X Src",
+            "~ Cmds",
             "Z Help",
-            "Q Quit",
+            "QQ Quit",
         ] {
             assert!(footer.contains(expected), "missing {expected}: {footer}");
         }
@@ -1814,6 +2095,7 @@ mod tests {
         for code in [
             KeyCode::Char('~'),
             KeyCode::Tab,
+            KeyCode::Down,
             KeyCode::Right,
             KeyCode::Down,
             KeyCode::Down,
@@ -1826,14 +2108,15 @@ mod tests {
             event::KeyModifiers::CONTROL,
         ));
         press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Esc);
         assert!(a.view.config.is_channel_disabled(Kind::Flights));
         assert!(a.feed_widgets().iter().all(|w| w.kind != Kind::Flights));
         assert!(crate::commands::items(&a.view, "air traffic").is_empty());
         assert_eq!(a.view.selected, 8);
-        press(&mut a, KeyCode::Up);
+        press(&mut a, KeyCode::BackTab);
         assert_eq!(a.view.selected, 6);
         for code in [
-            KeyCode::Down,
+            KeyCode::Tab,
             KeyCode::BackTab,
             KeyCode::Tab,
             KeyCode::PageUp,
@@ -1860,6 +2143,7 @@ mod tests {
         let mut a = app();
         a.view.mode = Mode::Live;
         press(&mut a, KeyCode::Char('8'));
+        press(&mut a, KeyCode::Enter);
         a.snapshots.insert(
             format!("{}:flights", a.view.widget().id),
             Snapshot {
@@ -1900,6 +2184,7 @@ mod tests {
         let mut a = app();
         a.view.mode = Mode::Live;
         press(&mut a, KeyCode::Char('8'));
+        press(&mut a, KeyCode::Enter);
         let id = a.view.widget().id.clone();
         let feed = format!("{id}:flights");
         let point = Point {
@@ -1936,7 +2221,7 @@ mod tests {
         assert_eq!(a.view.flight_search.cursor, 0);
         press(&mut a, KeyCode::Esc);
         assert!(!a.view.flight_search.active);
-        press(&mut a, KeyCode::Char('/'));
+        press(&mut a, KeyCode::Char('f'));
         a.paste("jet123 ABC456 n123xy b738 polar canada 760");
         press(&mut a, KeyCode::Char('0'));
         press(&mut a, KeyCode::Enter);
@@ -1963,6 +2248,7 @@ mod tests {
         let mut a = app();
         a.view.mode = Mode::Live;
         a.view.selected = 10;
+        press(&mut a, KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.snapshots.insert(
             format!("{id}:seismology"),
@@ -1974,7 +2260,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        for code in [KeyCode::Right, KeyCode::Char('f'), KeyCode::Char('+')] {
+        for code in [KeyCode::Right, KeyCode::Down, KeyCode::Char('+')] {
             press(&mut a, code);
         }
         let ctrl = a.view.seismic_ctrls[&id];
@@ -1995,9 +2281,9 @@ mod tests {
             },
         );
         for code in [
-            KeyCode::Left,
-            KeyCode::Char('d'),
             KeyCode::Char('v'),
+            KeyCode::Left,
+            KeyCode::Up,
             KeyCode::Char('-'),
         ] {
             press(&mut a, code);
@@ -2012,7 +2298,7 @@ mod tests {
             (ctrl.storm_index, ctrl.locked, ctrl.zoom_step),
             (2, true, -1)
         );
-        press(&mut a, KeyCode::Char('f'));
+        press(&mut a, KeyCode::Down);
         assert_eq!(a.view.radar_ctrls[&id].storm_index, 0);
     }
 
@@ -2046,7 +2332,7 @@ mod tests {
         assert_eq!(a.view.dashboard, 0);
         assert!(a.fx.is_active());
         a.fx.clear();
-        a.control(KeyCode::Char('w'));
+        a.control(KeyCode::Char('v'));
         assert!(a.fx.is_active());
         let _ = std::fs::remove_file(a.path);
     }
@@ -2066,7 +2352,7 @@ mod tests {
             assert!(!a.fx.is_active());
         }
         let before = a.view.layout();
-        a.control(KeyCode::Char('w'));
+        a.control(KeyCode::Char('v'));
         assert_ne!(a.view.layout(), before);
         assert!(!a.fx.is_active());
         let _ = std::fs::remove_file(a.path);
@@ -2141,6 +2427,7 @@ mod tests {
         a.resize(80, 24);
         a.view.config.dashboards[0].widgets[11].title = "Phase display".into();
         a.control(KeyCode::Enter);
+        a.control(KeyCode::Enter);
         let key = |code| KeyEvent::new(code, event::KeyModifiers::NONE);
         a.key(KeyEvent::new(
             KeyCode::Char('k'),
@@ -2171,6 +2458,7 @@ mod tests {
     fn mesh_models_roundtrip_without_changing_other_widgets() {
         use crate::mesh::Mesh;
         let mut a = app();
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         for expected in [
             Mesh::Torus,
@@ -2186,7 +2474,7 @@ mod tests {
             Mesh::HopfFibration,
             Mesh::Trefoil,
         ] {
-            a.control(KeyCode::Char('d'));
+            a.control(KeyCode::Char('v'));
             let saved = Config::load(Some(&a.path)).unwrap();
             assert_eq!(saved.dashboards[0].widgets[5].mesh, expected);
             assert_eq!(a.view.widget().id, id);
@@ -2201,10 +2489,11 @@ mod tests {
             .config
             .dashboards
             .push(a.view.config.dashboards[0].duplicate());
-        a.control(KeyCode::Char('s'));
+        a.control(KeyCode::Char('g'));
         assert!(!a.key(KeyEvent::new(KeyCode::Char('q'), event::KeyModifiers::NONE)));
         a.update(Duration::from_secs(60));
         assert_eq!(a.view.dashboard, 0);
+        a.key(KeyEvent::new(KeyCode::Esc, event::KeyModifiers::NONE));
         a.key(KeyEvent::new(KeyCode::Esc, event::KeyModifiers::NONE));
         assert!(matches!(a.view.screen, Screen::Dashboard));
     }
@@ -2233,13 +2522,14 @@ mod tests {
     #[test]
     fn observatory_hotkeys_cycle_theme_layout_scanlines_and_scope_modes() {
         let mut a = app();
-        a.control(KeyCode::Char('e'));
+        a.control(KeyCode::Char('c'));
         assert_eq!(a.view.config.theme, crate::palette::ThemeId::AmberCrt);
-        a.control(KeyCode::Char('w'));
+        a.control(KeyCode::Char('v'));
         assert_eq!(a.view.layout(), crate::layout::DeskLayout::CommandGrid);
-        a.control(KeyCode::Char('x'));
+        a.run_command(crate::commands::Target::ToggleCrt);
         assert!(a.view.config.crt_scanlines);
         a.control(KeyCode::Char('5'));
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.scope_modes[&id], crate::scope::ScopeMode::Spectrum);
@@ -2252,6 +2542,7 @@ mod tests {
     fn satellite_v_key_cycles_map_pass_radar_and_list() {
         let mut a = app();
         a.control(KeyCode::Char('7'));
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Char('v'));
         assert!(a.view.tracking[&id].radar && !a.view.tracking[&id].table);
@@ -2265,6 +2556,7 @@ mod tests {
     fn stocks_arrows_select_symbols_and_theme_fx_survives_slow_tick() {
         let mut a = app();
         a.view.config.dashboards[0].widgets[5].kind = crate::scenes::Kind::Stocks;
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.tracking[&id].stock_index(6), Some(1));
@@ -2273,7 +2565,7 @@ mod tests {
         a.control(KeyCode::Char('t'));
         assert_eq!(a.view.tracking[&id].stock_index(6), None);
 
-        a.control(KeyCode::Char('e'));
+        a.control(KeyCode::Char('c'));
         assert!(a.fx.is_active());
         a.update(Duration::from_millis(400));
         assert!(a.last_dt_ms <= 45, "frame dt must clamp slow sync stalls");
@@ -2285,6 +2577,7 @@ mod tests {
         use crate::plasma::PlasmaMode;
         let mut a = app();
         a.view.config.dashboards[0].widgets[5].kind = crate::scenes::Kind::Plasma;
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.plasma_modes[&id], PlasmaMode::TieDye);
@@ -2306,6 +2599,7 @@ mod tests {
         };
         let mut a = app();
         a.view.config.dashboards[0].widgets[5].kind = Kind::Starfield;
+        a.control(KeyCode::Enter);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::SpiralGalaxy);
@@ -2343,7 +2637,7 @@ mod tests {
             crate::opsec::OpsecMode::Pipes4d
         );
         assert_eq!(a.view.opsec_ctrls[&id].strikes, 0);
-        a.control(KeyCode::Char('v'));
+        a.control(KeyCode::Right);
         assert_eq!(
             a.view.opsec_ctrls[&id].mode,
             crate::opsec::OpsecMode::Terminal
@@ -2391,13 +2685,13 @@ mod tests {
     }
 
     #[test]
-    fn demo_ai_usage_defaults_off_and_u_toggles_without_poller() {
+    fn demo_ai_usage_defaults_off_and_palette_toggles_without_poller() {
         let mut a = app();
         assert!(!a.view.config.top_bar.ai_usage);
         assert!(a.ai_poller.is_none());
         assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
 
-        a.control(KeyCode::Char('u'));
+        a.run_command(crate::commands::Target::ToggleUsageHud);
         assert!(a.view.config.top_bar.ai_usage);
         assert!(a.ai_poller.is_none());
         assert_eq!(
@@ -2412,7 +2706,7 @@ mod tests {
             crate::ai_usage::demo_ai_usage(a.view.seed, a.view.tick)
         );
 
-        a.control(KeyCode::Char('U'));
+        a.run_command(crate::commands::Target::ToggleUsageHud);
         assert!(!a.view.config.top_bar.ai_usage);
         assert!(a.ai_poller.is_none());
         assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
@@ -2529,6 +2823,181 @@ mod tests {
         assert!(!a.view.tracking[&air_id].tour_disabled);
         a.apply_mouse_action(MouseAction::ToggleTour);
         assert!(a.view.tracking[&air_id].tour_disabled);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn two_stage_focus_blocks_widget_keys_in_mainframe_and_tracks_esc_depth() {
+        let mut a = app();
+        a.resize(160, 50);
+        a.view.config.dashboards[0].layout = crate::layout::DeskLayout::CommandGrid;
+        a.view.selected = 0;
+        let id0 = a.view.widget().id.clone();
+
+        // Mainframe mode: WASD and arrows traverse grid cells and NEVER mutate widget internals.
+        press(&mut a, KeyCode::Char('d'));
+        assert_eq!(a.view.selected, 1);
+        assert!(!a.view.tracking.contains_key(&id0));
+        press(&mut a, KeyCode::Down);
+        assert_eq!(a.view.selected, 4);
+        assert_eq!(a.view.widget().kind, Kind::Scope);
+        let scope_id = a.view.widget().id.clone();
+        press(&mut a, KeyCode::Char('a'));
+        assert_eq!(a.view.selected, 3);
+        assert!(!a.view.scope_modes.contains_key(&scope_id));
+
+        // Engage interactive widget (Scope at 4): Widget -> Fullscreen -> Widget -> Mainframe.
+        press(&mut a, KeyCode::Right);
+        assert_eq!(a.view.selected, 4);
+        press(&mut a, KeyCode::Char('e'));
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
+        assert!(matches!(a.view.screen, Screen::Dashboard));
+        press(&mut a, KeyCode::Char('d'));
+        assert_eq!(a.view.selected, 4);
+        assert_eq!(
+            a.view.scope_modes[&scope_id],
+            crate::scope::ScopeMode::Spectrum
+        );
+        press(&mut a, KeyCode::Char('e'));
+        assert!(matches!(a.view.screen, Screen::Fullscreen));
+        press(&mut a, KeyCode::Esc);
+        assert!(matches!(a.view.screen, Screen::Dashboard));
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Mainframe);
+
+        // Passive widget (PulseLog): Engage jumps directly to Fullscreen, Esc back to Mainframe.
+        a.view.config.dashboards[0].widgets[0].kind = Kind::PulseLog;
+        a.view.selected = 0;
+        press(&mut a, KeyCode::Enter);
+        assert!(matches!(a.view.screen, Screen::Fullscreen));
+        press(&mut a, KeyCode::Esc);
+        assert!(matches!(a.view.screen, Screen::Dashboard));
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Mainframe);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn control_desk_rail_navigation_and_local_pin_swap() {
+        let mut a = app();
+        a.resize(160, 50);
+        a.view.config.dashboards[0].layout = crate::layout::DeskLayout::ControlDesk;
+        let initial_hero = a.view.current_plan().panes[0].unwrap().index;
+        a.view.nav.hero = Some(initial_hero);
+        a.view.selected = initial_hero;
+        let initial_pins = crate::layout::sync_desk_pins(
+            a.view.nav.pins,
+            &a.view.enabled_widget_indices(),
+            initial_hero,
+        );
+        a.view.nav.pins = initial_pins;
+
+        // Left from Hero enters the Channels Rail without disturbing Hero/pins.
+        press(&mut a, KeyCode::Left);
+        assert_eq!(a.view.nav.zone, crate::layout::DeskZone::Rail);
+        assert_eq!(a.view.nav.hero, Some(initial_hero));
+        assert_eq!(a.view.nav.pins, initial_pins);
+
+        // Moving Up in Rail onto pinned channel 4 swaps only that single pin slot locally.
+        press(&mut a, KeyCode::Char('w'));
+        assert_eq!(a.view.nav.hero, Some(4));
+        let unchanged = a
+            .view
+            .nav
+            .pins
+            .iter()
+            .zip(initial_pins.iter())
+            .filter(|(a, b)| a == b)
+            .count();
+        assert_eq!(
+            unchanged, 4,
+            "local pin swap must leave the other 4 pins untouched"
+        );
+
+        // Moving onto unpinned channel 2 changes Hero without touching any of the 5 pins.
+        let pins_before_unpinned = a.view.nav.pins;
+        a.set_desk_hero(2);
+        assert_eq!(a.view.nav.hero, Some(2));
+        assert_eq!(a.view.nav.pins, pins_before_unpinned);
+        press(&mut a, KeyCode::Enter);
+        assert!(matches!(a.view.nav.zone, crate::layout::DeskZone::Pane(_)));
+        assert_eq!(a.view.nav.focus, crate::keymap::FocusMode::Widget);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn shift_arrows_reorder_slots_in_mainframe_while_caps_lock_wasd_only_moves() {
+        let mut a = app();
+        a.resize(160, 50);
+        a.view.config.dashboards[0].layout = crate::layout::DeskLayout::CommandGrid;
+        a.view.selected = 0;
+        let id0 = a.view.config.dashboards[0].widgets[0].id.clone();
+        let id1 = a.view.config.dashboards[0].widgets[1].id.clone();
+
+        assert!(!a.key(KeyEvent::new(KeyCode::Right, event::KeyModifiers::SHIFT)));
+        assert_eq!(a.view.selected, 1);
+        assert_eq!(a.view.config.dashboards[0].widgets[1].id, id0);
+        assert_eq!(a.view.config.dashboards[0].widgets[0].id, id1);
+        let saved = Config::load(Some(&a.path)).unwrap();
+        assert_eq!(saved.dashboards[0].widgets[1].id, id0);
+
+        // Caps Lock 'A' moves left without swapping slots back.
+        assert!(!a.key(KeyEvent::new(
+            KeyCode::Char('A'),
+            event::KeyModifiers::SHIFT
+        )));
+        assert_eq!(a.view.selected, 0);
+        assert_eq!(a.view.config.dashboards[0].widgets[1].id, id0);
+        assert_eq!(a.view.config.dashboards[0].widgets[0].id, id1);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn double_tap_q_quit_arms_disarms_and_ctrl_q_quits_instantly() {
+        let mut a = app();
+        // First Q arms quit and updates footer banner without exiting.
+        assert!(!a.control(KeyCode::Char('q')));
+        assert!(a.view.nav.quit_armed);
+        assert!(footer_line(&a.view).contains("Press Q again to quit"));
+
+        // Any other key disarms quit so the next Q only re-arms.
+        assert!(!a.control(KeyCode::Esc));
+        assert!(!a.view.nav.quit_armed);
+        assert!(!a.control(KeyCode::Char('q')));
+        assert!(a.view.nav.quit_armed);
+        // Second Q within 1.5s exits.
+        assert!(a.control(KeyCode::Char('q')));
+
+        // Ctrl+Q and Ctrl+C quit immediately even while inside Active Widget / Fullscreen.
+        let mut b = app();
+        b.control(KeyCode::Enter);
+        assert!(b.key(KeyEvent::new(
+            KeyCode::Char('q'),
+            event::KeyModifiers::CONTROL
+        )));
+        let mut c = app();
+        c.control(KeyCode::Enter);
+        c.control(KeyCode::Enter);
+        assert!(c.key(KeyEvent::new(
+            KeyCode::Char('c'),
+            event::KeyModifiers::CONTROL
+        )));
+        let _ = std::fs::remove_file(a.path);
+        let _ = std::fs::remove_file(b.path);
+        let _ = std::fs::remove_file(c.path);
+    }
+
+    #[test]
+    fn replacing_widget_clears_stale_per_widget_state() {
+        let mut a = app();
+        a.view.selected = 4; // Scope
+        let id = a.view.widget().id.clone();
+        press(&mut a, KeyCode::Enter);
+        press(&mut a, KeyCode::Right);
+        assert_eq!(a.view.scope_modes[&id], crate::scope::ScopeMode::Spectrum);
+        a.replace(Kind::Matrix);
+        assert!(!a.view.scope_modes.contains_key(&id));
+        assert_eq!(a.view.widget().kind, Kind::Matrix);
         let _ = std::fs::remove_file(a.path);
     }
 }

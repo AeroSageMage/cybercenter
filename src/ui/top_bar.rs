@@ -1917,6 +1917,7 @@ mod tests {
             seed: 42,
             selected: 4,
             secondary: 5,
+            nav: Default::default(),
             paused: false,
             ascii: false,
             reduced_color: false,

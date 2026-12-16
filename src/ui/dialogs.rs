@@ -297,41 +297,118 @@ pub(super) fn inspector(frame: &mut Frame, state: &ViewState, data: &Sources) ->
     outer
 }
 
-pub(super) fn help(frame: &mut Frame) -> Rect {
-    let outer = theme::dialog_rect(frame.area(), (76, 26));
-    let inner = theme::dialog(frame, frame.area(), (76, 26), "KEYBOARD", "CYBERCENTER");
+pub(super) fn help(frame: &mut Frame, state: &ViewState) -> Rect {
+    let size = (122, 22);
+    let outer = theme::dialog_rect(frame.area(), size);
+    let tag = if state.is_widget_active() {
+        "WIDGET MODE"
+    } else {
+        "MAINFRAME MODE"
+    };
+    let inner = theme::dialog(frame, frame.area(), size, "KEYBOARD SHORTCUTS", tag);
     let inner = inset(inner, 1, 0);
-    const KEYS: &[(&str, &str)] = &[
-        ("~ / ` / Ctrl+K", "Commands / Tab for Configurations"),
-        ("Tab / Shift+Tab", "Next / previous channel"),
-        ("Enter / Esc", "Fullscreen / back (or double-click)"),
-        ("1–9 / 0", "Fullscreen channels 1–10"),
-        ("PgUp / PgDn", "Previous / next channel page"),
-        ("R", "Preview and replace a widget"),
-        ("A", "Inspect the selected source"),
-        ("← / →", "View, effect/mode, city or target"),
-        ("T", "Resume tour / reset 3D / shuffle pattern"),
-        ("+ / − / V", "Zoom, cycle map / radar / list"),
-        ("D / Drag", "Cycle mesh, audio, proj, plasma/stars/matrix"),
-        ("E / W / X / B", "Theme / layout / CRT scanlines / reactive"),
-        ("S / G", "Widget settings / Configurations"),
-        ("F / slash", "Flight search / F next event, storm or target"),
-        ("F1–F12", "Select dashboard 1–12"),
-        ("[ / ]", "Previous / next dashboard"),
-        ("L / Space", "Rotate dashboards / pause motion"),
-        ("C", "Reduced colors (ASCII in Commands/Settings)"),
-        ("Z / ? / Q", "Keyboard reference / quit"),
-    ];
-    for (i, (key, action)) in KEYS.iter().enumerate() {
-        let line = row(inner, i as u16 + 1);
-        write(
-            frame.buffer_mut(),
-            line,
-            &format!("{key:<17}{action}"),
-            fg(TEXT),
-        );
-        write(frame.buffer_mut(), line, key, bold(TEAL));
+    if inner.width < 24 || inner.height < 6 {
+        return outer;
     }
-    hint(frame, inner, "Esc Back");
+    let widget_rows = crate::keymap::widget_help_rows(state.widget().kind);
+    let widget_title = format!("THIS WIDGET: {}", state.widget().kind.title());
+    let move_rows: &[(&str, &str)] = &[
+        ("WASD / ↑↓←→", "Move highlight / widget"),
+        ("E / Enter", "Engage / Fullscreen"),
+        ("Esc", "Step back one level"),
+        ("Shift+Arrows", "Reorder widget slot"),
+        ("Tab / S-Tab", "Next / prev channel"),
+        ("PgUp / PgDn", "Prev / next page"),
+        ("1–9, 0", "Jump to channel 1–10"),
+        ("Mouse", "Click · 2x Full · Drag"),
+    ];
+    let desk_rows: &[(&str, &str)] = &[
+        ("R", "Replace widget"),
+        ("G", "Config (this widget)"),
+        ("V", "Cycle layout (Mainframe)"),
+        ("T", "Auto-rotate (Mainframe)"),
+        ("C", "Cycle phosphor theme"),
+        ("X", "Inspect data source"),
+        ("~ / Ctrl+K", "Commands & Config"),
+        ("Space", "Pause / resume motion"),
+        ("[ / ] / F1–12", "Switch dashboard"),
+        ("Z / ?", "Keyboard shortcuts"),
+        ("QQ / Ctrl+Q", "Quit safely"),
+    ];
+    if inner.width >= 84 {
+        let col_w = (inner.width.saturating_sub(4)) / 3;
+        let c0 = Rect::new(inner.x, inner.y + 1, col_w, inner.height.saturating_sub(2));
+        let c1 = Rect::new(
+            inner.x + col_w + 2,
+            inner.y + 1,
+            col_w,
+            inner.height.saturating_sub(2),
+        );
+        let c2 = Rect::new(
+            inner.x + (col_w + 2) * 2,
+            inner.y + 1,
+            inner.width.saturating_sub((col_w + 2) * 2),
+            inner.height.saturating_sub(2),
+        );
+        let active = state.is_widget_active();
+        draw_help_col(frame, c0, "MOVE & FOCUS", !active, move_rows);
+        draw_help_col(frame, c1, "DASHBOARD", !active, desk_rows);
+        draw_help_owned_col(frame, c2, &widget_title, active, &widget_rows);
+    } else {
+        draw_help_col(frame, inner, "MOVE & DASHBOARD", true, move_rows);
+    }
+    hint(
+        frame,
+        inner,
+        "~ Commands for CRT / Usage HUD / ASCII / Reduced color   Esc Back",
+    );
     outer
+}
+
+fn draw_help_col(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    highlight: bool,
+    rows: &[(&str, &str)],
+) {
+    let owned: Vec<_> = rows.iter().map(|&(k, d)| (k, d.to_string())).collect();
+    draw_help_owned_col(frame, area, title, highlight, &owned);
+}
+
+fn draw_help_owned_col(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    highlight: bool,
+    rows: &[(&str, String)],
+) {
+    let buf = frame.buffer_mut();
+    theme::ellipsize(
+        buf,
+        row(area, 0),
+        title,
+        if highlight { bold(MINT) } else { bold(TEAL) },
+    );
+    for (i, (key, action)) in rows.iter().enumerate() {
+        let y = i as u16 + 2;
+        if y >= area.height {
+            break;
+        }
+        let line = row(area, y);
+        let kwidth = 13u16.min(line.width);
+        theme::ellipsize(
+            buf,
+            Rect {
+                width: kwidth,
+                ..line
+            },
+            key,
+            bold(TEAL),
+        );
+        if line.width > kwidth + 1 {
+            let desc = Rect::new(line.x + kwidth + 1, line.y, line.width - kwidth - 1, 1);
+            theme::ellipsize(buf, desc, action, fg(TEXT));
+        }
+    }
 }

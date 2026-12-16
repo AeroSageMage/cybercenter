@@ -1,8 +1,9 @@
-┌ [1] COMMANDS | [2] CONFIGURATIONS ───────────────────────────────────────────┐
+┌ [Tab] COMMANDS | CONFIGURATIONS ─────────────────────────────────────────────┐
 │ SECTIONS             1 MARKET TAPE                                           │
 │ Home                01/02  Control wall                                      │
-│ Channels                                                                     │
-│ Display             ▸ Custom title                                           │
+│ Visible Widgets                                                              │
+│ Channels            ▸ Widget type         MARKET TAPE  ▸ Replace             │
+│ Display               Custom title                                           │
 │ Feeds & Refresh       Accent color        cyan                               │
 │ Dashboards            Animation           On                                 │
 │ Rotation              Animation speed     1                                  │
@@ -18,9 +19,8 @@
 │  7 ORBITAL OBJECTS                                                           │
 │  8 AIR TRAFFIC                                                               │
 │  9 NETWORK THREATS                                                           │
-│ 10 GLOBAL THREATS                                                            │
-│ ←/→ Section   ↑/↓ Field   Enter Edit   Space Toggle                          │
-│ [/] Dashboard   Ctrl+S Save   Tab Commands   Esc Back                        │
+│ ↑/↓ or W/S Field   Enter/E/Space Activate   ←/A/Esc Sections                 │
+│ [/] Dashboard   Ctrl+S Save   Tab Commands                                   │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: 605f2412320f422e
+Styled buffer FNV: e2a66a0a87c691a2

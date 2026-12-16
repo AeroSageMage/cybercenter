@@ -8,6 +8,7 @@ pub mod fx;
 pub mod global_threats;
 pub mod holo;
 pub mod input;
+pub mod keymap;
 pub mod layout;
 pub mod map_proj;
 pub mod matrix;

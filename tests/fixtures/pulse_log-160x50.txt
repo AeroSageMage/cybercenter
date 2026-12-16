@@ -1,52 +1,52 @@
 ▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
- ┏━━ ▸ 05 WORLD PULSE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [BUS] ━━┓
+ ┏ ◆ 05 WORLD PULSE ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [ESC] ┓
  ┃  WORLD PULSE   3 events   DRIVE 00%                                                                                                                · IDLE  ┃
- │                                                                                                                                                            │
- │  LIVE SPECTRUM (64-BAND FFT)                           IDLE  │  CROSS-FEED ANOMALY STREAM                                                          3 / 64  │
- │                                                              │ SEV  SRC    EVENT                                                                       AGE │
- │                                                              │ INFO THREAT NetAPI feed: 33,849 compromised IPs across 14 regions                        6s │
- │                                                              │ WARN SOLAR  GOES X-ray flare C1.3 · solar wind 428 km/s                                 19s │
- │                                                              │ INFO ORBIT  KESTREL-01 ascending pass visible over horizon                              42s │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │  SIGNAL BUS CHANNELS                                         │                                                                                             │
- │  AUDIO BASS ··········································    0% │                                                                                             │
- │  AUDIO MID  ··········································    0% │                                                                                             │
- │  AUDIO TREB ··········································    0% │                                                                                             │
- │  BEAT ENV   ··········································    0% │                                                                                             │
- │  HOST CPU   ··········································    0% │                                                                                             │
- │  HOST MEM   ··········································    0% │                                                                                             │
- │  VITALITY   ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰························   42% │                                                                                             │
- │  SPACE KP   ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰·····················   50% │                                                                                             │
- │  DRIVE      ··········································    0% │                                                                                             │
- │                                                              │                                                                                             │
- │  CRIT 0    WARN 1    INFO 2                                  │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │                                                                                             │
- │                                                              │  ACTIVE DETECTORS                                                                           │
- │                                                              │ HOST CPU>=88% MEM>=90% · SOLAR Kp>=5 FLARE M+ · THREATS C2>=15                              │
+ ┃                                                                                                                                                            ┃
+ ┃  LIVE SPECTRUM (64-BAND FFT)                           IDLE  │  CROSS-FEED ANOMALY STREAM                                                          3 / 64  ┃
+ ┃                                                              │ SEV  SRC    EVENT                                                                       AGE ┃
+ ┃                                                              │ INFO THREAT NetAPI feed: 33,849 compromised IPs across 14 regions                        6s ┃
+ ┃                                                              │ WARN SOLAR  GOES X-ray flare C1.3 · solar wind 428 km/s                                 19s ┃
+ ┃                                                              │ INFO ORBIT  KESTREL-01 ascending pass visible over horizon                              42s ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃  SIGNAL BUS CHANNELS                                         │                                                                                             ┃
+ ┃  AUDIO BASS ··········································    0% │                                                                                             ┃
+ ┃  AUDIO MID  ··········································    0% │                                                                                             ┃
+ ┃  AUDIO TREB ··········································    0% │                                                                                             ┃
+ ┃  BEAT ENV   ··········································    0% │                                                                                             ┃
+ ┃  HOST CPU   ··········································    0% │                                                                                             ┃
+ ┃  HOST MEM   ··········································    0% │                                                                                             ┃
+ ┃  VITALITY   ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰························   42% │                                                                                             ┃
+ ┃  SPACE KP   ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰·····················   50% │                                                                                             ┃
+ ┃  DRIVE      ··········································    0% │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃  CRIT 0    WARN 1    INFO 2                                  │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │                                                                                             ┃
+ ┃                                                              │  ACTIVE DETECTORS                                                                           ┃
+ ┃                                                              │ HOST CPU>=88% MEM>=90% · SOLAR Kp>=5 FLARE M+ · THREATS C2>=15                              ┃
  ┃                                                              │ MARKETS |move|>=3% · PROBE WARN/CRIT · AUDIO IDLE                                           ┃
- ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
+ ◆ WORLD PULSE  E Back  R Replace  Esc Back                                                                        ▸ RUN  /  MINT · FULL  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: 1f81613f36bf4e95
+Styled buffer FNV: c6d2c284fe93e591

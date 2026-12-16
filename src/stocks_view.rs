@@ -108,7 +108,7 @@ fn fullscreen(buf: &mut Buffer, rect: Rect, quotes: &[Quote<'_>], state: &SceneS
     let hint = if state.ascii {
         "</>/Click Select symbol   T Lock/Tour"
     } else {
-        "←/→/Click Select symbol   T Lock/Tour"
+        "W/S/Click Select symbol   T Lock/Tour"
     };
     write(buf, row(inner, inner.height - 1), hint, fg(MUTED));
 }

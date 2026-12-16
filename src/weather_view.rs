@@ -214,7 +214,7 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
         let text = if state.ascii {
             "</>/Click City   T Lock/Tour"
         } else {
-            "←/→/Click City   T Lock/Tour"
+            "W/S/Click City   T Lock/Tour"
         };
         write(buf, row(r, r.height - 1), text, fg(MUTED));
     }

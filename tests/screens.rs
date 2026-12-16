@@ -21,6 +21,7 @@ fn view() -> ViewState {
         seed: 42,
         selected: 4,
         secondary: 5,
+        nav: Default::default(),
         paused: false,
         ascii: false,
         reduced_color: false,
@@ -204,7 +205,7 @@ fn channel_tabs_and_flight_search_belong_to_the_focused_pane() {
 #[test]
 fn command_tabs_share_a_header_and_render_channels() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    let header = "[1] COMMANDS | [2] CONFIGURATIONS";
+    let header = "[Tab] COMMANDS | CONFIGURATIONS";
     let mut state = view();
     state.screen = Screen::Commands {
         query: String::new(),
@@ -212,7 +213,7 @@ fn command_tabs_share_a_header_and_render_channels() {
     };
     assert!(rendered(&state).0.contains(header));
     let mut settings = Settings::new(&state.config, &SavedCredentials::default(), 0, None);
-    for code in [KeyCode::Right, KeyCode::Char(' ')] {
+    for code in [KeyCode::Down, KeyCode::Right, KeyCode::Char(' ')] {
         settings.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
     state.screen = Screen::Settings(Box::new(settings));
@@ -354,7 +355,7 @@ fn fullscreen_dedicated_pages_render_at_wide_and_ultrawide() {
     assert!(sats.contains("TARGET DOSSIER"));
     let flights = fixture(160, 50, "flights");
     assert!(flights.contains("FLIGHT TELEMETRY DOSSIER"));
-    assert!(flights.contains("F Search  D Proj"));
+    assert!(flights.contains("F Search  A/D Proj"));
     assert!(flights.contains("[F] SEARCH"));
     assert!(flights.contains("Mercator"));
     assert!(flights.contains("Ortho 3D"));

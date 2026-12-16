@@ -205,6 +205,10 @@ impl Kind {
             _ => None,
         }
     }
+
+    pub fn is_interactive(self) -> bool {
+        crate::keymap::is_interactive(self)
+    }
 }
 
 pub struct SceneState<'a> {
@@ -680,7 +684,7 @@ fn list_hint(buf: &mut Buffer, r: Rect, state: &SceneState, enabled: bool) {
             line,
             0,
             0,
-            "←/→/Click Pick   V Map   T Lock/Tour",
+            "W/S/Click Pick   V Map   T Lock/Tour",
             ink(state, Color::DarkGray),
         );
     }

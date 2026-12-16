@@ -3,6 +3,7 @@
 mod charts;
 mod gpu_gfx;
 mod pages;
+use crate::keymap::WidgetOp;
 use crate::{
     metrics::{Device, Host, Traffic},
     scenes::SceneState,
@@ -11,7 +12,6 @@ use crate::{
     },
 };
 use charts::{Graph, graph, graph_opts, scale_time_win};
-use crossterm::event::KeyCode;
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -100,29 +100,31 @@ impl Default for TelemetryCtrl {
     }
 }
 impl TelemetryCtrl {
-    pub(crate) fn action(&mut self, page: Page, key: KeyCode) {
-        match key {
-            KeyCode::Down => self.selected_row = self.selected_row.saturating_add(1).min(63),
-            KeyCode::Up => self.selected_row = self.selected_row.saturating_sub(1),
-            KeyCode::Char('+' | '=') => {
+    pub(crate) fn action(&mut self, page: Page, op: WidgetOp) {
+        match op {
+            WidgetOp::Item(delta) if delta >= 0 => {
+                self.selected_row = self.selected_row.saturating_add(1).min(63);
+            }
+            WidgetOp::Item(_) => self.selected_row = self.selected_row.saturating_sub(1),
+            WidgetOp::Zoom(delta) if delta >= 0 => {
                 self.window_secs = match self.window_secs {
                     60 => 30,
                     _ => 15,
                 };
             }
-            KeyCode::Char('-') => {
+            WidgetOp::Zoom(_) => {
                 self.window_secs = match self.window_secs {
                     15 => 30,
                     _ => 60,
                 };
             }
-            KeyCode::Char('v' | 'V') => match page {
+            WidgetOp::View => match page {
                 Page::Tasks | Page::Memory => self.sort = self.sort.next(),
                 Page::Gpu => self.gpu_idx = self.gpu_idx.wrapping_add(1),
                 Page::Cpu => self.core_style = (self.core_style + 1) % 3,
                 Page::Io | Page::Overview => self.net_log_scale = !self.net_log_scale,
             },
-            KeyCode::Char('t' | 'T') => match page {
+            WidgetOp::Tour => match page {
                 Page::Tasks | Page::Memory => self.sort_asc = !self.sort_asc,
                 Page::Cpu | Page::Overview => self.core_style = (self.core_style + 1) % 3,
                 Page::Gpu | Page::Io => {
@@ -288,9 +290,9 @@ fn tabs(buf: &mut Buffer, r: Rect, page: Page, ascii: bool) {
             buf,
             r,
             if ascii {
-                "</> D View  V/T"
+                "A/D Page  V/T"
             } else {
-                "←/→ D View · V/T"
+                "A/D Page · V/T"
             },
             fg(MUTED),
         );

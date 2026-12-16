@@ -1,5 +1,4 @@
-use crate::{model::Snapshot, scenes::Kind};
-use crossterm::event::KeyCode;
+use crate::{keymap::WidgetOp, model::Snapshot, scenes::Kind};
 pub const DWELL: u64 = 270;
 
 #[derive(Clone, Debug, Default)]
@@ -59,25 +58,24 @@ impl Tracking {
         let t = (tick % DWELL) as f64 / DWELL as f64;
         1. + 1.8 * (std::f64::consts::PI * t).sin().powi(4)
     }
-    pub(crate) fn action(&mut self, kind: Kind, s: &Snapshot, tick: u64, key: KeyCode) {
+    pub(crate) fn action(&mut self, kind: Kind, s: &Snapshot, tick: u64, op: WidgetOp) {
         if kind == Kind::Stocks {
-            self.stock_action(stock_count(s), tick, key);
+            self.stock_action(stock_count(s), tick, op);
             return;
         }
-        match key {
-            KeyCode::Left | KeyCode::Right => {
+        match op {
+            WidgetOp::Item(delta) => {
                 let len = s.points.len().max(s.weather.len());
                 if len > 0 {
                     let i = self.index(s, tick);
-                    let offset = if key == KeyCode::Right { 1 } else { len - 1 };
+                    let offset = if delta >= 0 { 1 } else { len - 1 };
                     self.pinned = Target::at(s, (i + offset) % len);
                     self.tour_disabled = true;
                 }
             }
-            KeyCode::Char('t' | 'T') => self.toggle_tour(s, tick),
-            KeyCode::Char('v' | 'V') if kind != Kind::Weather => self.cycle_view(kind),
-            KeyCode::Char(c) if kind != Kind::Weather => {
-                let delta = if c == '-' { -1 } else { 1 };
+            WidgetOp::Tour => self.toggle_tour(s, tick),
+            WidgetOp::View if kind != Kind::Weather => self.cycle_view(kind),
+            WidgetOp::Zoom(delta) if kind != Kind::Weather => {
                 let step = self.scale(tick, self.selection(s, tick).1).log2().round() as i8;
                 self.zoom = Some((step + delta).clamp(0, 3) as u8);
             }
@@ -95,18 +93,18 @@ impl Tracking {
             self.tour_disabled = true;
         }
     }
-    fn stock_action(&mut self, len: usize, tick: u64, key: KeyCode) {
+    fn stock_action(&mut self, len: usize, tick: u64, op: WidgetOp) {
         if len == 0 {
             return;
         }
-        match key {
-            KeyCode::Left | KeyCode::Right => {
+        match op {
+            WidgetOp::Item(delta) => {
                 let cur = self.stock.unwrap_or_else(|| (tick / DWELL) as usize % len) % len;
-                let step = if key == KeyCode::Right { 1 } else { len - 1 };
+                let step = if delta >= 0 { 1 } else { len - 1 };
                 self.stock = Some((cur + step) % len);
                 self.tour_disabled = true;
             }
-            KeyCode::Char('t' | 'T') => {
+            WidgetOp::Tour => {
                 if self.tour_disabled || self.stock.is_some() {
                     self.tour_disabled = false;
                     self.stock = None;
@@ -190,13 +188,13 @@ mod tests {
         };
         let mut v = Tracking::default();
         // Pressing T during tour locks the current item permanently.
-        v.action(Kind::Satellites, &s, DWELL, KeyCode::Char('t'));
+        v.action(Kind::Satellites, &s, DWELL, WidgetOp::Tour);
         assert_eq!(v.selection(&s, 5 * DWELL), (1, true));
         // Pressing T while locked resumes tour mode.
-        v.action(Kind::Satellites, &s, 5 * DWELL, KeyCode::Char('t'));
+        v.action(Kind::Satellites, &s, 5 * DWELL, WidgetOp::Tour);
         assert_eq!(v.selection(&s, DWELL), (1, false));
-        // Arrow pick locks permanently and survives reordering + temporary disappearance.
-        v.action(Kind::Satellites, &s, 0, KeyCode::Left);
+        // Item step locks permanently and survives reordering + temporary disappearance.
+        v.action(Kind::Satellites, &s, 0, WidgetOp::Item(-1));
         assert_eq!(v.selection(&s, 0), (2, true));
         let tracked = s.points[2].clone();
         s.points.swap(0, 2);
@@ -219,21 +217,21 @@ mod tests {
             ..Snapshot::default()
         };
         let mut v = Tracking::default();
-        v.action(Kind::Weather, &s, 0, KeyCode::Right);
+        v.action(Kind::Weather, &s, 0, WidgetOp::Item(1));
         assert_eq!(v.selection(&s, 0), (1, true));
-        v.action(Kind::Weather, &s, 0, KeyCode::Char('v'));
+        v.action(Kind::Weather, &s, 0, WidgetOp::View);
         assert!(!v.table);
-        v.action(Kind::Flights, &s, 0, KeyCode::Char('v'));
+        v.action(Kind::Flights, &s, 0, WidgetOp::View);
         assert!(v.table);
         for _ in 0..10 {
-            v.action(Kind::Flights, &s, 0, KeyCode::Char('+'));
+            v.action(Kind::Flights, &s, 0, WidgetOp::Zoom(1));
         }
         assert_eq!(v.scale(0, true), 8.);
         for _ in 0..10 {
-            v.action(Kind::Flights, &s, 0, KeyCode::Char('-'));
+            v.action(Kind::Flights, &s, 0, WidgetOp::Zoom(-1));
         }
         assert_eq!(v.scale(0, true), 1.);
-        v.action(Kind::Flights, &s, 0, KeyCode::Char('t'));
+        v.action(Kind::Flights, &s, 0, WidgetOp::Tour);
         assert_eq!(v.selection(&s, DWELL), (1, false));
         assert!(v.zoom.is_none());
     }

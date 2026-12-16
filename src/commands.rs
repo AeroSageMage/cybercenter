@@ -1,14 +1,25 @@
 //! The command line indexes actions and the active dashboard's own channels.
-use crate::{scenes::Kind, ui::ViewState};
+use crate::{
+    keymap::{self, WidgetOp},
+    scenes::Kind,
+    ui::ViewState,
+};
 use crossterm::event::KeyCode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Target {
     Key(KeyCode),
+    Widget(WidgetOp),
     Channel(usize),
     ToggleAscii,
+    ToggleReducedColor,
+    ToggleCrt,
+    ToggleReactive,
+    ToggleUsageHud,
     CycleTopBarStyle,
     OpenTopBarSettings,
+    OpenVisibleWidgets,
+    Quit,
 }
 
 pub(crate) const MENU_SIZE: (u16, u16) = (124, 42);
@@ -24,11 +35,11 @@ pub(crate) fn menu(
         frame,
         area,
         MENU_SIZE,
-        "[1] COMMANDS | [2] CONFIGURATIONS",
+        "[Tab] COMMANDS | CONFIGURATIONS",
         status,
     );
     let outer = theme::dialog_rect(area, MENU_SIZE);
-    let (offset, width) = if config { (17, 18) } else { (2, 12) };
+    let (offset, width) = if config { (18, 16) } else { (7, 10) };
     if outer.width >= 38 && outer.height > 0 {
         let tab = ratatui::layout::Rect::new(outer.x + offset, outer.y, width, 1);
         frame.buffer_mut().set_style(tab, theme::selected());
@@ -51,7 +62,7 @@ pub(crate) fn matches(text: &str, query: &str) -> bool {
 
 pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
     use KeyCode::{Char, Enter, PageDown, PageUp};
-    use Target::{CycleTopBarStyle, Key, OpenTopBarSettings, ToggleAscii};
+    use Target::*;
     let motion = if state.paused {
         "Resume animation"
     } else {
@@ -59,26 +70,27 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
     };
     let commands = [
         ("Configurations", "G", Key(Char('g'))),
-        ("Toggle fullscreen", "Enter", Key(Enter)),
-        ("Inspect channel source", "A", Key(Char('a'))),
+        ("Visible widgets & slots", "", OpenVisibleWidgets),
+        ("Engage / toggle fullscreen", "E", Key(Enter)),
         ("Replace widget", "R", Key(Char('r'))),
-        ("Channel settings", "S", Key(Char('s'))),
+        ("Cycle desk layout", "V", Key(Char('v'))),
+        ("Cycle phosphor theme", "C", Key(Char('c'))),
+        ("Toggle dashboard rotation", "T", Key(Char('t'))),
+        ("Inspect channel source", "X", Key(Char('x'))),
         (motion, "Space", Key(Char(' '))),
         ("Next dashboard", "]", Key(Char(']'))),
         ("Previous dashboard", "[", Key(Char('['))),
-        ("Toggle dashboard rotation", "L", Key(Char('l'))),
         ("Next channel page", "PgDn", Key(PageDown)),
         ("Previous channel page", "PgUp", Key(PageUp)),
-        ("Toggle ASCII display", "", ToggleAscii),
-        ("Toggle reduced colors", "C", Key(Char('c'))),
-        ("Toggle usage HUD layout", "U", Key(Char('u'))),
+        ("Toggle CRT scanlines", "", ToggleCrt),
+        ("Toggle signal reactivity", "", ToggleReactive),
+        ("Toggle usage HUD layout", "", ToggleUsageHud),
         ("Cycle top bar style", "", CycleTopBarStyle),
         ("Configure top bar", "", OpenTopBarSettings),
-        ("Cycle phosphor theme", "E", Key(Char('e'))),
-        ("Cycle desk layout", "W", Key(Char('w'))),
-        ("Toggle CRT scanlines", "X", Key(Char('x'))),
-        ("Toggle signal reactivity", "B", Key(Char('b'))),
+        ("Toggle reduced colors", "", ToggleReducedColor),
+        ("Toggle ASCII display", "", ToggleAscii),
         ("Keyboard shortcuts", "Z", Key(Char('z'))),
+        ("Quit Cybercenter", "QQ", Quit),
     ];
     let mut list: Vec<_> = commands
         .into_iter()
@@ -108,104 +120,64 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
 }
 
 fn add_widget_commands(kind: Kind, list: &mut Vec<Command>) {
-    use KeyCode::Char;
-    let mut add = |label: &str, hint, key| {
+    let spec = keymap::widget_keys(kind);
+    let mut add = |label: String, hint: &'static str, op: WidgetOp| {
         list.push(Command {
-            label: label.into(),
+            label,
             hint,
-            target: Target::Key(key),
-        })
+            target: Target::Widget(op),
+        });
     };
-    match kind {
-        Kind::Wireframe => {
-            add("Cycle mesh model", "D", Char('d'));
-            add("Reset 3D camera", "T", Char('t'));
-            add("Zoom in 3D mesh", "+", Char('+'));
-            add("Zoom out 3D mesh", "-", Char('-'));
+    if !spec.orbit {
+        if let Some(tab) = spec.tab {
+            add(
+                format!("Previous {}", tab.to_lowercase()),
+                "A / ←",
+                WidgetOp::Tab(-1),
+            );
+            add(
+                format!("Next {}", tab.to_lowercase()),
+                "D / →",
+                WidgetOp::Tab(1),
+            );
         }
-        Kind::Plasma => {
-            add("Next plasma effect", "D", Char('d'));
-            add("Previous plasma effect", "←", KeyCode::Left);
-            add("Next plasma effect", "→", KeyCode::Right);
-            add("Shuffle plasma pattern", "T", Char('t'));
+        if let Some(item) = spec.item {
+            add(
+                format!("Previous {}", item.to_lowercase()),
+                "W / ↑",
+                WidgetOp::Item(-1),
+            );
+            add(
+                format!("Next {}", item.to_lowercase()),
+                "S / ↓",
+                WidgetOp::Item(1),
+            );
         }
-        Kind::Starfield => {
-            add("Next starfield mode", "D", Char('d'));
-            add("Previous starfield mode", "←", KeyCode::Left);
-            add("Next starfield mode", "→", KeyCode::Right);
-            add("Shuffle starfield", "T", Char('t'));
-        }
-        Kind::Matrix => {
-            add("Next matrix rain type", "D", Char('d'));
-            add("Previous matrix rain type", "←", KeyCode::Left);
-            add("Next matrix rain type", "→", KeyCode::Right);
-            add("Shuffle matrix seed", "T", Char('t'));
-        }
-        Kind::GlobalThreats => {
-            add("Cycle Global Threats section", "D", Char('d'));
-            add("Previous section or country", "←", KeyCode::Left);
-            add("Next section or country", "→", KeyCode::Right);
-            add("Inspect next random IP", "F", Char('f'));
-            add("Lock or resume country tour", "T", Char('t'));
-        }
-        Kind::Opsec => {
-            add("Next OPSEC mainframe view", "D", Char('d'));
-            add("Previous OPSEC view", "←", KeyCode::Left);
-            add("Next OPSEC view", "→", KeyCode::Right);
-            add("Deploy countermeasure strike", "F", Char('f'));
-            add("Escalate new breach wave", "T", Char('t'));
-            add("Increase threat intensity", "+", Char('+'));
-            add("Decrease threat intensity", "-", Char('-'));
-        }
-        Kind::System => {
-            add("Cycle telemetry page", "D", Char('d'));
-            add("Previous telemetry page", "←", KeyCode::Left);
-            add("Next telemetry page", "→", KeyCode::Right);
-            add("Cycle sort / GPU / log scale", "V", Char('v'));
-            add("Cycle core mode / flip sort", "T", Char('t'));
-            add("Zoom chart window in", "+", Char('+'));
-            add("Zoom chart window out", "-", Char('-'));
-        }
-        Kind::Scope => {
-            add("Cycle audio visualizer", "D", Char('d'));
-            add("Previous audio visualizer", "←", KeyCode::Left);
-            add("Next audio visualizer", "→", KeyCode::Right);
-        }
-        Kind::Seismology | Kind::WeatherRadar => {
-            if kind == Kind::Seismology {
-                add("Previous seismic category", "←", KeyCode::Left);
-                add("Next seismic category", "D / V / →", Char('d'));
-                add("Next seismic event", "F", Char('f'));
-            } else {
-                add("Previous hurricane", "←", KeyCode::Left);
-                add("Next hurricane", "→ / F", Char('f'));
-                add("Cycle 2D map projection", "D", Char('d'));
-                add("Toggle 2D radar / 3D globe", "V", Char('v'));
-            }
-            add("Lock or resume tour", "T", Char('t'));
-            add("Zoom in", "+", Char('+'));
-            add("Zoom out", "-", Char('-'));
-        }
-        Kind::Stocks => {
-            add("Previous symbol", "←", KeyCode::Left);
-            add("Next symbol", "→", KeyCode::Right);
-            add("Resume automatic tour", "T", Char('t'));
-        }
-        Kind::Weather | Kind::Flights | Kind::Satellites => {
-            add("Previous city or object", "←", KeyCode::Left);
-            add("Next city or object", "→", KeyCode::Right);
-            add("Resume automatic tour", "T", Char('t'));
-            if matches!(kind, Kind::Flights | Kind::Satellites) {
-                add("Zoom in", "+", Char('+'));
-                add("Zoom out", "-", Char('-'));
-                add("Switch map or list", "V", Char('v'));
-            }
-            if kind == Kind::Flights {
-                add("Search flights", "F /", Char('f'));
-                add("Cycle map projection", "D", Char('d'));
-            }
-        }
-        _ => {}
+    }
+    if let Some(view) = spec.view {
+        add(
+            format!("Cycle {}", view.to_lowercase()),
+            "V",
+            WidgetOp::View,
+        );
+    }
+    if let Some(tour) = spec.tour {
+        add(format!("Widget: {tour}"), "T", WidgetOp::Tour);
+    }
+    if let Some(verb) = spec.verb {
+        add(format!("Widget: {verb}"), "F", WidgetOp::Verb);
+    }
+    if let Some(zoom) = spec.zoom {
+        add(
+            format!("Increase {}", zoom.to_lowercase()),
+            "+",
+            WidgetOp::Zoom(1),
+        );
+        add(
+            format!("Decrease {}", zoom.to_lowercase()),
+            "-",
+            WidgetOp::Zoom(-1),
+        );
     }
 }
 
@@ -221,13 +193,14 @@ mod tests {
             seed: 1,
             selected: 5,
             secondary: 5,
+            nav: Default::default(),
             paused: false,
             ascii: false,
             reduced_color: false,
             mode: crate::model::Mode::Demo,
             config,
             dashboard: 0,
-            capacity: 14,
+            capacity: 16,
             screen: crate::ui::Screen::Dashboard,
             telemetry_pages: Default::default(),
             telemetry_ctrls: Default::default(),
@@ -258,11 +231,11 @@ mod tests {
     }
 
     #[test]
-    fn commands_use_wasd_cluster_and_palette_only_targets() {
+    fn commands_use_streamlined_wasd_cluster_and_palette_only_toggles() {
         let list = items(&state(), "");
         assert_eq!(
             find(&list, "Inspect channel source").target,
-            Target::Key(KeyCode::Char('a'))
+            Target::Key(KeyCode::Char('x'))
         );
         assert_eq!(
             find(&list, "Replace widget").target,
@@ -270,21 +243,38 @@ mod tests {
         );
         assert_eq!(
             find(&list, "Cycle phosphor theme").target,
-            Target::Key(KeyCode::Char('e'))
+            Target::Key(KeyCode::Char('c'))
+        );
+        assert_eq!(
+            find(&list, "Cycle desk layout").target,
+            Target::Key(KeyCode::Char('v'))
         );
         assert_eq!(
             find(&list, "Keyboard shortcuts").target,
             Target::Key(KeyCode::Char('z'))
         );
-        assert_eq!(list[0].label, "Configurations");
-        let opsec = items(&state(), "opsec");
-        assert_eq!(opsec.len(), 1);
-        assert!(matches!(opsec[0].target, Target::Channel(_)));
+        assert_eq!(find(&list, "Quit Cybercenter").target, Target::Quit);
+        assert_eq!(
+            find(&list, "Toggle CRT scanlines").target,
+            Target::ToggleCrt
+        );
+        assert_eq!(
+            find(&list, "Toggle usage HUD layout").target,
+            Target::ToggleUsageHud
+        );
+        assert_eq!(
+            find(&list, "Toggle reduced colors").target,
+            Target::ToggleReducedColor
+        );
         assert_eq!(
             find(&list, "Toggle ASCII display").target,
             Target::ToggleAscii
         );
-        for legacy in ['o', 'i', 'p', 'y', 'm', ':'] {
+        assert_eq!(list[0].label, "Configurations");
+        let opsec = items(&state(), "opsec");
+        assert_eq!(opsec.len(), 1);
+        assert!(matches!(opsec[0].target, Target::Channel(_)));
+        for legacy in ['o', 'i', 'p', 'y', 'm', ':', 'l', 'u', 'b', 'h', 'j', 'k'] {
             assert!(
                 list.iter()
                     .all(|command| command.target != Target::Key(KeyCode::Char(legacy))),
@@ -294,19 +284,19 @@ mod tests {
     }
 
     #[test]
-    fn commands_widget_mode_shortcut_is_d() {
-        let list = items(&state(), "cycle mesh model");
+    fn commands_widget_model_shortcut_comes_from_keymap_table() {
+        let list = items(&state(), "cycle model");
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0].hint, "D");
-        assert_eq!(list[0].target, Target::Key(KeyCode::Char('d')));
+        assert_eq!(list[0].hint, "V");
+        assert_eq!(list[0].target, Target::Widget(WidgetOp::View));
     }
 
     #[test]
-    fn top_bar_commands_are_indexed_without_binding_o() {
+    fn top_bar_commands_are_indexed_in_palette() {
         let list = items(&state(), "");
         assert_eq!(
             find(&list, "Toggle usage HUD layout").target,
-            Target::Key(KeyCode::Char('u'))
+            Target::ToggleUsageHud
         );
         assert_eq!(
             find(&list, "Cycle top bar style").target,
@@ -315,10 +305,6 @@ mod tests {
         assert_eq!(
             find(&list, "Configure top bar").target,
             Target::OpenTopBarSettings
-        );
-        assert!(
-            list.iter()
-                .all(|command| command.target != Target::Key(KeyCode::Char('o')))
         );
         assert_eq!(items(&state(), "configure top").len(), 1);
     }

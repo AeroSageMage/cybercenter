@@ -1,31 +1,31 @@
 ▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┌ CHANNELS ────── 01–16 ──┐ ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────── [SIM] ━━┓ ┌ 12 SYSTEM TELEMETRY ─────────── SIM ┐
- │                         │ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave              ←/→ D Mode ┃ │ CPU                           31.3% │
- │ 01 MARKET TAPE          │ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
- │    AAPL 81.71 +┌ [1] COMMANDS | [2] CONFIGURATIONS ─────────────────────────────────────────────────────────────────────────── 20 matches ┐    ⠈    ⠈    ⠈ │
+ │                         │ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave                A/D Mode ┃ │ CPU                           31.3% │
+ │ 01 MARKET TAPE         3│ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
+ │    AAPL 81.71 +┌ [Tab] COMMANDS | CONFIGURATIONS ───────────────────────────────────────────────────────────────────────────── 19 matches ┐    ⠈    ⠈    ⠈ │
  │ 02 WEATHER     │                                                                                                                          │⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
  │    San Francisc│  ~ channel▏                                                                                                              │⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
  │ 03 WEATHER RADA│                                                                                                                          │⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
- │    6 storms · 6│   Inspect channel source                                                                                              A  │······    43.3% │
- │ 04 SOLAR ACTIVI│   Channel settings                                                                                                    S  │···  39%  V:50% │
- │    FLARE C1.3  │   Next channel page                                                                                                PgDn  │↓1.5M/s ↑425K/s │
- │▸05 AUDIO ANALYZ│ ▸ Previous channel page                                                                                            PgUp  │ R31M/s W5.7M/s │
- │    Audio deck: │   Channel 01  MARKET TAPE                                                                                          Jump  │      Load 2.82 │
- │ 06 WIREFRAME   │   Channel 02  WEATHER                                                                                              Jump  │                │
- │    Trefoil knot│   Channel 03  WEATHER RADAR                                                                                        Jump  │                │
- │ 07 ORBITAL OBJE│   Channel 04  SOLAR ACTIVITY                                                                                       Jump  │                │
- │    23 objects  │   Channel 05  AUDIO ANALYZER                                                                                       Jump  │────────────────┘
- │ 08 AIR TRAFFIC │   Channel 06  WIREFRAME                                                                                            Jump  │
- │    36 aircraft │   Channel 07  ORBITAL OBJECTS                                                                                      Jump  │───────── OPSEC ┐
- │ 09 NETWORK THRE│   Channel 08  AIR TRAFFIC                                                                                          Jump  │ipes4D   Term   │
- │    6 reported s│   Channel 09  NETWORK THREATS                                                                                      Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 10 GLOBAL THREA│   Channel 10  GLOBAL THREATS                                                                                       Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    33849 IPs · │   Channel 11  SEISMOLOGY                                                                                           Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 11 SEISMOLOGY  │   Channel 12  SYSTEM TELEMETRY                                                                                     Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    44 events · │   Channel 13  MATRIX                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 12 SYSTEM TELEM│   Channel 14  STARFIELD                                                                                            Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    CPU  31.3%  │   Channel 15  PLASMA                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 13 MATRIX      │   Channel 16  OPSEC MAINFRAME                                                                                      Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    6 storms · 6│   Inspect channel source                                                                                              X  │······    43.3% │
+ │ 04 SOLAR ACTIVI│   Next channel page                                                                                                PgDn  │···  39%  V:50% │
+ │    FLARE C1.3  │   Previous channel page                                                                                            PgUp  │↓1.5M/s ↑425K/s │
+ │▸05 AUDIO ANALYZ│ ▸ Channel 01  MARKET TAPE                                                                                          Jump  │ R31M/s W5.7M/s │
+ │    Audio deck: │   Channel 02  WEATHER                                                                                              Jump  │      Load 2.82 │
+ │ 06 WIREFRAME   │   Channel 03  WEATHER RADAR                                                                                        Jump  │                │
+ │    Trefoil knot│   Channel 04  SOLAR ACTIVITY                                                                                       Jump  │                │
+ │ 07 ORBITAL OBJE│   Channel 05  AUDIO ANALYZER                                                                                       Jump  │                │
+ │    23 objects  │   Channel 06  WIREFRAME                                                                                            Jump  │────────────────┘
+ │ 08 AIR TRAFFIC │   Channel 07  ORBITAL OBJECTS                                                                                      Jump  │
+ │    36 aircraft │   Channel 08  AIR TRAFFIC                                                                                          Jump  │───────── OPSEC ┐
+ │ 09 NETWORK THRE│   Channel 09  NETWORK THREATS                                                                                      Jump  │ipes4D   Term   │
+ │    6 reported s│   Channel 10  GLOBAL THREATS                                                                                       Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 10 GLOBAL THREA│   Channel 11  SEISMOLOGY                                                                                           Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    33849 IPs · │   Channel 12  SYSTEM TELEMETRY                                                                                     Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 11 SEISMOLOGY  │   Channel 13  MATRIX                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    44 events · │   Channel 14  STARFIELD                                                                                            Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 12 SYSTEM TELEM│   Channel 15  PLASMA                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    CPU  31.3%  │   Channel 16  OPSEC MAINFRAME                                                                                      Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 13 MATRIX      │                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
  │    Falling glyp│                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
  │ 14 STARFIELD   │                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
  │    Depth projec│                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
@@ -44,9 +44,9 @@
  │                │                                                                                                                          │                │
  │                │ ↑↓ Select   Enter Run   Tab Configurations   Esc Close                                                                   │                │
  │                └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                │
- │ 16 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │←/→ Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
+ │ 16 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │W/S Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
  └─────────────────────────┘ └────────────────────────────────────────┘ └─────────────────────────────────────────┘ └─────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                  ▸ RUN  /  MINT · DESK
+ WASD Move  E Engage  R Replace  G Config  V Layout  T Rotate  Tab Ch  C Theme  X Src  ~ Cmds  Z Help  QQ Quit     ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: fdb9a6aeb9dc23a8
+Styled buffer FNV: f85f2b20a7c20dcc

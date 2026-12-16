@@ -23,7 +23,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.5.0 live animated showcase — 16-Channel Control Wall with Slim Top Bar and Usage HUD, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
+  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.6.0 live animated showcase — 16-Channel Control Wall with Slim Top Bar and Usage HUD, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
 </a>
 
 <p>
@@ -40,16 +40,24 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 
 ---
 
-## What's New in v1.5.0
+## What's New in v1.6.0
 
+- **Two-Stage Mainframe / Active Widget Focus & Anchored Spatial Navigation:**
+  - In **Mainframe** mode, `WASD` and `↑↓←→` traverse visible panes spatially across anchored pages (and scroll the `CHANNELS` rail in Control Desk with single-slot local pin swapping — zero layout reshuffling) without accidentally mutating widget internals.
+  - Press **`E` / `Enter`** (or click a pane) to **Engage** a widget in place — activating a solid heavy border, inverted `◆ TITLE` badge, `[ESC]` tag, and a dynamic widget-specific footer so `WASD`/arrows control that widget's tabs, items, rows, or 3D camera. Press **`E` / `Enter`** again for Fullscreen, and **`Esc`** steps cleanly back one level (`Fullscreen → Widget → Mainframe`; passive display-only channels jump directly between Mainframe and Fullscreen).
+- **Config Overhaul — 2-Pane Arrow Traversal & Visible Widgets Replacement:**
+  - Browse **`~` → Configurations** (or **`G`** on any widget) with natural 2-pane arrow/`WASD` navigation (`↑`/`↓` or `W`/`S` traverses items, `→`/`D`/`Enter` enters fields, `←`/`A`/`Esc` backs out to sections, `Esc` in inline editing discards drafts cleanly).
+  - New **`Visible Widgets`** section (and Row 0 `Widget type` on every widget section) marks `●` visible, `○` off-page, and `⊘` `[OFF]` slots, opens a searchable 31-widget **`REPLACE WIDGET`** chooser (`Enter`/`R`, auto-enabling `[OFF]` channels while preserving slot IDs), and supports `Shift+↑`/`Shift+↓` slot & Top Bar module reordering.
+- **Streamlined WASD-Clustered Keymap & Context-Aware 3-Column Help (`Z` / `?`):**
+  - Unified all interactive controls into one consistent left-hand `WASD` cluster backed by a single declarative keymap table (`A`/`D` horizontal tabs/views/yaw · `W`/`S` vertical items/rows/pitch · `V` layout or widget alt-view/mesh/sort · `T` auto-rotate or tour/reset/shuffle · `F` search/strike/inspect · `+/-` zoom/window · `R` replace · `G` config · `C` theme · `X` source · `QQ` / `Ctrl+Q` safe quit), moving rare global toggles (CRT, Usage HUD, Audio-reactive, ASCII, Reduced colors) cleanly into `~` Commands & Config.
 - **HOLOCORE Engine Performance Overhaul (2.5–8.9× Faster GPU Rendering, Bit-Exact VFX):**
   - **2.47× mean speedup** on Kitty SHM (`7.17 ms → 2.90 ms`, **345 FPS** mean across all 33 scenes at 160×50), **5.09× faster** Linux SHM flush via persistent hardlink-`mmap` buffers (`1.85 ms → 0.36 ms`), and **4.25× faster** worst-case frame time (**127 FPS** floor) — plus **2.46× faster** Kitty Direct with **−7.3 MiB** lower peak RSS and **1.2×** faster Unicode fallback.
   - Persistent multi-threaded worker pool + **AVX2 / NEON / SWAR** RGBA blending, `rgb24` packing, scanline shading, base64 encoding, and a unified 12 MiB LRU backdrop cache deliver massive per-channel gains (`Audio Waterfall` **8.89×**, `Plasma Aurora` **7.84×**, `2D Weather Radar` **5.31×**, `Plasma TieDye` **4.79×**, `OPSEC Maze3D` **4.64×**, `3D Wireframe` **3.77×**, `Lorenz Attractor` **3.52×**, `Spiral Galaxy` **3.22×**, `3D Radar Globe` **2.98×**) with zero loss in visual fidelity.
 - **Slim Flush HOLOCORE Top Bar & Pluggable Usage HUD (Opt-In):**
   - Replaced the legacy multi-row masthead with a flush-left **1-row HOLOCORE Command Canopy** mounted at row 0 with zero top padding and zero gap row — reclaiming 3–4 vertical rows on desktop.
-  - Press **`U`** anytime to toggle between the clean **standard top bar** (default for new users) and the **Usage HUD layout** (worker lane pips, 8-step fractional quota meters, paired sub-pool bars, custom values/billing, 24h run counts or custom summary text, and alert badges).
+  - Toggle anytime via **`~` → Toggle Usage HUD** or **`~` → Configurations → Top Bar** between the clean **standard top bar** (default for new users) and the **Usage HUD layout** (worker lane pips, 8-step fractional quota meters, paired sub-pool bars, custom values/billing, 24h run counts or custom summary text, and alert badges).
   - Completely vendor-neutral and bring-your-own-tool: point **`~` → Configurations → Top Bar** (or `[top_bar]` in `config.toml`) at any local **JSON snapshot file** (`ai_source` / `$CYBERCENTER_USAGE_SOURCE`) or **local command** (`ai_command` / `$CYBERCENTER_USAGE_CMD`) emitting a simple open JSON schema — zero hardcoded third-party tool paths and zero network calls.
-  - Customize every aspect in **`~` → Configurations → Top Bar** (with live candidate preview): switch bar styles (`Auto`, `Compact`, `Dual`, `Hidden`), show/hide any module, move modules between Row 1 and Row 2 (`M`/`R`), rearrange order (`+`/`-`, `Shift+↑`/`Shift+↓`), or reset defaults.
+  - Customize every aspect in **`~` → Configurations → Top Bar** (with live candidate preview): switch bar styles (`Auto`, `Compact`, `Dual`, `Hidden`), cycle modules cleanly through `Row 1 → Row 2 → Off` (`Enter`/`Space`), rearrange order (`Shift+↑`/`Shift+↓`), or reset defaults.
 - **Permanent Target Tracking & Click-to-Lock Across All Touring Channels:**
   - Every touring channel (**Weather Radar**, **Air Traffic**, **Orbital Objects**, **Seismology**, **Global Threats**, **Weather**, and **Market Tape**) now includes a clickable **`[TOUR]` / `[LOCK]`** pill and true **`T`** toggle to disable or resume tour mode on demand.
   - Click directly on any **hurricane** (on the 2D/3D radar map or storm roster pills), **aircraft** or **satellite** (on the map/globe or in `V` List view), **seismic event** (on the 3D globe), **country** (on the World Threat Grid), **weather station**, or **watchlist ticker** to track that single item permanently by ID across live feed refreshes.
@@ -58,13 +66,15 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   - Right-docked Orbital-style **Seismic PIP** with 6 glitch-lock transitions, 1.0px chamfered cyber pointer, and category-specific live GPU mini-visualizers (3-axis broadband seismograph, 4-tier 3D caldera + magma chamber, abyssal ROV sonar cross-section, and dynamic `SUB`/`DIV`/`TRF` plate-fault tomography).
 - **`03 WEATHER RADAR` — 2D Multi-Projection & 3D Holographic Globe Doppler Radar (`2D RADAR` & `3D GLOBE`):**
   - Automatically tours global hurricanes, typhoons, and tropical cyclones sourced live from **NASA EONET**, **NOAA NHC**, and **GDACS** (enriched with **Open-Meteo** storm-eye barometric pressure/gusts and live **RainViewer** Doppler precipitation tiles decoded in pure Rust).
-  - **`2D RADAR`** fills the entire map edge-to-edge across **6 selectable projections** (`Mercator`, `Equirectangular`, `Ortho 3D`, `Azimuthal`, `Mollweide`, `Sinusoidal` via `D` or clickable tabs) with scanline-shaded continents, 177 embedded Natural Earth country borders, decluttered coastal city/island/country landmarks, hemisphere-accurate Coriolis spiral rainbands, historical intensity tracks, and 24h/48h/72h forecast cones.
-  - **`3D GLOBE`** (`V`, mouse-drag orbitable) wraps live RainViewer precipitation, tangent-plane 3D Coriolis hurricane spirals, great-circle tracks, front-hemisphere landmarks, and a glowing meridian Doppler sweep across a translucent Fresnel holographic Earth — linked via a 1.0px chamfered cyber pointer to the right-docked Orbital **Hurricane PIP** (eye-wall cross-section, barometric trough, and wind histogram).
+  - **`2D RADAR`** fills the entire map edge-to-edge across **6 selectable projections** (`Mercator`, `Equirectangular`, `Ortho 3D`, `Azimuthal`, `Mollweide`, `Sinusoidal` via `V` or clickable tabs) with scanline-shaded continents, 177 embedded Natural Earth country borders, decluttered coastal city/island/country landmarks, hemisphere-accurate Coriolis spiral rainbands, historical intensity tracks, and 24h/48h/72h forecast cones.
+  - **`3D GLOBE`** (`A`/`D` or `←`/`→`, mouse-drag orbitable) wraps live RainViewer precipitation, tangent-plane 3D Coriolis hurricane spirals, great-circle tracks, front-hemisphere landmarks, and a glowing meridian Doppler sweep across a translucent Fresnel holographic Earth — linked via a 1.0px chamfered cyber pointer to the right-docked Orbital **Hurricane PIP** (eye-wall cross-section, barometric trough, and wind histogram).
 - **Interactive Air Traffic Search & Flight Telemetry Dossier (`08 AIR TRAFFIC`):**
-  - Press **`F`** or **`/`** (or click **`[F] SEARCH`**) to search flights live by callsign, ICAO24 hex, registration, aircraft type, operator/country, or squawk — filtering local vectors instantly and querying keyless **`adsb.lol`** globally on demand (`Enter` locks camera & tracking while preserving zoom).
+  - Engage Air Traffic (`E`/`Enter`) and press **`F`** (or click **`[F] SEARCH`**) to search flights live by callsign, ICAO24 hex, registration, aircraft type, operator/country, or squawk — filtering local vectors instantly and querying keyless **`adsb.lol`** globally on demand (`Enter` locks camera & tracking while preserving zoom).
   - Upgraded right-hand **Flight Telemetry Dossier** displaying callsign, ICAO24 hex, squawk (with `7500`/`7600`/`7700` emergency highlight), aircraft type/registration, operator/country, barometric altitude + vertical climb/descent rate (`fpm`), speed, heading, coordinates, and observer range/bearing.
-- **Unified `~` Commands & Configurations Deck + Channel Enable/Disable:**
-  - Press `~` (or `` ` `` / `Ctrl+K`) and press `Tab` to switch seamlessly between **`[1] COMMANDS`** and **`[2] CONFIGURATIONS`** (`Home`, **`Channels`**, `Display`, `Feeds & Refresh`, `Dashboards`, `Rotation`, `Finnhub`, `OpenSky`, **`Top Bar`**, and per-channel settings).
+- **Unified `~` Commands & Configurations Deck + Visible Widgets & Two-Stage Focus:**
+  - Press `~` (or `` ` `` / `Ctrl+K`) and press `Tab` to switch seamlessly between **`COMMANDS`** and **`CONFIGURATIONS`** (`Home`, **`Visible Widgets`**, **`Channels`**, `Display`, `Feeds & Refresh`, `Dashboards`, `Rotation`, `Finnhub`, `OpenSky`, **`Top Bar`**, and per-channel settings).
+  - Traverse Config naturally with **2-pane arrow / `WASD` navigation** (`↑`/`↓` or `W`/`S` traverses items; `→`/`D`/`Enter` opens fields or the 31-widget **Replace Widget** chooser; `←`/`A`/`Esc` steps back; `Shift+↑`/`Shift+↓` reorders slots or top-bar modules).
+  - Two-stage desk focus keeps multi-widget navigation predictable: in **Mainframe** mode, `WASD` and arrow keys traverse visible panes spatially; press **`E` / `Enter`** to **Engage** a widget (solid border + dynamic widget footer) so `WASD` / arrows control its tabs, items, or 3D camera, press **`E` / `Enter`** again for **Fullscreen**, and press **`Esc`** to drop back one level at a time.
   - Disable or re-enable any of the 31 built-in channels in **Configurations → Channels** (`Space`/`Enter`) — disabled channels are hidden from the desk and navigation and consume zero rendering or network polling.
 - **16-Channel Control Wall, Channel-Only OPSEC Mainframe & Polish Fixes:**
   - Default Control Wall expanded to 16 channels (adding **Weather Radar** and **Seismology**; **OPSEC Mainframe** is now strictly a standard channel with no special CLI flags or errant shortcuts).
@@ -113,7 +123,7 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 - **Orbital Objects (`SGP4`):** Propagates live CelesTrak TLE orbits over a rotating 3D orthographic Earth with pass radar, target dwell lock, and a top-right **Tactical SAT RECON** 3D spacecraft schematic + dossier card featuring randomized CRT static-acquisition transitions on every target switch (plus an abridged recon inset right inside the main Control Wall).
 - **Air Traffic (6 Projections + Live Flight Search):** Live global aircraft vectors via OpenSky (or keyless `adsb.lol` automatic fallback) switchable across **Mercator**, **Equirectangular**, **Orthographic 3D**, **Azimuthal Polar**, **Mollweide**, and **Sinusoidal** map projections with centered target crosshairs, interactive **`[F] SEARCH`** (local + keyless global `adsb.lol` callsign/hex/registration/squawk lookup), and a full **Flight Telemetry Dossier**.
 - **Network Threats (Live Packet Ingress Telemetry):** Aspect-locked global threat radar plotting glowing curved incoming packet trajectories from live NetAPI compromised IP clusters and SANS ISC top attackers onto your configured observer location, paired with real per-country `PROTO` (`TCP/445`, `TCP/22`, `UDP/500`, `TCP/3389`, etc.), flow pipeline stage (`SYN` / `TRANSIT` / `INSPECT` / `DROP!`), and a live `PCAP ▸` packet capture readout (source IP, ASN, L4 TCP/UDP flags, payload size, vector, and sensor count).
-- **Global Threats (`10 GLOBAL THREATS` — 3-Section NetAPI Command Deck):** Directly below Network Threats, combining a **continuously rotating 3D World Threat Grid**, **2.5D Geo-Relief Cartography** (177 embedded Natural Earth country borders + 3D regional threat spike pylons), and a **flowing IP Analysis Stream + Periodic Random Deep Inspector** (`F` next target, `T` lock/unlock country, `D` / `V` switch view).
+- **Global Threats (`10 GLOBAL THREATS` — 3-Section NetAPI Command Deck):** Directly below Network Threats, combining a **continuously rotating 3D World Threat Grid**, **2.5D Geo-Relief Cartography** (177 embedded Natural Earth country borders + 3D regional threat spike pylons), and a **flowing IP Analysis Stream + Periodic Random Deep Inspector** (engage with `E`/`Enter`, then `A`/`D` or `←`/`→` switch section, `W`/`S` or `↑`/`↓` step country, `T` lock/unlock tour, `F` inspect IP).
 - **Seismology (`11 SEISMOLOGY` — Tectonic & Seismic Observatory):** Rotating 3D holographic Earth with embedded PB2002 subduction trenches, mid-ocean spreading ridges, and transform faults, categorized across `ALL`, `QUAKES`, `VOLCANO`, `SUBSEA`, and `PLATES` with P/S-wave shockwaves, 3D volcanic cones, abyssal ROV sonar vents, and category-specific Orbital PIP visualizers.
 - **Weather Radar (`03 WEATHER RADAR` — 2D 6-Projection & 3D Fresnel Globe):** Full-bleed edge-to-edge **2D multi-projection** radar (`Mercator`, `Equirect`, `Ortho 3D`, `Azimuth`, `Mollweide`, `Sinusoid`) and mouse-orbitable **3D holographic Fresnel globe** with scanline landmasses, 177 country borders, decluttered coastal/city/country landmarks, live RainViewer precipitation, Coriolis spiral rainbands, historical tracks, 72h forecast cones, and an Orbital Hurricane Telemetry PIP.
 
@@ -127,7 +137,7 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
   </a>
 </p>
 
-Press `←` / `→` inside **System Telemetry** to step through six purpose-built hardware pages:
+Engage **System Telemetry** (`E`/`Enter`) and press `A`/`D` or `←`/`→` to step through six purpose-built hardware pages (`W`/`S` or `↑`/`↓` scroll rows, `V` cycles sort/GPU/scale, `+`/`-` adjusts chart window):
 
 1. **Overview** — Pixel-digit CPU utilization, 60-second kernel/user/I/O-wait curve, per-core blade sparklines with live frequencies, segmented RAM/cache/swap bar, PSI stall pressure, inline GPU strip, thermals, and mirrored RX/TX + Disk Read/Write streams.
 2. **Cores** — High-density per-core matrix with live individual load waveforms, core temperatures (`Tctl`/`Tccd*`/`coretemp`), policy frequencies, and interrupt/context-switch telemetry.
@@ -147,7 +157,7 @@ Press `←` / `→` inside **System Telemetry** to step through six purpose-buil
 </p>
 
 - **Audio Analyzer (7 Modes):** `Waveform`, `512-pt FFT Spectrum` (8 kHz Nyquist + peak hold + beat detector), `L×R XY Phase Goniometer`, `64-Band HDR Waterfall Spectrogram`, `360° Radial Polar`, `Dual VU + RTA`, and `18-Slice 3D Wave Terrain`.
-- **3D/4D Wireframe Engine (12 Models, `D` to cycle, mouse-drag to orbit):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
+- **3D/4D Wireframe Engine (12 Models — engage with `E`/`Enter`, `WASD`/arrows or mouse-drag to orbit, `V` to cycle model, `T` to reset):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
 - **HD GPU Visualizers:** **8 Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), **6 Starfield Engines** (`Deep Space`, `Spiral Galaxy`, `Meteor Shower`, `Nebula Cluster`, `Pulsar Array`, `Warp Tunnel`), **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`), plus an animated boiling HDR **Solar Disc** and **Lunar Phase Observatory**.
 
 ---
@@ -169,7 +179,7 @@ Focus channel **`16 OPSEC MAINFRAME`** on the Control Wall (or replace any slot 
 - **`0-Day` — Holographic Kernel Memory Manifold & Ring-0 Torus:** 3D perspective translucent 16×10 virtual memory lattice erupting with vertical heap-spray data needles and polymorphic ROP-chain cascades hopping through mid-air gadget reticles toward a 4-strand twisted Ring-0 privilege torus, countered by a golden standing-wave Stack Canary curtain, sweeping cyan ASLR laser plane, and radial emerald DEP/NX containment shockwave.
 - **`Onion` — 3D Darknet Multi-Hop Onion Trace:** Continuously morphing 14-relay darknet constellation cycling across 4 evolving 3D topologies (`SPHERE` → `TORUS` → `HELIX` → `CLUSTER`), dual decoy circuits, and 3 counter-trace choreographies (`REV-TRACE`, `PINCER`, `SONAR`) with shell-peeling decryption bursts.
 
-Controls inside OPSEC Mainframe: `←` / `→` / `D` / `V` or click top tabs to switch views · `F` or click `[F] STRIKE` to fire countermeasures · `T` to spawn a new breach wave · `+` / `-` to adjust threat intensity (`1`–`5`).
+Controls inside OPSEC Mainframe (after engaging with `E` / `Enter`): `A` / `D` or `←` / `→` or click top tabs to switch views · `F` or click `[F] STRIKE` to fire countermeasures · `T` to spawn a new breach wave · `+` / `-` to adjust threat intensity (`1`–`5`).
 
 ---
 
@@ -188,15 +198,15 @@ Press `R` on any tile to replace it with any of Cybercenter's 31 channels, disab
 
 ## Themes & Desk Layouts
 
-Switch **5 Phosphor Palettes** (`E`) with real-time wave wipe animations, toggle **CRT Scanlines** (`X`), and switch **4 Responsive Layouts** (`W`):
+Switch **5 Phosphor Palettes** (`C`) with real-time wave wipe animations, toggle **CRT Scanlines** (`~` → Toggle CRT scanlines), and switch **4 Responsive Layouts** (`V` in Mainframe mode):
 
-| Phosphor Themes (`E` / `--theme`) | Desk Layouts (`W` / `--layout`) |
+| Phosphor Themes (`C` / `--theme`) | Desk Layouts (`V` / `--layout`) |
 | --- | --- |
 | `phosphor_mint` — Classic emerald-cyan oscilloscope | `control_desk` — Asymmetric hero stage + peripheral live instruments |
-| `amber_crt` — Warm vintage amber vector phosphor | `command_grid` — Balanced 6-up operations matrix |
-| `arctic_radar` — High-contrast ice-blue naval tactical | `dual_scope` — Side-by-side dual instrument comparison |
+| `amber_crt` — Warm vintage amber vector phosphor | `command_grid` — Balanced anchored 6-up operations matrix |
+| `arctic_radar` — High-contrast ice-blue naval tactical | `dual_scope` — Anchored side-by-side dual instrument comparison |
 | `crimson_ops` — Night-vision tactical red alert | `cinema` — Edge-to-edge focused presentation stage |
-| `ultraviolet` — Synthwave neon violet & magenta | `1`–`0` / `Enter` — Dedicated full-screen page for any selected channel |
+| `ultraviolet` — Synthwave neon violet & magenta | `E` / `Enter` — Engage widget in-place, then press again for dedicated full-screen |
 
 ---
 
@@ -222,13 +232,13 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.5.0/cybercenter-1.5.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.5.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-1.6.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.6.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.5.0/cybercenter_1.5.0_amd64.deb && sudo apt install ./cybercenter_1.5.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter_1.6.0_amd64.deb && sudo apt install ./cybercenter_1.6.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.5.0/cybercenter-1.5.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.5.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-1.6.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.6.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
@@ -261,14 +271,18 @@ cybercenter --config /path/to/config.toml    # Custom configuration file
 
 ## Interactive Controls
 
+Cybercenter uses a unified **left-hand `WASD` + mirrored arrow cluster** with **two-stage focus** so moving around a multi-widget wall never collides with inside-widget controls:
+
 | Scope | Keys | Action |
 | --- | --- | --- |
-| **Commands & Config** | `~` / `` ` `` / `Ctrl+K` · `Tab` · `↑` `↓` | Open Commands / Configurations deck (`Tab` switches tabs) · Select channel on desk |
-| **Focus** | `Enter` / `Esc` / `1`–`0` | Toggle fullscreen focus on selected channel |
-| **WASD Desk Controls** | `W` · `E` · `R` · `A` · `S` · `D` | Layout · Theme · Replace channel · Source inspector · Channel settings · Cycle mode/model |
-| **Action & Instruments** | `F` / `/` · `T` · `V` · `←` / `→` · Click | Flight search / next event / strike · Toggle Lock/Tour · View mode · Step · Click item or `[TOUR]`/`[LOCK]` pill to track permanently |
-| **Visuals & System** | `U` · `X` · `C` · `B` · `G` · `Z` / `?` · `Q` | Toggle usage HUD layout · CRT scanlines · Reduced colors · Audio-reactive · Settings home · Help · Quit |
-| **Dashboards & Motion** | `[` / `]` · `F1`–`F12` · `L` · `Space` · Mouse Drag | Switch dashboards · Jump directly · Auto-rotate · Pause · Orbit 3D camera |
+| **Two-Stage Focus** | `E` / `Enter` · `Esc` | Engage highlighted widget (`Mainframe → Widget → Fullscreen`; passive channels jump straight to Fullscreen) · `Esc` steps back one level |
+| **Mainframe Navigation** | `WASD` / `↑↓←→` · `Shift+Arrows` | Traverse panes spatially (and Channels rail in Control Desk) · Reorder widget slots |
+| **Active Widget / Fullscreen** | `A`/`D` (`←`/`→`) · `W`/`S` (`↑`/`↓`) · `V` · `T` · `F` · `+`/`-` | Tabs / views / projections · Items / rows / targets (`WASD` orbits 3D Wireframe) · Alt view / mesh / sort · Lock/Tour / reset / shuffle · Search / strike / inspect · Zoom / window |
+| **Desk & Channels** | `R` · `G` · `V` · `T` · `Tab` / `Shift+Tab` · `PgUp`/`PgDn` · `1`–`0` | Replace widget · Widget config · Cycle layout (Mainframe) · Toggle auto-rotate (Mainframe) · Next/prev channel · Flip page · Jump to channel 1–10 |
+| **Commands, Config & Global** | `~` / `` ` `` / `Ctrl+K` · `C` · `X` · `Z` / `?` · `Space` · `[` / `]` · `F1`–`F12` | Commands / Config deck (`Tab` flips tabs; `~` hosts CRT, Usage HUD, Audio-reactive, ASCII & Reduced Color toggles) · Cycle theme · Source inspector · Context-aware Help · Pause · Switch dashboards |
+| **Config Navigation** | `↑`/`↓` (`W`/`S`) · `→`/`D`/`Enter` · `←`/`A`/`Esc` · `R` · `Shift+↑`/`↓` · `Ctrl+S` | Traverse sections/fields · Enter fields or open **Replace Widget** chooser · Back to sections / discard inline edit / close · Replace slot · Reorder Visible Widgets or Top Bar modules · Save |
+| **Safe Quit** | `Q` `Q` *(1.5s)* · `Ctrl+Q` / `Ctrl+C` | Double-tap `Q` (prevents accidental exits next to `WASD`) or instant quit |
+| **Mouse** | Click · Double-Click · Scroll · Drag | First click engages pane; clicks inside active pane hit tabs/targets/pills · Double-click toggles Fullscreen · Scroll zooms/steps active pane · Drag orbits 3D camera |
 
 ---
 
@@ -297,7 +311,7 @@ Cybercenter works live **with zero API keys** and degrades gracefully if any ups
 | **[RainViewer](https://www.rainviewer.com/)** (`api.rainviewer.com/public/weather-maps.json` + radar PNG tiles) | **Weather Radar** | Live global Doppler weather radar precipitation reflectivity tiles decoded in pure Rust (`flate2`) for both global sweep and storm-centered scopes. | None required | `10m` |
 | **[Open-Meteo](https://open-meteo.com/)** (`api.open-meteo.com/v1/forecast`) | **Weather**, **Weather Radar** | Current temperature, humidity, feels-like, wind speed/direction, WMO condition codes, 7-day forecasts, and storm-eye sea-level pressure/gust/precip enrichment. | None required | `15m` / `10m` |
 | **[NOAA SWPC](https://www.swpc.noaa.gov/)** (`services.swpc.noaa.gov`) | **Solar Activity** | GOES primary 6-hour X-ray flux, latest X-ray flares, planetary K-index (`Kp`), and real-time solar wind speed. | None required | `5m` |
-| **Custom HTTP Probe** *(user-defined URL)* | **Custom Probe** | User-configured HTTP/HTTPS JSON dot-path metric extractor, threshold evaluator & RTT latency monitor (query/userinfo secrets auto-redacted). | Per-widget in `S` Settings | `15s`–`24h` *(default `60s`)* |
+| **Custom HTTP Probe** *(user-defined URL)* | **Custom Probe** | User-configured HTTP/HTTPS JSON dot-path metric extractor, threshold evaluator & RTT latency monitor (query/userinfo secrets auto-redacted). | Per-widget in `G` Config | `15s`–`24h` *(default `60s`)* |
 
 ### Embedded Offline Datasets & Local Host Sources (Zero Network)
 

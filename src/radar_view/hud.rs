@@ -369,7 +369,6 @@ fn draw_footer_right(
     state: &SceneState,
 ) {
     let s = sep(state.ascii);
-    let arrows = if state.ascii { "<->" } else { "←/→" };
     let (full, short) = match ctrl.view {
         RadarView::Cyclone => {
             let proj = ctrl.projection.label().to_ascii_uppercase();
@@ -380,15 +379,15 @@ fn draw_footer_right(
             };
             (
                 format!(
-                    "{proj} {s} {hemi} {s} {:.1}x {s} {arrows}/CLICK LOCK {s} T TOUR {s} D PROJ {s} V 3D ",
+                    "{proj} {s} {hemi} {s} {:.1}x {s} W/S/CLICK LOCK {s} T TOUR {s} V PROJ {s} A/D 3D ",
                     ctrl.zoom_factor()
                 ),
-                format!("{proj} {s} T TOUR {s} D PROJ {s} V 3D "),
+                format!("{proj} {s} T TOUR {s} V PROJ {s} A/D 3D "),
             )
         }
         RadarView::Global => (
-            format!("3D GLOBE {s} DRAG ORBIT {s} {arrows}/CLICK LOCK {s} T TOUR {s} V 2D "),
-            format!("3D GLOBE {s} T TOUR {s} V 2D "),
+            format!("3D GLOBE {s} DRAG ORBIT {s} W/S/CLICK LOCK {s} T TOUR {s} A/D 2D "),
+            format!("3D GLOBE {s} T TOUR {s} A/D 2D "),
         ),
     };
     let avail = usize::from(foot.right().saturating_sub(used_x + 1));

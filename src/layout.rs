@@ -1,3 +1,4 @@
+use crate::keymap::Dir;
 use ratatui::layout::Rect;
 
 #[derive(
@@ -38,6 +39,19 @@ impl DeskLayout {
             Self::DualScope => "DUAL",
             Self::Cinema => "CINE",
         }
+    }
+}
+
+/// Which spatial element carries the highlight cursor in Mainframe mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum DeskZone {
+    Rail,
+    Pane(usize),
+}
+
+impl Default for DeskZone {
+    fn default() -> Self {
+        Self::Pane(0)
     }
 }
 
@@ -130,6 +144,8 @@ pub struct LayoutPlan {
     pub rail: Option<Rect>,
     pub panes: [Option<PaneSlot>; 6],
     pub pane_count: usize,
+    pub page_start: usize,
+    pub page_len: usize,
 }
 
 impl LayoutPlan {
@@ -137,42 +153,178 @@ impl LayoutPlan {
         let end = self.pane_count.min(self.panes.len());
         &self.panes[..end]
     }
+
+    pub fn slot_for_widget(&self, widget_index: usize) -> Option<usize> {
+        self.panes_slice()
+            .iter()
+            .enumerate()
+            .find_map(|(slot, p)| p.filter(|s| s.index == widget_index).map(|_| slot))
+    }
 }
 
-pub fn solve(
+/// Pure desk body geometry given full terminal `area` and top-bar `header_height`.
+pub fn body_rect(area: Rect, header_height: u16) -> Rect {
+    if area.width < 20 || area.height < 8 {
+        return area;
+    }
+    let pad = u16::from(area.width >= 64);
+    Rect::new(
+        area.x + pad,
+        area.y + header_height,
+        area.width.saturating_sub(pad * 2),
+        area.height.saturating_sub(header_height + 2),
+    )
+}
+
+/// Number of enabled channels belonging to a single page of `mode` inside `body`.
+pub fn page_size(mode: DeskLayout, body: Rect, capacity: usize) -> usize {
+    match mode {
+        DeskLayout::ControlDesk => capacity.max(1),
+        DeskLayout::CommandGrid => {
+            let (cols, rows) = grid_shape(body);
+            (cols * rows) as usize
+        }
+        DeskLayout::DualScope => 2,
+        DeskLayout::Cinema => 1,
+    }
+}
+
+/// Picks default ControlDesk side pins from `page` excluding `hero`, preserving the classic
+/// 16-channel Control Wall composition when present.
+pub fn default_desk_pins(page: &[usize], hero: usize) -> [Option<usize>; 5] {
+    let order: &[usize] = match page.len() {
+        16 => &[11, 15, 0, 6, 4, 9],
+        14.. => &[9, 13, 0, 5, 3, 8],
+        13 => &[8, 12, 0, 5, 3, 9],
+        _ => &[8, 9, 0, 5, 3, 7],
+    };
+    let mut out = [None; 5];
+    let mut n = 0usize;
+    for &pos in order {
+        if let Some(&idx) = page.get(pos) {
+            push_unique_pin(&mut out, &mut n, idx, hero);
+        }
+    }
+    for &idx in page {
+        push_unique_pin(&mut out, &mut n, idx, hero);
+    }
+    out
+}
+
+fn push_unique_pin(out: &mut [Option<usize>; 5], n: &mut usize, idx: usize, hero: usize) {
+    if *n < out.len() && idx != hero && !out[..*n].contains(&Some(idx)) {
+        out[*n] = Some(idx);
+        *n += 1;
+    }
+}
+
+/// Sanitizes existing `pins` against `page` and `hero`, keeping valid pins in place and filling
+/// empty slots with remaining page channels in order.
+pub fn sync_desk_pins(pins: [Option<usize>; 5], page: &[usize], hero: usize) -> [Option<usize>; 5] {
+    let mut out = [None; 5];
+    for (slot, candidate) in pins.into_iter().enumerate() {
+        if let Some(idx) = candidate
+            && idx != hero
+            && page.contains(&idx)
+            && !out.contains(&Some(idx))
+        {
+            out[slot] = Some(idx);
+        }
+    }
+    let fallback = default_desk_pins(page, hero);
+    for slot_idx in 0..5 {
+        if out[slot_idx].is_none() {
+            let next = fallback
+                .into_iter()
+                .flatten()
+                .chain(page.iter().copied())
+                .find(|&idx| idx != hero && !out.contains(&Some(idx)));
+            out[slot_idx] = next;
+        }
+    }
+    out
+}
+
+/// Solves anchored pane geometry over `enabled` widget indices.
+pub fn solve_anchored(
     mode: DeskLayout,
     body: Rect,
+    enabled: &[usize],
     selected: usize,
-    secondary: usize,
-    widget_count: usize,
+    desk_hero: usize,
+    desk_pins: [Option<usize>; 5],
     capacity: usize,
 ) -> LayoutPlan {
     let mut plan = LayoutPlan {
         mode,
         ..LayoutPlan::default()
     };
-    if widget_count == 0 {
+    if enabled.is_empty() {
         return plan;
     }
-    let selected = selected % widget_count;
+    let n = page_size(mode, body, capacity);
+    let anchor = if mode == DeskLayout::ControlDesk {
+        desk_hero
+    } else {
+        selected
+    };
+    let pos = enabled.iter().position(|&i| i == anchor).unwrap_or(0);
+    let page_start = (pos / n) * n;
+    let page = &enabled[page_start..(page_start + n).min(enabled.len())];
+    plan.page_start = page_start;
+    plan.page_len = page.len();
     match mode {
-        DeskLayout::ControlDesk => control_desk(&mut plan, body, selected, widget_count, capacity),
-        DeskLayout::CommandGrid => command_grid(&mut plan, body, selected, widget_count),
-        DeskLayout::DualScope => dual_scope(&mut plan, body, selected, secondary, widget_count),
-        DeskLayout::Cinema => add_pane(&mut plan, selected, body, true, widget_count),
+        DeskLayout::ControlDesk => {
+            let hero = if page.contains(&desk_hero) {
+                desk_hero
+            } else {
+                page[0]
+            };
+            let pins = sync_desk_pins(desk_pins, page, hero);
+            control_desk_anchored(&mut plan, body, hero, pins, capacity);
+        }
+        DeskLayout::CommandGrid => command_grid_anchored(&mut plan, body, page, selected),
+        DeskLayout::DualScope => dual_scope_anchored(&mut plan, body, page, selected),
+        DeskLayout::Cinema => {
+            let idx = if enabled.contains(&selected) {
+                selected
+            } else {
+                enabled[0]
+            };
+            add_pane_raw(&mut plan, idx, body, true);
+        }
     }
     plan
 }
 
-fn control_desk(
-    plan: &mut LayoutPlan,
+/// Legacy compatibility entry point for tests calling positional `solve(...)`.
+pub fn solve(
+    mode: DeskLayout,
     body: Rect,
     selected: usize,
+    _secondary: usize,
     widget_count: usize,
+    capacity: usize,
+) -> LayoutPlan {
+    let enabled: Vec<usize> = (0..widget_count).collect();
+    let sel = if widget_count == 0 {
+        0
+    } else {
+        selected % widget_count
+    };
+    let pins = default_desk_pins(&enabled[..widget_count.min(capacity.max(1))], sel);
+    solve_anchored(mode, body, &enabled, sel, sel, pins, capacity)
+}
+
+fn control_desk_anchored(
+    plan: &mut LayoutPlan,
+    body: Rect,
+    hero: usize,
+    pins: [Option<usize>; 5],
     capacity: usize,
 ) {
     if capacity < 6 {
-        add_pane(plan, selected, body, true, widget_count);
+        add_pane_raw(plan, hero, body, true);
         return;
     }
     let rail_width = control_rail_width(body.width);
@@ -185,9 +337,9 @@ fn control_desk(
         body.height,
     );
     if capacity >= 12 {
-        control_twelve(plan, work, selected, widget_count);
+        control_twelve(plan, work, hero, pins);
     } else {
-        add_pane(plan, selected, clip(work, body), true, widget_count);
+        add_pane_raw(plan, hero, clip(work, body), true);
     }
 }
 
@@ -196,7 +348,7 @@ fn control_rail_width(width: u16) -> u16 {
     desired.min(width.saturating_sub(1))
 }
 
-fn control_twelve(plan: &mut LayoutPlan, work: Rect, selected: usize, widget_count: usize) {
+fn control_twelve(plan: &mut LayoutPlan, work: Rect, hero: usize, pins: [Option<usize>; 5]) {
     let lower = (work.height / 3)
         .clamp(9, 15)
         .min(work.height.saturating_sub(1));
@@ -204,7 +356,7 @@ fn control_twelve(plan: &mut LayoutPlan, work: Rect, selected: usize, widget_cou
     let side_w = control_side_width(work.width);
     let main_w = work.width.saturating_sub(side_w).saturating_sub(1);
     let main = Rect::new(work.x, work.y, main_w, top_h);
-    add_pane(plan, selected, clip(main, work), true, widget_count);
+    add_pane_raw(plan, hero, clip(main, work), true);
     let side_x = work.x.saturating_add(main_w).saturating_add(1);
     let split = top_h.div_ceil(2);
     let upper = Rect::new(side_x, work.y, side_w, split);
@@ -222,31 +374,16 @@ fn control_twelve(plan: &mut LayoutPlan, work: Rect, selected: usize, widget_cou
         bottom_cell(work, bottom_y, lower, 1),
         bottom_cell(work, bottom_y, lower, 2),
     ];
-    supporting(selected, widget_count)
-        .zip(slots)
-        .for_each(|(index, rect)| add_pane(plan, index, clip(rect, work), false, widget_count));
+    for (pin, rect) in pins.into_iter().zip(slots) {
+        if let Some(index) = pin {
+            add_pane_raw(plan, index, clip(rect, work), false);
+        }
+    }
 }
 
 fn control_side_width(width: u16) -> u16 {
     let desired = ((u32::from(width) * 3 / 10) as u16).clamp(26, 46);
     desired.min(width.saturating_sub(1))
-}
-
-fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
-    let order = if widget_count == 16 {
-        [11, 15, 0, 6, 4, 9]
-    } else if widget_count >= 14 {
-        [9, 13, 0, 5, 3, 8]
-    } else if widget_count >= 13 {
-        [8, 12, 0, 5, 3, 9]
-    } else {
-        [8, 9, 0, 5, 3, 7]
-    };
-    order
-        .into_iter()
-        .chain((0..widget_count).filter(move |index| !order.contains(index)))
-        .filter(move |&index| index != selected && index < widget_count)
-        .take(5)
 }
 
 fn bottom_cell(work: Rect, y: u16, height: u16, col: u16) -> Rect {
@@ -261,12 +398,12 @@ fn bottom_cell(work: Rect, y: u16, height: u16, col: u16) -> Rect {
     )
 }
 
-fn command_grid(plan: &mut LayoutPlan, body: Rect, selected: usize, widget_count: usize) {
+fn command_grid_anchored(plan: &mut LayoutPlan, body: Rect, page: &[usize], selected: usize) {
     let (cols, rows) = grid_shape(body);
     let cells = (cols * rows) as usize;
-    for cell in 0..cells {
+    for (cell, &index) in page.iter().take(cells).enumerate() {
         let rect = grid_cell(body, cell as u32 % cols, cell as u32 / cols, cols, rows);
-        add_pane(plan, selected + cell, rect, cell == 0, widget_count);
+        add_pane_raw(plan, index, rect, index == selected);
     }
 }
 
@@ -298,51 +435,38 @@ fn axis_slice(origin: u16, size: u16, index: u32, count: u32, gap: u16) -> (u16,
     (start as u16, end.saturating_sub(start) as u16)
 }
 
-fn dual_scope(
-    plan: &mut LayoutPlan,
-    body: Rect,
-    selected: usize,
-    secondary: usize,
-    widget_count: usize,
-) {
-    if widget_count == 1 {
-        add_pane(plan, selected, body, true, widget_count);
+fn dual_scope_anchored(plan: &mut LayoutPlan, body: Rect, page: &[usize], selected: usize) {
+    if page.len() == 1 {
+        add_pane_raw(plan, page[0], body, true);
         return;
-    }
-    let mut other = secondary % widget_count;
-    if other == selected {
-        other = (selected + 1) % widget_count;
     }
     let gap = u16::from(body.width >= 8);
     let usable = body.width.saturating_sub(gap);
     let left_w = usable / 2;
     let right_w = usable - left_w;
-    add_pane(
+    add_pane_raw(
         plan,
-        selected,
+        page[0],
         Rect::new(body.x, body.y, left_w, body.height),
-        true,
-        widget_count,
+        page[0] == selected,
     );
-    add_pane(
+    add_pane_raw(
         plan,
-        other,
+        page[1],
         Rect::new(
             body.x.saturating_add(left_w).saturating_add(gap),
             body.y,
             right_w,
             body.height,
         ),
-        false,
-        widget_count,
+        page[1] == selected,
     );
 }
 
-fn add_pane(plan: &mut LayoutPlan, index: usize, rect: Rect, primary: bool, widget_count: usize) {
-    if widget_count == 0 || plan.pane_count >= plan.panes.len() {
+fn add_pane_raw(plan: &mut LayoutPlan, index: usize, rect: Rect, primary: bool) {
+    if plan.pane_count >= plan.panes.len() {
         return;
     }
-    let index = index % widget_count;
     if plan
         .panes_slice()
         .iter()
@@ -357,6 +481,129 @@ fn add_pane(plan: &mut LayoutPlan, index: usize, rect: Rect, primary: bool, widg
         primary,
     });
     plan.pane_count += 1;
+}
+
+type NeighborCandidate = ((u8, u32, u32, usize), DeskZone);
+
+/// Finds the spatial neighbor of `from` in direction `dir`, honoring opposite-move memory.
+pub fn neighbor(
+    plan: &LayoutPlan,
+    from: DeskZone,
+    dir: Dir,
+    last_move: Option<(Dir, DeskZone)>,
+) -> Option<DeskZone> {
+    let origin = zone_rect(plan, from)?;
+    if let Some(back) = remembered_opposite(plan, origin, dir, last_move) {
+        return Some(back);
+    }
+    let mut best: Option<NeighborCandidate> = None;
+    if let Some(rail) = plan.rail {
+        consider_neighbor(&mut best, from, origin, dir, DeskZone::Rail, rail, 0);
+    }
+    for (slot, pane) in plan.panes_slice().iter().enumerate() {
+        if let Some(p) = pane {
+            consider_neighbor(
+                &mut best,
+                from,
+                origin,
+                dir,
+                DeskZone::Pane(slot),
+                p.rect,
+                slot + 1,
+            );
+        }
+    }
+    best.map(|(_, zone)| zone)
+}
+
+fn remembered_opposite(
+    plan: &LayoutPlan,
+    origin: Rect,
+    dir: Dir,
+    last_move: Option<(Dir, DeskZone)>,
+) -> Option<DeskZone> {
+    let (prev_dir, prev_zone) = last_move?;
+    if prev_dir != dir.opposite() {
+        return None;
+    }
+    let cand = zone_rect(plan, prev_zone)?;
+    beyond(origin, cand, dir).map(|_| prev_zone)
+}
+
+fn consider_neighbor(
+    best: &mut Option<NeighborCandidate>,
+    from: DeskZone,
+    origin: Rect,
+    dir: Dir,
+    zone: DeskZone,
+    rect: Rect,
+    order: usize,
+) {
+    if zone == from {
+        return;
+    }
+    if let Some(key) = score_candidate(origin, rect, dir, order)
+        && best.is_none_or(|(best_key, _)| key < best_key)
+    {
+        *best = Some((key, zone));
+    }
+}
+
+fn zone_rect(plan: &LayoutPlan, zone: DeskZone) -> Option<Rect> {
+    match zone {
+        DeskZone::Rail => plan.rail,
+        DeskZone::Pane(slot) => plan.panes_slice().get(slot).and_then(|p| p.map(|s| s.rect)),
+    }
+}
+
+fn beyond(from: Rect, cand: Rect, dir: Dir) -> Option<u32> {
+    match dir {
+        Dir::Right if u32::from(cand.x) >= rect_end(from) => {
+            Some(u32::from(cand.x) - rect_end(from))
+        }
+        Dir::Left if rect_end(cand) <= u32::from(from.x) => {
+            Some(u32::from(from.x) - rect_end(cand))
+        }
+        Dir::Down if u32::from(cand.y) >= rect_bottom(from) => {
+            Some(u32::from(cand.y) - rect_bottom(from))
+        }
+        Dir::Up if rect_bottom(cand) <= u32::from(from.y) => {
+            Some(u32::from(from.y) - rect_bottom(cand))
+        }
+        _ => None,
+    }
+}
+
+fn sideways_overlap(from: Rect, cand: Rect, dir: Dir) -> bool {
+    match dir {
+        Dir::Left | Dir::Right => {
+            u32::from(from.y) < rect_bottom(cand) && u32::from(cand.y) < rect_bottom(from)
+        }
+        Dir::Up | Dir::Down => {
+            u32::from(from.x) < rect_end(cand) && u32::from(cand.x) < rect_end(from)
+        }
+    }
+}
+
+fn score_candidate(
+    from: Rect,
+    cand: Rect,
+    dir: Dir,
+    order: usize,
+) -> Option<(u8, u32, u32, usize)> {
+    let gap = beyond(from, cand, dir)?;
+    let overlap_rank = u8::from(!sideways_overlap(from, cand, dir));
+    let side_dist = match dir {
+        Dir::Left | Dir::Right => {
+            center2(from.y, from.height).abs_diff(center2(cand.y, cand.height))
+        }
+        Dir::Up | Dir::Down => center2(from.x, from.width).abs_diff(center2(cand.x, cand.width)),
+    };
+    Some((overlap_rank, gap, side_dist, order))
+}
+
+fn center2(start: u16, len: u16) -> u32 {
+    u32::from(start) * 2 + u32::from(len)
 }
 
 fn contains(rect: Rect, col: u16, row: u16) -> bool {
@@ -463,6 +710,113 @@ mod tests {
     }
 
     #[test]
+    fn control_desk_neighbor_navigation_and_opposite_memory() {
+        let outer = Rect::new(0, 0, 160, 50);
+        let plan = solve(DeskLayout::ControlDesk, outer, 5, 6, 16, 16);
+        assert_eq!(
+            neighbor(&plan, DeskZone::Rail, Dir::Right, None),
+            Some(DeskZone::Pane(0))
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(0), Dir::Left, None),
+            Some(DeskZone::Rail)
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(0), Dir::Right, None),
+            Some(DeskZone::Pane(1))
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(1), Dir::Down, None),
+            Some(DeskZone::Pane(2))
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(2), Dir::Down, None),
+            Some(DeskZone::Pane(5))
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(3), Dir::Left, None),
+            Some(DeskZone::Rail)
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(3), Dir::Right, None),
+            Some(DeskZone::Pane(4))
+        );
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(4), Dir::Right, None),
+            Some(DeskZone::Pane(5))
+        );
+        // Opposite-move memory returns Hero -> B1 when arriving from B1 -> Up -> Hero.
+        assert_eq!(
+            neighbor(
+                &plan,
+                DeskZone::Pane(0),
+                Dir::Down,
+                Some((Dir::Up, DeskZone::Pane(3)))
+            ),
+            Some(DeskZone::Pane(3))
+        );
+    }
+
+    #[test]
+    fn command_grid_anchors_pages_and_traverses_2d_neighbors() {
+        let outer = body(160, 50);
+        let enabled: Vec<usize> = (0..10).collect();
+        let p0 = solve_anchored(
+            DeskLayout::CommandGrid,
+            outer,
+            &enabled,
+            0,
+            0,
+            [None; 5],
+            16,
+        );
+        let p4 = solve_anchored(
+            DeskLayout::CommandGrid,
+            outer,
+            &enabled,
+            4,
+            4,
+            [None; 5],
+            16,
+        );
+        assert_eq!(p0.pane_count, 6);
+        assert_eq!(p4.pane_count, 6);
+        let ids0: Vec<_> = p0.panes_slice().iter().flatten().map(|s| s.index).collect();
+        let ids4: Vec<_> = p4.panes_slice().iter().flatten().map(|s| s.index).collect();
+        assert_eq!(ids0, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(
+            ids4, ids0,
+            "highlighting within a page must not shift panes"
+        );
+        assert_eq!(
+            neighbor(&p0, DeskZone::Pane(0), Dir::Right, None),
+            Some(DeskZone::Pane(1))
+        );
+        assert_eq!(
+            neighbor(&p0, DeskZone::Pane(0), Dir::Down, None),
+            Some(DeskZone::Pane(3))
+        );
+        assert_eq!(neighbor(&p0, DeskZone::Pane(0), Dir::Left, None), None);
+        // Second page has only 4 panes (no wrapping duplicates).
+        let page2 = solve_anchored(
+            DeskLayout::CommandGrid,
+            outer,
+            &enabled,
+            7,
+            7,
+            [None; 5],
+            16,
+        );
+        let ids2: Vec<_> = page2
+            .panes_slice()
+            .iter()
+            .flatten()
+            .map(|s| s.index)
+            .collect();
+        assert_eq!(ids2, vec![6, 7, 8, 9]);
+    }
+
+    #[test]
     fn control_desk_uses_rail_for_six_and_focus_for_one() {
         let outer = Rect::new(0, 0, 100, 30);
         let six = solve(DeskLayout::ControlDesk, outer, 2, 3, 12, 6);
@@ -490,15 +844,25 @@ mod tests {
     }
 
     #[test]
-    fn dual_scope_splits_and_autopicks_distinct_secondary() {
+    fn dual_scope_anchors_pairs_and_moves_left_right() {
         let outer = body(101, 20);
-        let plan = solve(DeskLayout::DualScope, outer, 4, 4, 12, 12);
-        let panes: Vec<_> = plan.panes_slice().iter().flatten().collect();
-        assert_eq!(panes.len(), 2);
-        assert_eq!(panes[0].index, 4);
-        assert_eq!(panes[1].index, 5);
-        assert_eq!(panes[0].rect.width + panes[1].rect.width, 100);
-        assert!(panes[0].primary && !panes[1].primary);
+        let enabled: Vec<usize> = (0..12).collect();
+        let left = solve_anchored(DeskLayout::DualScope, outer, &enabled, 4, 4, [None; 5], 12);
+        let right = solve_anchored(DeskLayout::DualScope, outer, &enabled, 5, 5, [None; 5], 12);
+        let lp: Vec<_> = left.panes_slice().iter().flatten().collect();
+        let rp: Vec<_> = right.panes_slice().iter().flatten().collect();
+        assert_eq!((lp[0].index, lp[1].index), (4, 5));
+        assert_eq!((rp[0].index, rp[1].index), (4, 5));
+        assert_eq!(lp[0].rect.width + lp[1].rect.width, 100);
+        assert_eq!(
+            neighbor(&left, DeskZone::Pane(0), Dir::Right, None),
+            Some(DeskZone::Pane(1))
+        );
+        assert_eq!(
+            neighbor(&right, DeskZone::Pane(1), Dir::Left, None),
+            Some(DeskZone::Pane(0))
+        );
+        assert_eq!(neighbor(&left, DeskZone::Pane(0), Dir::Down, None), None);
     }
 
     #[test]

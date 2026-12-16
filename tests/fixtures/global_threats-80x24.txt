@@ -1,26 +1,26 @@
 ▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
- ┏━━ ▸ 05 GLOBAL THREATS ──────────────────────────────────────────── [SIM] ━━┓
+ ┏ ◆ 05 GLOBAL THREATS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [ESC] ┓
  ┃  All   World Grid   Geo-Relief   IP Stream  [TOUR]                         ┃
- │ WORLD THREAT GRID · US                                                     │
- │                                                          US       DECRYPT  │
- │                         ⢀⢀⡤⠠⢄⡀                          +A0F:01F7+F9010A7: │
- │                       ⣀⠖⠙⠄⣀⡀⡵⠝⠐⠄⡀                       7A:AFA9F111++++AAF │
- │                      ⢰⠁⢀⢿⡎⠠⢹⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤9:97A70000FAFA:A09 │
- │                      ⡇⡇⡎⠈⠈⠑⠉⠢⡀ ⠈⠈⡇                      9:000A0++++9A7:9+F │
- │                      ⢱⡗⡇⡧⠤⠤⠈⡆⠈⢂⢲⢰⠁                       US-CENT  4759 IP  │
- │                       ⠓⣵⡀⣀⣀⣇⠈⡀⢴⡕⠃                       198.51.100.10      │
- │                         ⠉⠒⠢⠤⠟⠋⠁                          ms17-010-exploit  │
- │                                                                            │
- │ IP ANALYSIS STREAM · LIVE FEED                                 112 SAMPLES │
- │ CAT CC IP ADDRESS       ASN      THREAT VECTOR        SEN  ST              │
- │▸ A  ID 192.0.2.204     AS7739   router-rce            6S  INSP             │
- │  B  US 198.51.100.126  AS14113  ssh-tunnel-abuse      4S  FLAG             │
- │  A  US 198.51.100.155  AS14126  malware-download      7S  DROP             │
- │  C  US 198.51.100.184  AS14139  telnet-bruteforce     1S  DROP             │
- │  B  US 198.51.100.213  AS14152  rdp-bruteforce        4S  FLAG             │
+ ┃ WORLD THREAT GRID · US                                                     ┃
+ ┃                                                          US       DECRYPT  ┃
+ ┃                         ⢀⢀⡤⠠⢄⡀                          +A0F:01F7+F9010A7: ┃
+ ┃                       ⣀⠖⠙⠄⣀⡀⡵⠝⠐⠄⡀                       7A:AFA9F111++++AAF ┃
+ ┃                      ⢰⠁⢀⢿⡎⠠⢹⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤9:97A70000FAFA:A09 ┃
+ ┃                      ⡇⡇⡎⠈⠈⠑⠉⠢⡀ ⠈⠈⡇                      9:000A0++++9A7:9+F ┃
+ ┃                      ⢱⡗⡇⡧⠤⠤⠈⡆⠈⢂⢲⢰⠁                       US-CENT  4759 IP  ┃
+ ┃                       ⠓⣵⡀⣀⣀⣇⠈⡀⢴⡕⠃                       198.51.100.10      ┃
+ ┃                         ⠉⠒⠢⠤⠟⠋⠁                          ms17-010-exploit  ┃
+ ┃                                                                            ┃
+ ┃ IP ANALYSIS STREAM · LIVE FEED                                 112 SAMPLES ┃
+ ┃ CAT CC IP ADDRESS       ASN      THREAT VECTOR        SEN  ST              ┃
+ ┃▸ A  ID 192.0.2.204     AS7739   router-rce            6S  INSP             ┃
+ ┃  B  US 198.51.100.126  AS14113  ssh-tunnel-abuse      4S  FLAG             ┃
+ ┃  A  US 198.51.100.155  AS14126  malware-download      7S  DROP             ┃
+ ┃  C  US 198.51.100.184  AS14139  telnet-bruteforce     1S  DROP             ┃
+ ┃  B  US 198.51.100.213  AS14152  rdp-bruteforce        4S  FLAG             ┃
  ┃  B  UA 203.0.113.27    AS15895  ssh-bruteforce        2S  FLAG             ┃
- ┗━━────────────────────────────────────────────────────────────────────────━━┛
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ────────────────────────────────────────────────────────────────────────────────
- ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
+ ◆ GLOBAL THREATS  A/D Section  W/S Country  T Tour  F Inspect IP         ▸ RUN
 
-Styled buffer FNV: d76c5c46e24214d0
+Styled buffer FNV: a113784aaf77cdf4

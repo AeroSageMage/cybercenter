@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    layout::{HitMap, HitTarget},
+    holo::hud::PaneFocus,
+    keymap::FocusMode,
+    layout::{DeskZone, HitMap, HitTarget, LayoutPlan},
     theme::{AMBER, BAR, BASE, EDGE, MINT, MUTED, TEAL, TEXT, bold, fg, right, row, write},
 };
 use ratatui::text::Span;
@@ -12,7 +14,7 @@ pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hit
         write(
             frame.buffer_mut(),
             area,
-            "No enabled channels. G Configurations   R Replace",
+            "No enabled channels. G Config   R Replace",
             fg(AMBER),
         );
         return;
@@ -28,33 +30,34 @@ pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hit
             area,
             state,
             selected,
+            PaneFocus::Active,
             &instance_snapshots(state, selected, raw),
             hits,
         );
         return;
     }
     let header_height = top_bar::render(frame, area, state, hits);
-    let pad = u16::from(area.width >= 64);
-    let body = Rect::new(
-        area.x + pad,
-        area.y + header_height,
-        area.width - pad * 2,
-        area.height.saturating_sub(header_height + 2),
-    );
+    let body = crate::layout::body_rect(area, header_height);
     let count = capacity(area.width, area.height);
     if count == 1 || matches!(state.screen, Screen::Fullscreen) {
+        let pfocus = if state.is_widget_active() {
+            PaneFocus::Active
+        } else {
+            PaneFocus::Highlighted
+        };
         pane(
             frame,
             body,
             state,
             selected,
+            pfocus,
             &instance_snapshots(state, selected, raw),
             hits,
         );
     } else {
         wall(frame, body, state, raw, &enabled, hits);
     }
-    footer(frame, area, state, count, hits);
+    footer(frame, area, state, hits);
 }
 
 struct SnapshotCache {
@@ -106,22 +109,32 @@ fn wall(
 ) {
     let count = capacity(frame.area().width, frame.area().height);
     let plan = state.layout_plan(area, count, enabled);
-    let position = enabled
-        .iter()
-        .position(|&i| i == state.selected)
-        .unwrap_or(0);
-    let start = position / count * count;
     let mut cached = SnapshotCache::new();
     if let Some(rail) = plan.rail {
-        for &index in enabled.iter().skip(start).take(count) {
+        for &index in enabled.iter().skip(plan.page_start).take(plan.page_len) {
             cached.insert(index, instance_snapshots(state, index, raw));
         }
-        directory(frame, rail, state, start, &cached, hits);
+        directory(frame, rail, state, &plan, &cached, hits);
     }
-    for slot in plan.panes.iter().flatten() {
+    let rail_focused = plan.rail.is_some()
+        && state.nav.focus == FocusMode::Mainframe
+        && state.nav.zone == DeskZone::Rail;
+    for slot in plan.panes_slice().iter().flatten() {
         let data =
             cached.get_or_insert_with(slot.index, || instance_snapshots(state, slot.index, raw));
-        pane(frame, slot.rect, state, slot.index, data, hits);
+        let pfocus = pane_focus(state, slot.index, rail_focused);
+        pane(frame, slot.rect, state, slot.index, pfocus, data, hits);
+    }
+}
+
+fn pane_focus(state: &ViewState, index: usize, rail_focused: bool) -> PaneFocus {
+    if rail_focused || index != state.selected {
+        return PaneFocus::Idle;
+    }
+    if state.is_widget_active() {
+        PaneFocus::Active
+    } else {
+        PaneFocus::Highlighted
     }
 }
 
@@ -129,20 +142,39 @@ fn directory(
     frame: &mut Frame,
     rect: Rect,
     state: &ViewState,
-    start: usize,
+    plan: &LayoutPlan,
     data: &SnapshotCache,
     hits: &mut HitMap,
 ) {
+    let start = plan.page_start;
     let tag = format!("{:02}–{:02}", start + 1, start + data.len());
-    let inner = crate::holo::hud::plate(frame, rect, "CHANNELS", &tag, MUTED, false, state.ascii);
+    let rail_focus = if state.nav.focus == FocusMode::Mainframe && state.nav.zone == DeskZone::Rail
+    {
+        PaneFocus::Highlighted
+    } else {
+        PaneFocus::Idle
+    };
+    let accent = if rail_focus == PaneFocus::Highlighted {
+        MINT
+    } else {
+        MUTED
+    };
+    let inner = crate::holo::hud::plate(
+        frame,
+        rect,
+        "CHANNELS",
+        &tag,
+        accent,
+        rail_focus,
+        state.ascii,
+    );
     if inner.is_empty() {
         return;
     }
-    let stride = ((inner.height.saturating_sub(1) as usize / data.len()).clamp(1, 3)) as u16;
+    let stride = ((inner.height.saturating_sub(1) as usize / data.len().max(1)).clamp(1, 3)) as u16;
     let top = u16::from(inner.height as usize > data.len() * stride as usize + 1);
     for (n, (i, sources)) in data.iter().enumerate() {
         let y = top + n as u16 * stride;
-        let line = row(inner, y);
         hits.push(
             Rect::new(
                 inner.x,
@@ -152,36 +184,57 @@ fn directory(
             ),
             HitTarget::RailSlot(i),
         );
-        directory_entry(frame, line, state, i);
+        directory_entry(frame, row(inner, y), state, plan, i);
         if stride > 1 {
-            let r = row(inner, y + 1);
-            let w = &state.widgets()[i];
-            let mut s = summary(w, sources);
-            if state.mode == Mode::Default && origin(w.kind, sources, state.mode) == "SIM" {
-                s = format!("SIM · {s}");
-            }
-            theme::ellipsize(frame.buffer_mut(), inset_left(r, 4), &s, fg(MUTED));
+            directory_summary(frame, row(inner, y + 1), state, i, sources);
         }
     }
-    let used = top + data.len() as u16 * stride;
-    if used < inner.height {
-        let size = capacity(frame.area().width, frame.area().height);
-        let pages = panel_count(state).div_ceil(size);
-        let status = if pages > 1 {
-            format!(" PgUp/Dn  {}/{}", start / size + 1, pages)
-        } else {
-            format!(" {} channels", data.len())
-        };
-        write(
-            frame.buffer_mut(),
-            row(inner, inner.height - 1),
-            &status,
-            fg(MUTED),
-        );
-    }
+    directory_footer(
+        frame,
+        inner,
+        state,
+        start,
+        data.len(),
+        top + data.len() as u16 * stride,
+    );
 }
 
-fn directory_entry(frame: &mut Frame, r: Rect, state: &ViewState, i: usize) {
+fn directory_summary(frame: &mut Frame, r: Rect, state: &ViewState, i: usize, sources: &Sources) {
+    let w = &state.widgets()[i];
+    let mut s = summary(w, sources);
+    if state.mode == Mode::Default && origin(w.kind, sources, state.mode) == "SIM" {
+        s = format!("SIM · {s}");
+    }
+    theme::ellipsize(frame.buffer_mut(), inset_left(r, 4), &s, fg(MUTED));
+}
+
+fn directory_footer(
+    frame: &mut Frame,
+    inner: Rect,
+    state: &ViewState,
+    start: usize,
+    count: usize,
+    used: u16,
+) {
+    if used >= inner.height {
+        return;
+    }
+    let size = capacity(frame.area().width, frame.area().height);
+    let pages = panel_count(state).div_ceil(size);
+    let status = if pages > 1 {
+        format!(" PgUp/Dn  {}/{}", start / size + 1, pages)
+    } else {
+        format!(" {count} channels")
+    };
+    write(
+        frame.buffer_mut(),
+        row(inner, inner.height - 1),
+        &status,
+        fg(MUTED),
+    );
+}
+
+fn directory_entry(frame: &mut Frame, r: Rect, state: &ViewState, plan: &LayoutPlan, i: usize) {
     let w = &state.widgets()[i];
     let active = i == state.selected;
     let buf = frame.buffer_mut();
@@ -189,9 +242,37 @@ fn directory_entry(frame: &mut Frame, r: Rect, state: &ViewState, i: usize) {
     buf.set_style(r, style);
     let marker = if active { "▸" } else { " " };
     let index = format!("{marker}{:02} ", state.channel_number(i));
-    theme::ellipsize(buf, r, &format!("{index}{}", w.label()), style);
+    let badge = rail_slot_badge(plan, i, state.ascii);
+    let text_rect = Rect {
+        width: r.width.saturating_sub(2),
+        ..r
+    };
+    theme::ellipsize(buf, text_rect, &format!("{index}{}", w.label()), style);
     if !active {
-        write(buf, r, &index, fg(TEAL));
+        write(buf, text_rect, &index, fg(TEAL));
+    }
+    if r.width >= 10 {
+        let bstyle = if active {
+            style
+        } else if badge == "·" || badge == "." {
+            fg(MUTED)
+        } else {
+            fg(TEAL)
+        };
+        right(buf, r, badge, bstyle);
+    }
+}
+
+fn rail_slot_badge(plan: &LayoutPlan, widget_index: usize, ascii: bool) -> &'static str {
+    match plan.slot_for_widget(widget_index) {
+        Some(0) => "H",
+        Some(1) => "1",
+        Some(2) => "2",
+        Some(3) => "3",
+        Some(4) => "4",
+        Some(5) => "5",
+        _ if ascii => ".",
+        _ => "·",
     }
 }
 
@@ -318,6 +399,7 @@ fn pane(
     r: Rect,
     state: &ViewState,
     index: usize,
+    pfocus: PaneFocus,
     data: &Sources,
     hits: &mut HitMap,
 ) {
@@ -325,7 +407,7 @@ fn pane(
     let widget = &state.widgets()[index];
     let scene = scene(state, widget, data);
     let title = format!("{:02} {}", state.channel_number(index), widget.label());
-    let accent = if state.selected == index {
+    let accent = if pfocus != PaneFocus::Idle {
         scene.accent
     } else {
         TEXT
@@ -336,26 +418,60 @@ fn pane(
         &title,
         origin(widget.kind, data, state.mode),
         accent,
-        state.selected == index,
+        pfocus,
         state.ascii,
     );
     scenes::render(frame.buffer_mut(), inner, widget.kind, &scene);
-    if index != state.selected {
+    if pfocus == PaneFocus::Highlighted {
+        draw_highlight_prompt(frame, r, widget.kind, state.ascii);
         return;
     }
+    if pfocus == PaneFocus::Active {
+        draw_active_chrome(frame, inner, state, widget.kind, &scene, data, hits);
+    }
+}
+
+fn draw_highlight_prompt(frame: &mut Frame, r: Rect, kind: Kind, ascii: bool) {
+    if r.width < 26 || r.height < 4 {
+        return;
+    }
+    let prompt = match (kind.is_interactive(), ascii) {
+        (true, true) => " [E Engage] ",
+        (true, false) => " ▸ E Engage ",
+        (false, true) => " [E Full] ",
+        (false, false) => " ▸ E Full ",
+    };
+    let border_bottom = Rect::new(r.x + 3, r.bottom() - 1, r.width.saturating_sub(6), 1);
+    right(frame.buffer_mut(), border_bottom, prompt, fg(TEAL));
+}
+
+fn draw_active_chrome(
+    frame: &mut Frame,
+    inner: Rect,
+    state: &ViewState,
+    kind: Kind,
+    scene: &SceneState,
+    data: &Sources,
+    hits: &mut HitMap,
+) {
     hits.focused_inner = Some(inner);
-    if widget.kind == Kind::Flights {
+    if kind == Kind::Flights {
         if state.flight_search.active {
             dialogs::flights(frame, inner, &state.flight_search, data);
             return;
         }
-        flight_controls(frame, inner, &scene, hits);
+        flight_controls(frame, inner, scene, hits);
     }
-    register_pane_tabs(widget.kind, inner, &scene, hits);
-    register_track_hits(widget.kind, inner, &scene, hits);
-    if widget.kind == Kind::Wireframe && inner.width >= 27 && inner.height >= 9 {
+    register_pane_tabs(kind, inner, scene, hits);
+    register_track_hits(kind, inner, scene, hits);
+    if kind == Kind::Wireframe && inner.width >= 27 && inner.height >= 9 {
         let line = row(theme::inset(inner, 1, 0), inner.height - 1);
-        write(frame.buffer_mut(), line, "D  Change model", fg(MUTED));
+        write(
+            frame.buffer_mut(),
+            line,
+            "WASD Orbit  V Model  T Reset",
+            fg(MUTED),
+        );
     }
 }
 
@@ -540,7 +656,7 @@ fn write_rule(buf: &mut ratatui::buffer::Buffer, r: Rect, style: ratatui::style:
     }
 }
 
-fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: &mut HitMap) {
+fn footer(frame: &mut Frame, area: Rect, state: &ViewState, hits: &mut HitMap) {
     let top = row(area, area.height - 2);
     let line = row(area, area.height - 1);
     let buf = frame.buffer_mut();
@@ -549,19 +665,35 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: 
         write(buf, top, &format!(" {} ", state.notice), fg(AMBER).bg(BASE));
     }
     theme::fill(buf, line, BAR);
-    let focus = if matches!(state.screen, Screen::Fullscreen) {
-        ("Esc", "Back")
+    if state.nav.quit_armed {
+        write(
+            buf,
+            line,
+            " Press Q again to quit  (any other key cancels) ",
+            bold(BASE).bg(AMBER),
+        );
+        return;
+    }
+    let active = state.is_widget_active();
+    let fullscreen = matches!(state.screen, Screen::Fullscreen);
+    let entries = footer_entries(state, active, fullscreen);
+    let prefix = if active {
+        format!(
+            " {} {} ",
+            if state.ascii { "*" } else { "◆" },
+            state.widget().label()
+        )
     } else {
-        ("Enter", "Focus")
+        String::new()
     };
-    let keys_width = footer_keys_width(focus, count);
+    let keys_width = Span::raw(&prefix).width() as u16 + entries_width(&entries);
     let status = motion_status(state, area.width, keys_width);
     let left_width = if area.width >= 45 {
         area.width.saturating_sub(Span::raw(&status).width() as u16)
     } else {
         area.width
     };
-    footer_keys(buf, line, left_width, focus, count, hits);
+    footer_keys(buf, line, left_width, &prefix, &entries, hits);
     if area.width >= 45 {
         right(
             buf,
@@ -572,36 +704,39 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: 
     }
 }
 
-fn footer_channel(count: usize) -> (&'static str, &'static str) {
-    if count == 1 {
-        ("Tab", "Next")
-    } else {
-        ("Tab", "Channel")
+fn footer_entries(
+    state: &ViewState,
+    active: bool,
+    fullscreen: bool,
+) -> Vec<(&'static str, &'static str)> {
+    if active {
+        return crate::keymap::widget_footer_entries(state.widget().kind, fullscreen);
     }
-}
-
-fn footer_entries<'a>(
-    channel: (&'a str, &'a str),
-    focus: (&'a str, &'a str),
-) -> [(&'a str, &'a str); 12] {
-    [
-        ("~", "Commands"),
-        channel,
-        focus,
-        ("W", "Layout"),
-        ("E", "Theme"),
+    let engage = if state.nav.zone == DeskZone::Rail {
+        "Hero"
+    } else if state.widget().kind.is_interactive() {
+        "Engage"
+    } else {
+        "Full"
+    };
+    vec![
+        ("WASD", "Move"),
+        ("E", engage),
         ("R", "Replace"),
-        ("A", "Source"),
-        ("S", "Settings"),
-        ("D", "Mode"),
-        ("X", "CRT"),
+        ("G", "Config"),
+        ("V", "Layout"),
+        ("T", "Rotate"),
+        ("Tab", "Ch"),
+        ("C", "Theme"),
+        ("X", "Src"),
+        ("~", "Cmds"),
         ("Z", "Help"),
-        ("Q", "Quit"),
+        ("QQ", "Quit"),
     ]
 }
 
-fn footer_keys_width(focus: (&str, &str), count: usize) -> u16 {
-    footer_entries(footer_channel(count), focus)
+fn entries_width(entries: &[(&str, &str)]) -> u16 {
+    entries
         .iter()
         .map(|(key, label)| key.len() + label.len() + 3)
         .sum::<usize>() as u16
@@ -611,15 +746,24 @@ fn footer_keys(
     buf: &mut ratatui::buffer::Buffer,
     line: Rect,
     left_width: u16,
-    focus: (&str, &str),
-    count: usize,
+    prefix: &str,
+    keys: &[(&str, &str)],
     hits: &mut HitMap,
 ) {
-    let keys = footer_entries(footer_channel(count), focus);
     let mut x = line.x;
-    for (key, label) in keys {
+    if !prefix.is_empty() {
+        let pw = (Span::raw(prefix).width() as u16).min(left_width);
+        write(
+            buf,
+            Rect::new(x, line.y, pw, 1),
+            prefix,
+            bold(BASE).bg(MINT),
+        );
+        x = x.saturating_add(pw);
+    }
+    for &(key, label) in keys {
         let text = format!(" {key} {label} ");
-        if x - line.x + text.len() as u16 > left_width {
+        if x.saturating_sub(line.x) + text.len() as u16 > left_width {
             break;
         }
         let r = Rect::new(x, line.y, text.len() as u16, 1);
@@ -634,8 +778,8 @@ fn footer_keys(
 
 fn footer_hit(key: &str) -> Option<HitTarget> {
     match key {
-        "E" => Some(HitTarget::ThemePill),
-        "W" => Some(HitTarget::LayoutPill),
+        "C" => Some(HitTarget::ThemePill),
+        "V" => Some(HitTarget::LayoutPill),
         _ => None,
     }
 }
@@ -646,10 +790,16 @@ fn motion_status(state: &ViewState, width: u16, keys_width: u16) -> String {
     } else {
         "▸ RUN"
     };
+    let mode_tag = if matches!(state.screen, Screen::Fullscreen) {
+        "FULL"
+    } else if state.is_widget_active() {
+        "WIDGET"
+    } else {
+        state.layout().short()
+    };
     let theme = state.config.theme.short();
-    let layout = state.layout().short();
     let verbose = format!(
-        " {motion}  /  {theme} · {layout}  /  {} FPS  /  {}  ",
+        " {motion}  /  {theme} · {mode_tag}  /  {} FPS  /  {}  ",
         state.config.fps,
         if state.config.rotation.enabled {
             "ROTATE"
@@ -660,7 +810,7 @@ fn motion_status(state: &ViewState, width: u16, keys_width: u16) -> String {
     if width >= keys_width + Span::raw(&verbose).width() as u16 {
         return verbose;
     }
-    let compact = format!(" {motion}  /  {theme} · {layout} ");
+    let compact = format!(" {motion}  /  {theme} · {mode_tag} ");
     if width >= keys_width + Span::raw(&compact).width() as u16 {
         return compact;
     }
@@ -689,6 +839,7 @@ mod tests {
             seed: 1,
             selected,
             secondary: selected,
+            nav: Default::default(),
             paused: false,
             ascii: false,
             reduced_color: false,

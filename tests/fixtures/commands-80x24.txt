@@ -1,12 +1,11 @@
-┌ [1] COMMANDS | [2] CONFIGURATIONS ─────────────────────────────── 20 matches ┐
+┌ [Tab] COMMANDS | CONFIGURATIONS ───────────────────────────────── 19 matches ┐
 │                                                                              │
 │  ~ channel▏                                                                  │
 │                                                                              │
-│   Inspect channel source                                                  A  │
-│   Channel settings                                                        S  │
+│   Inspect channel source                                                  X  │
 │   Next channel page                                                    PgDn  │
-│ ▸ Previous channel page                                                PgUp  │
-│   Channel 01  MARKET TAPE                                              Jump  │
+│   Previous channel page                                                PgUp  │
+│ ▸ Channel 01  MARKET TAPE                                              Jump  │
 │   Channel 02  WEATHER                                                  Jump  │
 │   Channel 03  WEATHER RADAR                                            Jump  │
 │   Channel 04  SOLAR ACTIVITY                                           Jump  │
@@ -19,8 +18,9 @@
 │   Channel 11  SEISMOLOGY                                               Jump  │
 │   Channel 12  SYSTEM TELEMETRY                                         Jump  │
 │   Channel 13  MATRIX                                                   Jump  │
+│   Channel 14  STARFIELD                                                Jump  │
 │                                                                              │
 │ ↑↓ Select   Enter Run   Tab Configurations   Esc Close                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: 72b09bfacb0f5a75
+Styled buffer FNV: b47196cd7575dee0

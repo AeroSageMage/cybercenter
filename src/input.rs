@@ -13,6 +13,7 @@ const MAX_ZOOM: f32 = 2.5;
 pub enum MouseAction {
     None,
     FocusPane(usize),
+    FocusRail(usize),
     ToggleFullscreen(usize),
     CycleLayout,
     CycleTheme,
@@ -124,7 +125,8 @@ impl MouseState {
 
 fn click_action(target: HitTarget) -> MouseAction {
     match target {
-        HitTarget::Pane(index) | HitTarget::RailSlot(index) => MouseAction::FocusPane(index),
+        HitTarget::Pane(index) => MouseAction::FocusPane(index),
+        HitTarget::RailSlot(index) => MouseAction::FocusRail(index),
         HitTarget::LayoutPill => MouseAction::CycleLayout,
         HitTarget::ThemePill => MouseAction::CycleTheme,
         HitTarget::ScopeTab(tab) => MouseAction::SelectScopeTab(tab),
@@ -257,7 +259,7 @@ mod tests {
         state.reset();
         assert_eq!(
             click(&mut state, &hits, 11, 2, 2_000),
-            MouseAction::FocusPane(7)
+            MouseAction::FocusRail(7)
         );
         state.reset();
         assert_eq!(

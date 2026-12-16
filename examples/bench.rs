@@ -190,6 +190,7 @@ fn make_state(kind: Option<Kind>, theme: ThemeId, layout: DeskLayout) -> ViewSta
         seed: 42,
         selected: 4,
         secondary: 5,
+        nav: Default::default(),
         paused: false,
         ascii: false,
         reduced_color: false,

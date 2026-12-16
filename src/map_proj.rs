@@ -907,7 +907,7 @@ pub fn draw_tabs(buf: &mut Buffer, r: Rect, active: AirProjection, ascii: bool) 
         write(buf, Rect::new(x, r.y, w, 1), &text, style);
         x = x.saturating_add(w + 1);
     }
-    let hint = if ascii { "D Projection" } else { "D Proj" };
+    let hint = if ascii { "A/D Projection" } else { "A/D Proj" };
     let free = r.right().saturating_sub(x);
     if free as usize >= hint.len() + 2 {
         let hx = r.right().saturating_sub(hint.len() as u16 + 1);

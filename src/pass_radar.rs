@@ -56,7 +56,7 @@ pub fn render(
         let text = if ascii {
             "</> Target   V Next view   T Tour"
         } else {
-            "←/→ Target   V Next view   T Tour"
+            "W/S Target   V Next view   T Tour"
         };
         write(buf, line, text, fg(MUTED));
     }

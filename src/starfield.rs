@@ -236,9 +236,9 @@ fn draw_tab_hint(buf: &mut Buffer, r: Rect, used_right: u16, ascii: bool) {
     let hint = if ascii {
         "</> D Mode - T Shuffle"
     } else {
-        "←/→ D Mode · T Shuffle"
+        "A/D Mode · T Shuffle"
     };
-    let short = if ascii { "</> D  T" } else { "←/→ D · T" };
+    let short = if ascii { "A/D  T" } else { "A/D · T" };
     let free = r.right().saturating_sub(used_right);
     let label = if free as usize >= hint.chars().count() + 2 {
         hint
