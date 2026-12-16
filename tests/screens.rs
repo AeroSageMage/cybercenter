@@ -1129,9 +1129,9 @@ fn release_radar_keeps_versions_visible_without_claiming_demo_is_live() {
         for label in [
             "RELEASE RADAR",
             "DEMO / STABLE RELEASES",
-            "ratatui/ratatui",
-            "starship/starship",
-            "burntsushi/ripgrep",
+            "masterhej/cybercenter",
+            "masterhej/stratacat",
+            "masterhej/whodis",
             "sample-v1.0",
         ] {
             assert!(screen.contains(label), "{w}x{h} missing {label}\n{screen}");

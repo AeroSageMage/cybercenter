@@ -670,7 +670,12 @@ pub(crate) mod tests {
             holo::begin_frame(caps, false, false, false);
             draw(&mut buf, area, &state);
             holo::skip_rects(|rects| assert_eq!(rects.len(), if reduced { 0 } else { panels }));
-            assert_eq!(buf.content.iter().any(|c| !c.symbol().is_ascii()), reduced);
+            let has_braille = buf.content.iter().any(|c| {
+                c.symbol()
+                    .chars()
+                    .any(|ch| ('\u{2800}'..='\u{28FF}').contains(&ch))
+            });
+            assert_eq!(has_braille, reduced);
         }
         holo::begin_frame(Default::default(), false, false, false);
     }

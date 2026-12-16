@@ -182,7 +182,7 @@ mod tests {
         )
         .unwrap();
         let mut result = collect(
-            &ServiceId::DEFAULT,
+            &[ServiceId::GitHub, ServiceId::Cloudflare, ServiceId::Npm],
             [
                 Err(FeedError {
                     message: "rate limited".into(),

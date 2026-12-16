@@ -7,8 +7,18 @@ use std::{
 
 pub const MAX_DASHBOARD_WIDGETS: usize = 24;
 pub(crate) const COASTAL_DEFAULT_STATION: &str = "9414290";
-pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 3] =
-    ["ratatui/ratatui", "starship/starship", "burntsushi/ripgrep"];
+pub(crate) const RELEASE_MAX_REPOS: usize = 12;
+pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 9] = [
+    "masterhej/cybercenter",
+    "masterhej/stratacat",
+    "masterhej/whodis",
+    "masterhej/aeris",
+    "masterhej/cybermaps",
+    "masterhej/cybersnapper",
+    "masterhej/todobench",
+    "masterhej/pixel-gallery-redirect",
+    "masterhej/openairshipscom",
+];
 
 pub(crate) fn valid_release_repo(value: &str) -> bool {
     let Some((owner, repo)) = value.trim().split_once('/') else {
@@ -96,7 +106,7 @@ pub(crate) fn release_repositories(configured: &[String]) -> Vec<String> {
         if !out.contains(&repo) {
             out.push(repo);
         }
-        if out.len() == 4 {
+        if out.len() == RELEASE_MAX_REPOS {
             break;
         }
     }
@@ -519,9 +529,12 @@ impl Config {
     }
 
     fn validate_release_repos(&self) -> Result<(), String> {
-        if self.release_repos.len() > 4 || invalid_release_repos(&self.release_repos) {
+        if self.release_repos.len() > RELEASE_MAX_REPOS
+            || invalid_release_repos(&self.release_repos)
+        {
             return Err(
-                "release_repos accepts up to four public owner/repo, npm:package or pypi:package entries".into(),
+                "release_repos accepts up to twelve public owner/repo, npm:package or pypi:package entries"
+                    .into(),
             );
         }
         Ok(())

@@ -336,7 +336,7 @@ pub enum ServiceId {
 }
 
 impl ServiceId {
-    pub(crate) const DEFAULT: [Self; 3] = [Self::GitHub, Self::Cloudflare, Self::Npm];
+    pub(crate) const DEFAULT: [Self; 5] = Self::ALL;
     pub(crate) const ALL: [Self; 5] = [
         Self::GitHub,
         Self::Cloudflare,

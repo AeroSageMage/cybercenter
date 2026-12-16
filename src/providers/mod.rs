@@ -1364,7 +1364,13 @@ mod tests {
     fn status_decks_keep_default_cache_key_and_separate_custom_sets() {
         let mut config = crate::config::Config::default();
         assert_eq!(signature(&config, None, "service-status"), "");
-        config.status_services = vec!["GitHub".into(), "cloudflare".into(), "npm".into()];
+        config.status_services = vec![
+            "GitHub".into(),
+            "cloudflare".into(),
+            "npm".into(),
+            "Docker".into(),
+            "openai".into(),
+        ];
         assert_eq!(signature(&config, None, "service-status"), "");
         config.status_services = vec!["openai".into(), "DOCKER".into(), "docker".into()];
         assert_eq!(signature(&config, None, "service-status"), "openai,docker");
