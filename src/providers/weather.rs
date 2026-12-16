@@ -1,41 +1,65 @@
-use super::{Acquired, FeedError, acquired, get, snapshot};
+use super::{Acquired, FeedError, acquired, get, indexed_locations, snapshot};
 use crate::{
     config::{City, Config},
     model::{CityWeather, ForecastDay, Point, Snapshot, sanitize},
 };
 use serde_json::Value;
 
+const FORECAST: &str = "https://api.open-meteo.com/v1/forecast";
+
 pub(super) fn fetch(agent: &ureq::Agent, config: &Config) -> Result<Acquired, FeedError> {
-    collect(config, |city| load_city(agent, city)).map(acquired)
+    fetch_from(agent, FORECAST, config)
 }
 
-fn load_city(agent: &ureq::Agent, city: &City) -> Result<(CityWeather, u64), FeedError> {
+fn fetch_from(agent: &ureq::Agent, endpoint: &str, config: &Config) -> Result<Acquired, FeedError> {
+    let cities = &config.cities[..config.cities.len().min(16)];
+    if cities.is_empty() {
+        return Ok(acquired(snapshot("weather", "Open-Meteo", 0)));
+    }
+    let lat = cities
+        .iter()
+        .map(|city| city.lat.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let lon = cities
+        .iter()
+        .map(|city| city.lon.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=7&wind_speed_unit=ms&timezone=auto",
-        city.lat, city.lon
+        "{endpoint}?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=7&wind_speed_unit=ms&timezone=auto"
     );
-    let (raw, _, _) = get(agent, &url, 65536)?;
-    parse(&raw, &city.name)
+    let (raw, _, _) = get(agent, &url, 128 * 1024)?;
+    parse_batch(&raw, cities).map(acquired)
 }
 
-fn collect(
-    config: &Config,
-    mut load: impl FnMut(&City) -> Result<(CityWeather, u64), FeedError>,
-) -> Result<Snapshot, FeedError> {
+fn parse_batch(raw: &str, cities: &[City]) -> Result<Snapshot, FeedError> {
+    let json: Value = serde_json::from_str(raw)
+        .map_err(|_| FeedError::new("Invalid Open-Meteo forecast response"))?;
+    let rows = match json {
+        Value::Array(rows) => rows,
+        Value::Object(_) if cities.len() == 1 => vec![json],
+        _ => return Err(FeedError::new("Open-Meteo did not return a forecast batch")),
+    };
+    let indexed = indexed_locations(rows, cities.len(), |row| {
+        let fields = row.as_object()?;
+        match fields.get("location_id") {
+            None => Some(0),
+            Some(id) => usize::try_from(id.as_u64()?).ok(),
+        }
+    })?;
     let mut snap = snapshot("weather", "Open-Meteo", 0);
-    let mut successes = 0usize;
-    let mut failure = None;
-    for city in config.cities.iter().take(16) {
-        match load(city) {
-            Ok((weather, observed)) => {
-                successes += 1;
-                add_city(&mut snap, city, weather, observed);
-            }
-            Err(error) => failure = Some(error),
+    for (city, row) in cities.iter().zip(indexed) {
+        if let Some(row) = row
+            && let Ok((weather, observed)) = parse(&row, &city.name)
+        {
+            add_city(&mut snap, city, weather, observed);
         }
     }
-    if successes == 0 && !config.cities.is_empty() {
-        return Err(failure.unwrap_or_else(|| FeedError::new("weather request failed")));
+    if snap.weather.is_empty() {
+        return Err(FeedError::new(
+            "No requested city had a usable weather forecast",
+        ));
     }
     Ok(snap)
 }
@@ -55,13 +79,12 @@ fn add_city(snap: &mut Snapshot, city: &City, weather: CityWeather, observed: u6
     snap.weather.push(weather);
 }
 
-fn parse(raw: &str, name: &str) -> Result<(CityWeather, u64), FeedError> {
-    let json: Value = serde_json::from_str(raw).map_err(|e| FeedError::new(e.to_string()))?;
+fn parse(json: &Value, name: &str) -> Result<(CityWeather, u64), FeedError> {
     let c = &json["current"];
     let local_time = c["time"].as_str().unwrap_or("");
     let offset = json["utc_offset_seconds"].as_i64().unwrap_or(0);
     let observed = sgp4::chrono::NaiveDateTime::parse_from_str(local_time, "%Y-%m-%dT%H:%M")
-        .map(|dt| (dt.and_utc().timestamp() - offset).max(0) as u64)
+        .map(|dt| dt.and_utc().timestamp().saturating_sub(offset).max(0) as u64)
         .unwrap_or(0);
     let weather = CityWeather {
         city: sanitize(name),
@@ -112,51 +135,120 @@ mod tests {
         }
     }
 
-    fn weather(name: &str) -> CityWeather {
-        CityWeather {
-            city: name.into(),
-            temperature: 12.0,
-            ..CityWeather::default()
+    #[test]
+    fn local_observation_and_partial_forecast() {
+        let raw = r#"{"utc_offset_seconds":7200,"current":{"time":"1970-01-02T02:00","temperature_2m":12.5},"daily":{"time":["2026-10-01","2026-10-02"],"weather_code":[61,null],"temperature_2m_max":[17],"precipitation_probability_max":[80]}}"#;
+        let snap = parse_batch(raw, &[city("Oslo", 1.0)]).unwrap();
+        let weather = &snap.weather[0];
+        assert_eq!(snap.observed, 86400);
+        assert_eq!(weather.days.len(), 2);
+        assert_eq!(weather.days[0].rain_pct, Some(80.0));
+        assert!(weather.days[1].high.is_none() && weather.wind_ms.is_none());
+        assert!(parse_batch("{}", &[city("Oslo", 1.0)]).is_err());
+    }
+
+    #[test]
+    fn batch_orders_valid_cities_and_uses_each_locations_utc_offset() {
+        let cities = [city("West", 1.0), city("Missing", 2.0), city("East", 3.0)];
+        let raw = r#"[
+          {"location_id":2,"utc_offset_seconds":32400,"current":{"time":"1970-01-02T09:00","temperature_2m":27}},
+          {"utc_offset_seconds":-28800,"current":{"time":"1970-01-01T16:00","temperature_2m":13}},
+          {"location_id":1,"current":{"temperature_2m":null}}
+        ]"#;
+        let snap = parse_batch(raw, &cities).unwrap();
+        assert_eq!(snap.observed, 86400);
+        assert_eq!(
+            snap.weather
+                .iter()
+                .map(|w| w.city.as_str())
+                .collect::<Vec<_>>(),
+            ["West", "East"]
+        );
+        assert_eq!(snap.weather[0].local_time, "1970-01-01T16:00");
+        assert_eq!(snap.weather[1].local_time, "1970-01-02T09:00");
+        assert_eq!(snap.points[1].lat, 3.0);
+    }
+
+    #[test]
+    fn http_weather_sends_one_request_for_the_batch_and_never_fans_out() {
+        use crate::providers::tests::accept_deadline;
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            thread,
+            time::Duration,
+        };
+        let config = Config {
+            cities: vec![city("West", 1.0), city("Mid", 2.0), city("East", 3.0)],
+            ..Config::default()
+        };
+        for (status, raw) in [
+            (
+                "200 OK",
+                r#"[{"current":{"temperature_2m":12}},{"location_id":1,"current":{"temperature_2m":9}},{"location_id":2,"current":{"temperature_2m":22}}]"#,
+            ),
+            ("429 Too Many Requests\r\nRetry-After: 75", ""),
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let watch = server.try_clone().unwrap();
+            let endpoint = format!("http://{}/forecast", server.local_addr().unwrap());
+            let thread = thread::spawn(move || {
+                let mut stream = accept_deadline(server).expect("batch request");
+                let mut reader = BufReader::new(&mut stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                for q in [
+                    "latitude=1,2,3",
+                    "longitude=0,0,0",
+                    "timezone=auto",
+                    "forecast_days=7",
+                    "wind_speed_unit=ms",
+                ] {
+                    assert!(line.contains(q), "{line}");
+                }
+                while !line.trim_end().is_empty() {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{raw}",
+                    raw.len()
+                )
+                .unwrap();
+            });
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(1)))
+                .build()
+                .into();
+            let result = fetch_from(&agent, &endpoint, &config);
+            thread.join().unwrap();
+            watch.set_nonblocking(true).unwrap();
+            assert!(
+                matches!(watch.accept(),Err(err) if err.kind() == std::io::ErrorKind::WouldBlock)
+            );
+            if status == "200 OK" {
+                let weather = result.unwrap().snapshot.weather;
+                assert_eq!(
+                    weather.iter().map(|w| w.temperature).collect::<Vec<_>>(),
+                    [12.0, 9.0, 22.0]
+                );
+            } else {
+                assert_eq!(result.err().unwrap().retry_after, Some(75));
+            }
         }
     }
 
     #[test]
-    fn local_observation_and_partial_forecast() {
-        let raw = r#"{"utc_offset_seconds":7200,"current":{"time":"1970-01-02T02:00","temperature_2m":12.5},"daily":{"time":["2026-10-01","2026-10-02"],"weather_code":[61,null],"temperature_2m_max":[17],"precipitation_probability_max":[80]}}"#;
-        let (city, observed) = parse(raw, "Oslo").unwrap();
-        assert_eq!(observed, 86400);
-        assert_eq!(city.days.len(), 2);
-        assert_eq!(city.days[0].rain_pct, Some(80.0));
-        assert!(city.days[1].high.is_none() && city.wind_ms.is_none());
-        assert!(parse("{}", "Oslo").is_err());
-    }
-
-    #[test]
-    fn per_city_failures_do_not_discard_successful_cities() {
-        let config = Config {
-            cities: vec![city("Good", 1.0), city("Bad", 2.0)],
-            ..Config::default()
-        };
-        let snap = collect(&config, |city| {
-            if city.name == "Good" {
-                Ok((weather(&city.name), 123))
-            } else {
-                Err(FeedError::new("city unavailable"))
-            }
-        })
-        .unwrap();
-        assert_eq!(snap.weather.len(), 1);
-        assert_eq!(snap.weather[0].city, "Good");
-        assert_eq!(snap.observed, 123);
-    }
-
-    #[test]
-    fn weather_errors_only_when_every_city_fails() {
-        let config = Config {
-            cities: vec![city("One", 1.0), city("Two", 2.0)],
-            ..Config::default()
-        };
-        let error = collect(&config, |_| Err(FeedError::new("offline"))).unwrap_err();
-        assert!(error.message.contains("offline"));
+    fn ambiguous_indexes_and_wholly_unavailable_batches_fail_closed() {
+        let cities = [city("One", 1.0), city("Two", 2.0)];
+        for bad in [
+            r#"[{"location_id":1},{"location_id":1}]"#,
+            r#"[{"location_id":5,"current":{"temperature_2m":22}}]"#,
+            r#"[{},{"location_id":1,"error":true}]"#,
+            r#"[{"location_id":null,"current":{"temperature_2m":22}}]"#,
+        ] {
+            assert!(parse_batch(bad, &cities).is_err(), "{bad}");
+        }
     }
 }

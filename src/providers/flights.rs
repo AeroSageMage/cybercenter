@@ -74,6 +74,7 @@ fn opensky_acquired(
         snapshot: snap,
         satellite_json: None,
         min_delay: Some(delay.max(retry.unwrap_or(0))),
+        retry_after: None,
     })
 }
 
@@ -182,6 +183,7 @@ fn adsb(agent: &ureq::Agent, observer: Option<(f64, f64)>) -> Result<Acquired, F
         snapshot: snap,
         satellite_json: None,
         min_delay: Some(15),
+        retry_after: None,
     })
 }
 

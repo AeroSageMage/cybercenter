@@ -3,7 +3,7 @@ mod reticle;
 
 use crate::{
     holo::{
-        self,
+        self, Signature,
         braille::{self, BrailleGrid},
         kitty, palette_hash, sig_hash,
     },
@@ -161,11 +161,17 @@ pub(crate) fn globe_graticule_rings() -> &'static [Vec<Vec3>] {
 
 pub(super) struct AstroOverlayCache {
     utc_min: u32,
-    kp_bucket: u8,
+    kp_key: u64,
     pub(super) term_ll: Vec<(f64, f64)>,
     pub(super) term_xyz: Vec<Vec3>,
     pub(super) aurora_ll: Vec<Vec<(f64, f64)>>,
     pub(super) aurora_xyz: Vec<Vec<Vec3>>,
+}
+
+// Geometry uses half-step buckets; visibility and alert color have their own thresholds.
+fn astro_key(kp: f64) -> u64 {
+    let bucket = (kp.clamp(0.0, 9.0) * 2.0).round() as u64;
+    (bucket << 2) | (u64::from(kp > 0.1) << 1) | u64::from(kp >= 5.0)
 }
 
 pub(super) fn with_astro_overlays<R>(
@@ -177,12 +183,12 @@ pub(super) fn with_astro_overlays<R>(
         static CACHE: std::cell::RefCell<Option<AstroOverlayCache>> = const { std::cell::RefCell::new(None) };
     }
     let utc_min = (utc / 60) as u32;
-    let kp_bucket = (kp.clamp(0.0, 9.0) * 2.0).round() as u8;
+    let kp_key = astro_key(kp);
     CACHE.with(|cell| {
         let mut borrow = cell.borrow_mut();
         let stale = borrow
             .as_ref()
-            .is_none_or(|c| c.utc_min != utc_min || c.kp_bucket != kp_bucket);
+            .is_none_or(|c| c.utc_min != utc_min || c.kp_key != kp_key);
         if stale {
             let term_ll = crate::astro::terminator_points(utc, 72);
             let term_xyz = term_ll.iter().map(|&(la, lo)| direction(la, lo)).collect();
@@ -197,7 +203,7 @@ pub(super) fn with_astro_overlays<R>(
                 .collect();
             *borrow = Some(AstroOverlayCache {
                 utc_min,
-                kp_bucket,
+                kp_key,
                 term_ll,
                 term_xyz,
                 aurora_ll,
@@ -657,6 +663,40 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, kind: Kind, state: &SceneState, 
     }
 }
 
+/// Only pixel-relevant data belongs here: text labels are drawn separately.
+/// This runs only in Kitty mode, and the hash streams without a heap buffer.
+fn map_overlay_key(points: &[Point], selected: usize, orbital: bool) -> u64 {
+    let mut sig = Signature::new();
+    sig.push(points.len() as u64);
+    if orbital {
+        for p in points {
+            sig.push(p.lat.to_bits());
+            sig.push(p.lon.to_bits());
+            sig.push(p.value.to_bits());
+        }
+        for offset in 0..points.len().min(3) {
+            if let Some(o) = &points[(selected + offset) % points.len()].orbit {
+                sig.push(1);
+                for component in o.normal.into_iter().chain(o.eccentricity) {
+                    sig.push(component.to_bits());
+                }
+                sig.push(o.semilatus_km.to_bits());
+            } else {
+                sig.push(0);
+            }
+        }
+    } else {
+        for p in points {
+            sig.push(p.lat.to_bits());
+            sig.push(p.lon.to_bits());
+        }
+        let heading = points[selected].aircraft.as_deref().and_then(|a| a.heading);
+        sig.push(u64::from(heading.is_some()));
+        sig.push(heading.unwrap_or(0.0).to_bits());
+    }
+    sig.finish()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_map_plot(
     buf: &mut Buffer,
@@ -673,48 +713,50 @@ fn draw_map_plot(
     }
     let kp = state.signals.map_or(0.0, |sig| f64::from(sig.space.kp));
     let p = &points[i];
-    let sig = sig_hash(&[
-        if orbital_view { 301 } else { 302 },
-        if orbital_view {
-            0
-        } else {
-            u64::from(state.air_projection.index())
-        },
-        i as u64,
-        (camera.lat * 10000.0).round() as i64 as u64,
-        (camera.lon * 10000.0).round() as i64 as u64,
-        (camera.zoom * 10000.0).round() as u64,
-        (p.lat * 10000.0).round() as i64 as u64,
-        (p.lon * 10000.0).round() as i64 as u64,
-        (slew * 1000.0).round() as u64,
-        state.clock / 60,
-        palette_hash(theme::pal()) as u64,
-    ]);
-    let gpu_drawn = kitty::render_panel_raw(map, sig, |fb| {
-        if orbital_view {
-            gpu::render_orbital_gpu(fb, points, i, camera, state.clock, kp, slew);
-        } else {
-            gpu::render_air_gpu(
-                fb,
-                points,
-                i,
-                camera,
-                state.air_projection,
-                state.clock,
-                kp,
-                slew,
-            );
+    if kitty::is_active() {
+        let sig = sig_hash(&[
+            if orbital_view { 301 } else { 302 },
+            if orbital_view {
+                0
+            } else {
+                u64::from(state.air_projection.index())
+            },
+            i as u64,
+            (camera.lat * 10000.0).round() as i64 as u64,
+            (camera.lon * 10000.0).round() as i64 as u64,
+            (camera.zoom * 10000.0).round() as u64,
+            map_overlay_key(points, i, orbital_view),
+            astro_key(kp),
+            (slew * 1000.0).round() as u64,
+            state.clock / 60,
+            palette_hash(theme::pal()) as u64,
+        ]);
+        let gpu_drawn = kitty::render_panel_raw(map, sig, |fb| {
+            if orbital_view {
+                gpu::render_orbital_gpu(fb, points, i, camera, state.clock, kp, slew);
+            } else {
+                gpu::render_air_gpu(
+                    fb,
+                    points,
+                    i,
+                    camera,
+                    state.air_projection,
+                    state.clock,
+                    kp,
+                    slew,
+                );
+            }
+        });
+        if gpu_drawn {
+            holo::register_rect(map);
+            if slew >= 0.98
+                && let Some(anchor) =
+                    compute_anchor_only(map, orbital_view, state.air_projection, points, i, camera)
+            {
+                reticle::draw_label_only(buf, map, anchor, p);
+            }
+            return;
         }
-    });
-    if gpu_drawn {
-        holo::register_rect(map);
-        if slew >= 0.98
-            && let Some(anchor) =
-                compute_anchor_only(map, orbital_view, state.air_projection, points, i, camera)
-        {
-            reticle::draw_label_only(buf, map, anchor, p);
-        }
-        return;
     }
     let target = braille::with_braille(map, buf, state.ascii, state.reduced_color, |grid| {
         if orbital_view {
@@ -1604,6 +1646,110 @@ pub(crate) fn country_position(country: &str) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kitty_air_map_refreshes_moving_neighbors_without_retransmitting_an_unchanged_frame() {
+        let caps = kitty::GpuCaps {
+            mode: kitty::GpuMode::KittyDirect,
+            cell_w: 10,
+            cell_h: 20,
+        };
+        let area = Rect::new(0, 0, 32, 17);
+        let mut points = vec![
+            Point {
+                lat: 37.6,
+                lon: -122.3,
+                ..Point::default()
+            },
+            Point {
+                lat: 38.0,
+                lon: -121.0,
+                ..Point::default()
+            },
+        ];
+        let camera = Camera {
+            lat: 37.6,
+            lon: -122.3,
+            zoom: 1.4,
+        };
+        let frame = |points: &[Point]| {
+            kitty::begin_frame(caps, false, false, false);
+            let sig = map_overlay_key(points, 0, false);
+            assert!(kitty::render_panel_raw(area, sig, |fb| {
+                gpu::render_air_gpu(
+                    fb,
+                    points,
+                    0,
+                    camera,
+                    crate::map_proj::AirProjection::Mercator,
+                    1_791_072_000,
+                    2.0,
+                    1.0,
+                );
+            }));
+            let mut wire = Vec::new();
+            kitty::flush_pending(&mut wire).unwrap();
+            wire
+        };
+        assert!(!frame(&points).is_empty());
+        assert!(frame(&points).is_empty());
+        points[1].lon -= 2.0;
+        assert!(!frame(&points).is_empty());
+        assert!(frame(&points).is_empty());
+        let stable = map_overlay_key(&points, 0, false);
+        points[0].aircraft = Some(std::sync::Arc::new(crate::model::Aircraft {
+            heading: Some(0.0),
+            ..Default::default()
+        }));
+        assert_ne!(stable, map_overlay_key(&points, 0, false));
+        assert!(!frame(&points).is_empty());
+        kitty::cleanup_on_exit(&mut std::io::sink());
+    }
+
+    #[test]
+    fn orbit_cache_tracks_visible_geometry_and_space_weather_thresholds() {
+        let orbit = crate::model::Orbit {
+            norad: 1,
+            normal: [0.0, 1.0, 0.0],
+            eccentricity: [0.0; 3],
+            semilatus_km: 6800.0,
+            period_min: 94.0,
+        };
+        let mut points = vec![
+            Point::default(),
+            Point {
+                orbit: Some(std::sync::Arc::new(orbit)),
+                ..Point::default()
+            },
+        ];
+        let a = map_overlay_key(&points, 0, true);
+        points[1].value = 400.0;
+        let b = map_overlay_key(&points, 0, true);
+        assert_ne!(a, b);
+        std::sync::Arc::make_mut(points[1].orbit.as_mut().unwrap()).normal = [1.0, 0.0, 0.0];
+        assert_ne!(b, map_overlay_key(&points, 0, true));
+        assert_ne!(astro_key(4.9), astro_key(5.0));
+        assert_ne!(astro_key(0.0), astro_key(0.2));
+    }
+
+    #[test]
+    #[ignore = "isolated map cache-key microbenchmark"]
+    fn measure_map_overlay_signature_at_flight_feed_cap() {
+        let points: Vec<_> = (0..4_000)
+            .map(|i| Point {
+                lat: 37.77 + f64::from(i % 80) * 0.02,
+                lon: -122.42 + f64::from(i / 80) * 0.02,
+                ..Point::default()
+            })
+            .collect();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            for _ in 0..3_000 {
+                std::hint::black_box(map_overlay_key(std::hint::black_box(&points), 0, false));
+            }
+            println!("{} ns/signature", start.elapsed().as_nanos() / 3_000);
+        }
+    }
 
     #[test]
     fn short_dossier_keeps_status_coordinates_and_observer_range() {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     config::Widget,
-    model::{Mode, Point, Snapshot, now},
+    model::{Mode, Point, Snapshot, SnapshotLookup, now},
     scenes::{self, Kind, PANELS, SceneState},
     theme,
 };
@@ -17,13 +17,81 @@ mod dialogs;
 pub(crate) mod top_bar;
 type Sources = BTreeMap<String, Snapshot>;
 
+enum DisplaySnapshot<'a> {
+    Borrowed(&'a Snapshot),
+    Generated(Box<Snapshot>),
+}
+
+impl DisplaySnapshot<'_> {
+    fn get(&self) -> &Snapshot {
+        match self {
+            Self::Borrowed(snapshot) => snapshot,
+            Self::Generated(snapshot) => snapshot,
+        }
+    }
+}
+
+type DisplaySlots<'a> = [Option<(&'static str, DisplaySnapshot<'a>)>; 3];
+
+enum ReadySources<'a> {
+    Borrowed([Option<(&'static str, &'a Snapshot)>; 3]),
+    Mixed(Box<DisplaySlots<'a>>),
+    Owned(std::sync::Arc<Sources>),
+}
+
+impl SnapshotLookup for ReadySources<'_> {
+    fn get(&self, key: &str) -> Option<&Snapshot> {
+        match self {
+            Self::Borrowed(entries) => entries
+                .iter()
+                .flatten()
+                .find_map(|(name, s)| (*name == key).then_some(*s)),
+            Self::Mixed(entries) => entries
+                .iter()
+                .flatten()
+                .find_map(|(name, snapshot)| (*name == key).then(|| snapshot.get())),
+            Self::Owned(entries) => entries.get(key),
+        }
+    }
+    fn visit(&self, visitor: &mut dyn FnMut(&str, &Snapshot)) {
+        match self {
+            Self::Borrowed(entries) => {
+                for (key, snapshot) in entries.iter().flatten() {
+                    visitor(key, snapshot);
+                }
+            }
+            Self::Mixed(entries) => {
+                for (key, snapshot) in entries.iter().flatten() {
+                    visitor(key, snapshot.get());
+                }
+            }
+            Self::Owned(entries) => entries.visit(visitor),
+        }
+    }
+}
+
+#[cfg(test)]
+impl ReadySources<'_> {
+    fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Index<&str> for ReadySources<'_> {
+    type Output = Snapshot;
+    fn index(&self, key: &str) -> &Snapshot {
+        self.get(key).expect("expected source")
+    }
+}
+
 pub enum Screen {
     Dashboard,
     Fullscreen,
     Picker { query: String, cursor: usize },
     Commands { query: String, cursor: usize },
     Settings(Box<crate::settings::Settings>),
-    Inspector,
+    Inspector { scroll: usize },
     Help,
 }
 
@@ -36,8 +104,37 @@ pub struct FlightSearch {
     pub status: String,
 }
 
+enum FlightMatches<'a> {
+    All(&'a [Point], &'a [Point]),
+    Filtered(Vec<&'a Point>),
+}
+
+impl<'a> FlightMatches<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Self::All(feed, lookup) => feed.len() + lookup.len(),
+            Self::Filtered(rows) => rows.len(),
+        }
+    }
+
+    fn get(&self, i: usize) -> Option<&'a Point> {
+        match self {
+            Self::All(feed, _) if i < feed.len() => feed.get(i),
+            Self::All(feed, lookup) => lookup.get(i - feed.len()),
+            Self::Filtered(rows) => rows.get(i).copied(),
+        }
+    }
+}
+
 impl FlightSearch {
-    fn matches<'a>(&'a self, points: &'a [Point]) -> Vec<&'a Point> {
+    fn matches<'a>(&'a self, points: &'a [Point]) -> FlightMatches<'a> {
+        if self.query.trim().is_empty() {
+            return FlightMatches::All(points, &self.remote_results);
+        }
+        FlightMatches::Filtered(self.filtered_matches(points))
+    }
+
+    fn filtered_matches<'a>(&'a self, points: &'a [Point]) -> Vec<&'a Point> {
         let query = self.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         // Reuse one buffer across the live feed, which can contain thousands of tracks.
@@ -284,7 +381,7 @@ impl ViewState {
     }
     pub fn clock(&self) -> u64 {
         if self.mode == Mode::Demo {
-            1_791_072_000 + self.tick / 30
+            demo_clock(self.tick)
         } else {
             now()
         }
@@ -392,9 +489,11 @@ impl ViewState {
             KeyCode::Down => (cursor + 1).min(last),
             _ => cursor,
         };
-        let selected = (key == KeyCode::Enter)
-            .then(|| matches.get(cursor).map(|point| (**point).clone()))
-            .flatten();
+        let selected = if key == KeyCode::Enter {
+            matches.get(cursor).cloned()
+        } else {
+            None
+        };
         (next, selected)
     }
 
@@ -478,9 +577,8 @@ impl ViewState {
                 if ctrl.locked {
                     ctrl.locked = false;
                     ctrl.pinned_id = None;
-                } else {
+                } else if !events.is_empty() {
                     ctrl.pin_event(&events, current);
-                    ctrl.locked = true;
                 }
             }
             Zoom(delta) => adjust_zoom(&mut ctrl.zoom_step, delta),
@@ -563,7 +661,12 @@ impl ViewState {
         self.apply_map_pick(&widget, &data, picked)
     }
 
-    fn apply_map_pick(&mut self, widget: &Widget, data: &Sources, picked: MapPick) -> bool {
+    fn apply_map_pick(
+        &mut self,
+        widget: &Widget,
+        data: &dyn SnapshotLookup,
+        picked: MapPick,
+    ) -> bool {
         match picked {
             MapPick::None => false,
             MapPick::Radar(idx) => {
@@ -731,7 +834,7 @@ fn adjust_zoom(step: &mut i8, delta: i8) {
     *step = (*step + delta).clamp(-1, 3);
 }
 
-fn storms(data: &Sources) -> &[crate::model::Cyclone] {
+fn storms(data: &dyn SnapshotLookup) -> &[crate::model::Cyclone] {
     data.get("radar")
         .and_then(|s| s.radar.as_ref())
         .map_or(&[], |r| &r.cyclones)
@@ -748,7 +851,7 @@ enum MapPick {
 fn find_map_pick(
     state: &ViewState,
     widget: &Widget,
-    data: &Sources,
+    data: &dyn SnapshotLookup,
     inner: Rect,
     col: u16,
     row_y: u16,
@@ -814,13 +917,29 @@ pub fn capacity(width: u16, height: u16) -> usize {
     }
 }
 pub fn picker_items(query: &str) -> Vec<Kind> {
+    let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+    let descriptions = query.trim().chars().nth(1).is_some();
     PANELS
         .iter()
         .copied()
         .filter(|kind| {
-            crate::commands::matches(&format!("{} {}", kind.title(), kind.config_key()), query)
+            terms.iter().all(|term| {
+                contains_folded(kind.title(), term)
+                    || contains_folded(kind.config_key(), term)
+                    || (descriptions && contains_folded(kind.description(), term))
+            })
         })
         .collect()
+}
+
+fn contains_folded(text: &str, lowercase_term: &str) -> bool {
+    if lowercase_term.is_ascii() {
+        text.as_bytes()
+            .windows(lowercase_term.len())
+            .any(|part| part.eq_ignore_ascii_case(lowercase_term.as_bytes()))
+    } else {
+        text.to_lowercase().contains(lowercase_term)
+    }
 }
 
 pub fn draw(frame: &mut Frame, state: &ViewState, snapshots: &Sources) {
@@ -847,7 +966,7 @@ pub fn draw_with_fx(
     if state.flight_search.active
         || matches!(
             state.screen,
-            Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector | Screen::Help
+            Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector { .. } | Screen::Help
         )
     {
         crate::holo::kitty::suppress_frame();
@@ -872,11 +991,11 @@ pub fn draw_with_fx(
                 let rect = dialogs::commands(frame, state, query, *cursor);
                 crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
             }
-            Screen::Inspector => {
+            Screen::Inspector { scroll } => {
                 desk::draw_into(frame, state, snapshots, hits);
                 remap_skip(frame.buffer_mut(), area, pal);
                 let data = instance_snapshots(state, state.selected, snapshots);
-                let rect = dialogs::inspector(frame, state, &data);
+                let rect = dialogs::inspector(frame, state, &data, *scroll);
                 crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
             }
             Screen::Help => {
@@ -920,20 +1039,71 @@ fn remap_skip(buf: &mut ratatui::buffer::Buffer, area: Rect, pal: crate::palette
 }
 
 fn finish_display(frame: &mut Frame, area: Rect, state: &ViewState, pal: crate::palette::Palette) {
-    if state.reduced_color {
-        for cell in &mut frame.buffer_mut().content {
-            if cell.fg == pal.base && cell.bg != pal.base {
-                cell.modifier.insert(Modifier::REVERSED);
+    finish_cells(
+        frame.buffer_mut(),
+        area,
+        state.ascii,
+        state.reduced_color,
+        pal,
+    );
+}
+
+fn finish_cells(
+    buf: &mut ratatui::buffer::Buffer,
+    area: Rect,
+    ascii: bool,
+    monochrome: bool,
+    pal: crate::palette::Palette,
+) {
+    if ascii && buf.area == area {
+        // Normal terminal frames have a contiguous viewport. Combine the
+        // two accessibility transforms when both are enabled.
+        if monochrome {
+            for cell in &mut buf.content {
+                monochrome_cell(cell, pal);
+                ascii_cell(cell);
             }
-            if cell.fg == pal.muted || cell.fg == pal.grid || cell.fg == pal.edge {
-                cell.modifier.insert(Modifier::DIM);
+        } else {
+            for cell in &mut buf.content {
+                ascii_cell(cell);
             }
-            cell.fg = Color::White;
-            cell.bg = Color::Black;
+        }
+        return;
+    }
+    if monochrome {
+        for cell in &mut buf.content {
+            monochrome_cell(cell, pal);
         }
     }
-    if state.ascii {
-        asciiize(frame, area);
+    if ascii {
+        // Preserve the draw rectangle when it is smaller than the buffer.
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    ascii_cell(cell);
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn monochrome_cell(cell: &mut ratatui::buffer::Cell, pal: crate::palette::Palette) {
+    if cell.fg == pal.base && cell.bg != pal.base {
+        cell.modifier.insert(Modifier::REVERSED);
+    }
+    if cell.fg == pal.muted || cell.fg == pal.grid || cell.fg == pal.edge {
+        cell.modifier.insert(Modifier::DIM);
+    }
+    cell.fg = Color::White;
+    cell.bg = Color::Black;
+}
+
+#[inline]
+fn ascii_cell(cell: &mut ratatui::buffer::Cell) {
+    let symbol = cell.symbol();
+    if !symbol.is_ascii() {
+        cell.set_symbol(ascii_symbol(symbol));
     }
 }
 
@@ -966,6 +1136,9 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
             snap.points = local_points(seed ^ 128, tick, 8, "NET");
         }
         "solar" => crate::demo::solar(&mut snap, seed, tick),
+        "coastal" => crate::coastal_view::demo(&mut snap),
+        "grid" => crate::grid_view::demo(&mut snap),
+        "river" => crate::river_view::demo(&mut snap),
         "seismology" => crate::demo::seismology(&mut snap, seed, tick),
         "radar" => crate::demo::radar(&mut snap, seed, tick),
         "moon" => {
@@ -1035,23 +1208,44 @@ fn mix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+fn demo_clock(tick: u64) -> u64 {
+    1_791_072_000 + tick / 30
+}
+
 fn clock_string(t: u64) -> String {
     let sec = t % 86_400;
     format!("{:02}:{:02}:{:02} UTC", sec / 3600, sec / 60 % 60, sec % 60)
 }
 
-fn instance_snapshots(
+fn instance_snapshots<'a>(
     state: &ViewState,
     index: usize,
-    snapshots: &BTreeMap<String, Snapshot>,
-) -> std::sync::Arc<Sources> {
+    snapshots: &'a Sources,
+) -> ReadySources<'a> {
     let widget = &state.widgets()[index];
+    if state.mode == Mode::Live {
+        return ReadySources::Borrowed(widget_source_keys(widget.kind, state.mode).map(|key| {
+            let key = key?;
+            raw_widget_snapshot(snapshots, widget, key).map(|snap| (key, snap))
+        }));
+    }
+    if state.mode == Mode::Default {
+        return ready_default_sources(state, widget, snapshots);
+    }
     let can_cache_demo =
         state.mode == Mode::Demo && (widget.kind != Kind::Moon || !snapshots.contains_key("moon"));
     if can_cache_demo {
         let tick = widget_tick(state, widget);
         let q_tick = match widget.kind {
-            Kind::Moon => 0,
+            Kind::Moon
+            | Kind::Coastal
+            | Kind::GridPulse
+            | Kind::RiverGauge
+            | Kind::AirQuality
+            | Kind::StatusDeck
+            | Kind::WaveWatch
+            | Kind::YieldCurve
+            | Kind::ReleaseRadar => 0,
             Kind::System | Kind::Stocks | Kind::Weather | Kind::Solar => tick / 30,
             Kind::Satellites
             | Kind::Flights
@@ -1063,13 +1257,15 @@ fn instance_snapshots(
         };
         let sig = demo_cache_key(widget.kind.config_key(), widget, state.seed, q_tick);
         if let Some(hit) = demo_sources_get(sig) {
-            return hit;
+            return ReadySources::Owned(hit);
         }
         let arc = std::sync::Arc::new(widget_snapshots(state, widget, snapshots));
         demo_sources_put(sig, &arc);
-        return arc;
+        return ReadySources::Owned(arc);
     }
-    std::sync::Arc::new(widget_snapshots(state, widget, snapshots))
+    ReadySources::Owned(std::sync::Arc::new(widget_snapshots(
+        state, widget, snapshots,
+    )))
 }
 
 fn demo_sources_get(sig: u64) -> Option<std::sync::Arc<Sources>> {
@@ -1105,34 +1301,80 @@ fn widget_tick(state: &ViewState, widget: &Widget) -> u64 {
     }
 }
 
+fn ready_default_sources<'a>(
+    state: &ViewState,
+    widget: &Widget,
+    snapshots: &'a Sources,
+) -> ReadySources<'a> {
+    enum Choice<'a> {
+        Borrow(&'a Snapshot),
+        Generate(Option<&'a str>),
+    }
+
+    let mut keys = widget_source_keys(widget.kind, Mode::Default);
+    // Retain the owned map's original ordering for consumers that visit the feeds.
+    keys.sort_unstable();
+    let choices = keys.map(|key| {
+        let key = key?;
+        let raw = raw_widget_snapshot(snapshots, widget, key);
+        let live_only = live_only_source(key);
+        let choice = match raw {
+            Some(snap) if live_only || snap.has_observations() => Choice::Borrow(snap),
+            _ if live_only || operational_system_widget(widget.kind, Mode::Default, key) => {
+                return None;
+            }
+            _ => Choice::Generate(raw.and_then(|snap| snap.error.as_deref())),
+        };
+        Some((key, choice))
+    });
+    if choices
+        .iter()
+        .flatten()
+        .all(|(_, choice)| matches!(choice, Choice::Borrow(_)))
+    {
+        return ReadySources::Borrowed(choices.map(|entry| match entry {
+            Some((key, Choice::Borrow(snapshot))) => Some((key, snapshot)),
+            _ => None,
+        }));
+    }
+    ReadySources::Mixed(Box::new(choices.map(|entry| {
+        let (key, choice) = entry?;
+        let snapshot = match choice {
+            Choice::Borrow(snapshot) => DisplaySnapshot::Borrowed(snapshot),
+            Choice::Generate(error) => {
+                let mut snapshot =
+                    instance_demo(key, widget, state.seed, widget_tick(state, widget));
+                snapshot.error = error.map(str::to_owned);
+                DisplaySnapshot::Generated(Box::new(snapshot))
+            }
+        };
+        Some((key, snapshot))
+    })))
+}
+
+fn live_only_source(key: &str) -> bool {
+    matches!(
+        key,
+        "coastal" | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases"
+    )
+}
+
 fn widget_snapshots(state: &ViewState, widget: &Widget, snapshots: &Sources) -> Sources {
     let mut display = BTreeMap::new();
-    for key in [
-        "stocks",
-        "weather",
-        "satellites",
-        "flights",
-        "threats",
-        "solar",
-        "seismology",
-        "radar",
-        "system",
-        "moon",
-        "probe",
-    ]
-    .into_iter()
-    .filter(|key| {
-        uses_feed(widget.kind, key) || operational_system_widget(widget.kind, state.mode, key)
-    }) {
+    for key in widget_source_keys(widget.kind, state.mode)
+        .into_iter()
+        .flatten()
+    {
         let operational = operational_system_widget(widget.kind, state.mode, key);
-        let raw = if matches!(key, "moon" | "system") {
-            snapshots.get(key)
-        } else {
-            snapshots.get(&format!("{}:{key}", widget.id))
-        };
-        if let Some(snapshot) = raw.filter(|s| state.mode == Mode::Live || s.has_observations()) {
+        let live_only = live_only_source(key);
+        let raw = raw_widget_snapshot(snapshots, widget, key);
+        if let Some(snapshot) =
+            raw.filter(|s| state.mode == Mode::Live || live_only || s.has_observations())
+        {
             display.insert(key.into(), snapshot.clone());
-        } else if state.mode != Mode::Live && !operational {
+        } else if state.mode == Mode::Demo
+            || (state.mode != Mode::Live && !operational && !live_only)
+        {
             let mut generated = instance_demo(key, widget, state.seed, widget_tick(state, widget));
             generated.error = raw.and_then(|s| s.error.clone());
             display.insert(key.into(), generated);
@@ -1147,16 +1389,31 @@ fn operational_system_widget(kind: Kind, mode: Mode, key: &str) -> bool {
         && matches!(kind, Kind::Trees | Kind::Transfers | Kind::Logs)
 }
 
-fn uses_feed(kind: Kind, key: &str) -> bool {
+fn widget_source_keys(kind: Kind, mode: Mode) -> [Option<&'static str>; 3] {
     if kind == Kind::Globe {
-        matches!(key, "satellites" | "flights" | "threats")
+        [Some("satellites"), Some("flights"), Some("threats")]
+    } else if operational_system_widget(kind, mode, "system") {
+        [Some("system"), None, None]
     } else {
-        kind.source_key() == Some(key)
+        [kind.source_key(), None, None]
+    }
+}
+
+fn raw_widget_snapshot<'a>(
+    snapshots: &'a Sources,
+    widget: &Widget,
+    key: &str,
+) -> Option<&'a Snapshot> {
+    if matches!(key, "moon" | "system") {
+        snapshots.get(key)
+    } else {
+        snapshots.get(&format!("{}:{key}", widget.id))
     }
 }
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
-        "moon" => 0,
+        "moon" | "coastal" | "grid" | "river" | "air" | "service-status" | "wave" | "treasury"
+        | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -1178,6 +1435,15 @@ fn demo_cache_key(key: &str, widget: &crate::config::Widget, seed: u64, q_tick: 
     widget.id.hash(&mut h);
     widget.symbols.hash(&mut h);
     widget.satellites.hash(&mut h);
+    if widget.kind == Kind::StatusDeck {
+        widget.status_services.hash(&mut h);
+    }
+    if widget.kind == Kind::ReleaseRadar {
+        widget.release_repos.hash(&mut h);
+    }
+    if widget.kind == Kind::WaveWatch {
+        widget.wave_station.hash(&mut h);
+    }
     for c in &widget.cities {
         c.name.hash(&mut h);
     }
@@ -1228,6 +1494,11 @@ fn build_instance_demo(
             );
         }
         "weather" => crate::demo::weather(&mut local, &widget.cities, tick),
+        "air" => crate::air_view::demo(&mut local, &widget.cities),
+        "service-status" => crate::status_view::demo(&mut local, widget),
+        "wave" => crate::wave_view::demo(&mut local, widget),
+        "treasury" => crate::treasury_view::demo(&mut local),
+        "releases" => crate::release_view::demo(&mut local, widget),
         "satellites" if !widget.satellites.is_empty() => {
             local.points.truncate(widget.satellites.len());
             for (point, name) in local.points.iter_mut().zip(&widget.satellites) {
@@ -1252,7 +1523,11 @@ fn observer_city<'a>(state: &'a ViewState, widget: &'a Widget) -> (&'a str, f64,
         None => ("San Francisco", 37.77, -122.42),
     }
 }
-fn scene<'a>(state: &'a ViewState, widget: &'a Widget, data: &'a Sources) -> SceneState<'a> {
+fn scene<'a>(
+    state: &'a ViewState,
+    widget: &'a Widget,
+    data: &'a dyn SnapshotLookup,
+) -> SceneState<'a> {
     SceneState {
         tick: widget_tick(state, widget),
         clock: state.clock(),
@@ -1336,14 +1611,65 @@ fn scene<'a>(state: &'a ViewState, widget: &'a Widget, data: &'a Sources) -> Sce
     }
 }
 
-fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) -> Vec<String> {
+pub(crate) fn inspector_scroll_bounds(
+    state: &ViewState,
+    snapshots: &Sources,
+    area: Rect,
+) -> (usize, usize) {
+    let data = instance_snapshots(state, state.selected, snapshots);
+    let body = dialogs::inspector_body(area);
+    let rows = dialogs::inspector_rows(state, &data, body.width);
+    let page = usize::from(body.height).max(1);
+    (rows.len().saturating_sub(page), page)
+}
+
+// Public upstream guides are available even before a feed has returned.
+fn with_source_guide(kind: Kind, mut lines: Vec<String>) -> Vec<String> {
+    let (guide, reading) = match kind {
+        Kind::Coastal => (
+            "https://api.tidesandcurrents.noaa.gov/api/prod/",
+            "Observed and predicted water levels share a datum; the difference is not a surge forecast.",
+        ),
+        Kind::RiverGauge => (
+            "https://api.waterdata.usgs.gov/",
+            "Streamflow and stage are gauge reports, not forecasts; recent measurements may be provisional.",
+        ),
+        Kind::WaveWatch => (
+            "https://www.ndbc.noaa.gov/faq/measdes.shtml",
+            "Buoy measurements; gaps mean missing observations, not calm water.",
+        ),
+        Kind::GridPulse => (
+            "https://api.carbonintensity.org.uk/",
+            "Great Britain: reported generation mix and forecast carbon intensity are different products.",
+        ),
+        Kind::AirQuality => (
+            "https://open-meteo.com/en/docs/air-quality-api",
+            "Modeled air quality at the selected location, not a measurement from a local station.",
+        ),
+        Kind::YieldCurve => (
+            "https://home.treasury.gov/treasury-daily-interest-rate-xml-feed",
+            "Daily Treasury reference yields are not intraday quotes.",
+        ),
+        Kind::Solar => (
+            "https://services.swpc.noaa.gov/",
+            "NOAA solar observations and a Kp outlook with observed, estimated and predicted periods.",
+        ),
+        _ => return lines,
+    };
+    lines.push("LIVE SOURCE GUIDE".into());
+    lines.push(guide.into());
+    lines.push(reading.into());
+    lines
+}
+
+fn source_lines(kind: Kind, snapshots: &dyn SnapshotLookup, clock: u64) -> Vec<String> {
     if kind == Kind::Globe {
         return globe_sources(snapshots);
     }
     if kind == Kind::PulseLog {
         return vec![
             "SIGNAL BUS / WORLD PULSE".into(),
-            "Aggregates live 512-pt audio FFT, host vitality, space weather, threats, markets, and probes.".into(),
+            "Aggregates live 512-pt audio FFT, host vitality, space weather, threats, markets, probes, and provider status.".into(),
             "Hysteresis alarm rules prevent oscillation spam and keep the last 64 events in fixed memory.".into(),
         ];
     }
@@ -1358,6 +1684,78 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
             "Offline demo uses two deterministic reference signals.".into(),
         ];
     }
+    if kind == Kind::ReleaseRadar {
+        let snap = snapshots.get("releases");
+        let has_npm = snap
+            .and_then(|s| s.release_radar.as_deref())
+            .is_some_and(|r| {
+                r.repos
+                    .iter()
+                    .any(|repo| crate::config::npm_release_name(repo).is_some())
+            });
+        let has_pypi = snap
+            .and_then(|s| s.release_radar.as_deref())
+            .is_some_and(|r| {
+                r.repos
+                    .iter()
+                    .any(|repo| crate::config::pypi_release_name(repo).is_some())
+            });
+        let mut lines = vec![
+            if has_npm || has_pypi {
+                "RELEASE RADAR / OFFICIAL SOURCE PAGES"
+            } else {
+                "GITHUB / OFFICIAL STABLE RELEASE PAGES"
+            }
+            .into(),
+        ];
+        if let Some(snapshot) = snap {
+            if let Some(error) = &snapshot.error {
+                lines.push(format!("ERROR  {error}"));
+            }
+            if let Some(radar) = &snapshot.release_radar {
+                for row in radar.releases.iter().filter(|r| !r.link.is_empty()) {
+                    lines.push(format!("{}  {}", row.repo, row.tag));
+                    lines.push(row.link.clone());
+                }
+            }
+        }
+        if has_npm {
+            lines.push(
+                "npm: registry latest tag, not necessarily stable. Date is checked time.".into(),
+            );
+        }
+        if has_pypi {
+            lines.push(
+                "PyPI: newest upload in the project RSS feed, not necessarily stable.".into(),
+            );
+        }
+        lines.push("Release metadata only; no packages or files downloaded.".into());
+        return lines;
+    }
+    if kind == Kind::StatusDeck {
+        use crate::model::ServiceId;
+        let snapshot = snapshots.get("service-status");
+        let ids = snapshot.and_then(|s| s.service_status_targets.as_deref());
+        let mut lines = vec!["OFFICIAL PROVIDER STATUS PAGES".into()];
+        if let Some(error) = snapshot.and_then(|s| s.error.as_deref()) {
+            lines.push(format!("ERROR  {error}"));
+        }
+        if ids.is_none() && snapshot.and_then(|s| s.service_status.as_deref()).is_none() {
+            lines.push("Supported pages (waiting for selected reports)".into());
+        }
+        let display = ids.map(Vec::as_slice).unwrap_or_else(|| {
+            if snapshot.and_then(|s| s.service_status.as_deref()).is_some() {
+                &ServiceId::DEFAULT[..]
+            } else {
+                &ServiceId::ALL[..]
+            }
+        });
+        for id in display {
+            lines.push(format!("{}  {}", id.name(), id.homepage()));
+        }
+        lines.push("These reports do not test local connectivity.".into());
+        return lines;
+    }
     let Some(key) = kind.source_key() else {
         return vec![
             "LOCAL VISUALIZATION".into(),
@@ -1365,7 +1763,10 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
         ];
     };
     let Some(s) = snapshots.get(key) else {
-        return vec![format!("FEED: {key}"), "No snapshot received yet.".into()];
+        return with_source_guide(
+            kind,
+            vec![format!("FEED: {key}"), "No snapshot received yet.".into()],
+        );
     };
     if s.source.starts_with("LOCAL DISPLAY DATA") {
         let mut lines = vec![
@@ -1376,7 +1777,7 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
         if let Some(error) = &s.error {
             lines.push(format!("REMOTE     {error}"));
         }
-        return lines;
+        return with_source_guide(kind, lines);
     }
     let mut lines = vec![
         format!("FEED       {key}"),
@@ -1393,6 +1794,30 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
     }
     if let Some(first) = s.lines.first() {
         lines.push(format!("LATEST     {first}"));
+    }
+    if kind == Kind::Seismology
+        && let Some(report) = s.seismic.as_deref()
+    {
+        if let Some(coverage) = report.coverage {
+            let sources = [
+                ("USGS quakes / 7 day", coverage.quake_week),
+                ("USGS quakes / 1 day", coverage.quake_day),
+                ("NASA EONET", coverage.eonet),
+                ("USGS HANS", coverage.hans),
+                ("GDACS", coverage.gdacs),
+            ];
+            lines.extend(sources.into_iter().map(|(source, ok)| {
+                format!(
+                    "{:<21} {}",
+                    source,
+                    if ok { "RECEIVED" } else { "UNAVAILABLE" }
+                )
+            }));
+            lines.push("Coverage describes this snapshot, including when it is cached.".into());
+        } else {
+            lines.push("Individual upstream results are not recorded in this snapshot.".into());
+        }
+        lines.push("Subsea includes catalog locations, not only reported activity.".into());
     }
     if kind == Kind::System {
         lines.push("Local Linux counters sampled once per second.".into());
@@ -1414,10 +1839,10 @@ fn source_lines(kind: Kind, snapshots: &BTreeMap<String, Snapshot>, clock: u64) 
             "RANKING    SANS ISC top-source report volume + NetAPI 48h sensor activity.".into(),
         );
     }
-    lines
+    with_source_guide(kind, lines)
 }
 
-fn globe_sources(snapshots: &BTreeMap<String, Snapshot>) -> Vec<String> {
+fn globe_sources(snapshots: &dyn SnapshotLookup) -> Vec<String> {
     let mut lines = vec![
         "AGGREGATE MAP".into(),
         "Overlays combine orbital, flight, and threat points.".into(),
@@ -1464,21 +1889,6 @@ fn utc_stamp(epoch: u64) -> String {
         year += 1;
     }
     format!("{year:04}-{month:02}-{day:02} {}", clock_string(epoch))
-}
-
-fn asciiize(frame: &mut Frame, area: Rect) {
-    for y in area.y..area.y + area.height {
-        for x in area.x..area.x + area.width {
-            let Some(cell) = frame.buffer_mut().cell_mut((x, y)) else {
-                continue;
-            };
-            let symbol = cell.symbol();
-            if symbol.is_ascii() {
-                continue;
-            }
-            cell.set_symbol(ascii_symbol(symbol));
-        }
-    }
 }
 
 fn ascii_symbol(symbol: &str) -> &'static str {
@@ -1566,6 +1976,69 @@ mod tests {
             assert_eq!(buf.area.width, w);
             assert_eq!(buf.area.height, h);
         }
+    }
+
+    #[test]
+    fn source_guide_does_not_claim_live_data_before_a_snapshot() {
+        let no_data = source_lines(Kind::AirQuality, &BTreeMap::new(), 1000);
+        assert!(
+            no_data
+                .iter()
+                .any(|line| line == "No snapshot received yet.")
+        );
+        assert!(no_data.iter().any(|line| line.contains("open-meteo.com")));
+        assert!(
+            no_data
+                .iter()
+                .any(|line| line.contains("not a measurement"))
+        );
+        let display = BTreeMap::from([(
+            "wave".into(),
+            Snapshot {
+                source: "LOCAL DISPLAY DATA".into(),
+                error: Some("No connection".into()),
+                ..Snapshot::default()
+            },
+        )]);
+        let demo = source_lines(Kind::WaveWatch, &display, 1000);
+        assert!(demo.iter().any(|line| line.contains("PROCEDURAL DISPLAY")));
+        assert!(demo.iter().any(|line| line.contains("No connection")));
+        assert!(demo.iter().any(|line| line.contains("ndbc.noaa.gov")));
+    }
+
+    #[test]
+    fn seismology_source_info_separates_received_and_unavailable_feeds() {
+        let data = BTreeMap::from([(
+            "seismology".into(),
+            Snapshot {
+                seismic: Some(std::sync::Arc::new(crate::model::SeismicReport {
+                    coverage: Some(crate::model::SeismicCoverage {
+                        quake_week: true,
+                        hans: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        )]);
+        let lines = source_lines(Kind::Seismology, &data, 1000);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("USGS quakes / 7 day") && l.ends_with("RECEIVED"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("USGS quakes / 1 day") && l.ends_with("UNAVAILABLE"))
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("USGS HANS") && l.ends_with("RECEIVED"))
+        );
+        assert!(lines.iter().any(|l| l.contains("catalog locations")));
     }
 
     #[test]
@@ -1702,10 +2175,284 @@ mod tests {
         );
     }
     #[test]
+    fn default_mode_borrows_ready_data_and_keeps_the_existing_fallback() {
+        let mut view = state();
+        view.mode = Mode::Default;
+        view.config.dashboards[0].widgets[4].kind = Kind::Flights;
+        let key = format!("{}:flights", view.widgets()[4].id);
+        let mut readings = Sources::from([(
+            key.clone(),
+            Snapshot {
+                source: "Recorded observations".into(),
+                points: vec![Point {
+                    label: "DEMO100".into(),
+                    ..Point::default()
+                }],
+                ..Snapshot::default()
+            },
+        )]);
+        let drawn = instance_snapshots(&view, 4, &readings);
+        assert!(std::ptr::eq(drawn.get("flights").unwrap(), &readings[&key]));
+        drop(drawn);
+
+        readings.insert(
+            key,
+            Snapshot {
+                error: Some("Offline".into()),
+                ..Snapshot::default()
+            },
+        );
+        let drawn = instance_snapshots(&view, 4, &readings);
+        let simulated = drawn.get("flights").unwrap();
+        assert!(simulated.source.starts_with("LOCAL DISPLAY DATA"));
+        assert_eq!(simulated.error.as_deref(), Some("Offline"));
+
+        view.config.dashboards[0].widgets[4].kind = Kind::WaveWatch;
+        let reports = Sources::new();
+        let missing = instance_snapshots(&view, 4, &reports);
+        assert!(matches!(missing, ReadySources::Borrowed(_)));
+        assert!(missing.get("wave").is_none());
+    }
+
+    #[test]
+    fn default_globe_borrows_even_when_other_feeds_need_fallback() {
+        let mut view = state();
+        view.mode = Mode::Default;
+        view.config.dashboards[0].widgets[4].kind = Kind::Globe;
+        let stem = view.widgets()[4].id.clone();
+        let mut data: Sources = ["satellites", "flights", "threats"]
+            .into_iter()
+            .map(|key| {
+                (
+                    format!("{stem}:{key}"),
+                    Snapshot {
+                        source: format!("{key} source"),
+                        lines: vec![format!("{key} reading")],
+                        ..Snapshot::default()
+                    },
+                )
+            })
+            .collect();
+        let borrowed = instance_snapshots(&view, 4, &data);
+        let mut order = Vec::new();
+        borrowed.visit(&mut |key, val| order.push((key.to_owned(), val.source.clone())));
+        assert_eq!(
+            order
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>(),
+            ["flights", "satellites", "threats"]
+        );
+        assert!(matches!(borrowed, ReadySources::Borrowed(_)));
+        drop(borrowed);
+        data.remove(&format!("{stem}:satellites"));
+        let mixed = instance_snapshots(&view, 4, &data);
+        assert!(matches!(mixed, ReadySources::Mixed(_)));
+        assert!(std::ptr::eq(
+            mixed.get("flights").unwrap(),
+            &data[&format!("{stem}:flights")]
+        ));
+        assert!(std::ptr::eq(
+            mixed.get("threats").unwrap(),
+            &data[&format!("{stem}:threats")]
+        ));
+        let mut mixed_order = Vec::new();
+        mixed.visit(&mut |key, _| mixed_order.push(key.to_owned()));
+        assert_eq!(mixed_order, ["flights", "satellites", "threats"]);
+        assert!(
+            mixed
+                .get("satellites")
+                .unwrap()
+                .source
+                .starts_with("LOCAL DISPLAY DATA")
+        );
+    }
+
+    #[test]
+    fn live_globe_borrows_each_bound_feed_without_copying_tracks() {
+        let mut view = state();
+        view.mode = Mode::Live;
+        let widget = &mut view.config.dashboards[0].widgets[4];
+        widget.kind = Kind::Globe;
+        let first = format!("{}:flights", widget.id);
+        let second = format!("{}:satellites", widget.id);
+        let unrelated = "different-widget:threats".to_owned();
+        let sources = Sources::from([
+            (first.clone(), Snapshot::default()),
+            (second.clone(), Snapshot::default()),
+            (unrelated, Snapshot::default()),
+        ]);
+        let ready = instance_snapshots(&view, 4, &sources);
+        assert!(std::ptr::eq(
+            ready.get("flights").unwrap(),
+            &sources[&first]
+        ));
+        assert!(std::ptr::eq(
+            ready.get("satellites").unwrap(),
+            &sources[&second]
+        ));
+        assert!(ready.get("threats").is_none());
+    }
+
+    #[test]
+    fn flight_search_matches_keep_feed_then_lookup_order() {
+        let feed = vec![
+            Point {
+                label: "DEMO1".into(),
+                ..Point::default()
+            },
+            Point {
+                label: "DEMO2".into(),
+                ..Point::default()
+            },
+        ];
+        let mut search = FlightSearch {
+            remote_results: vec![Point {
+                label: "OTHER7".into(),
+                ..Point::default()
+            }],
+            ..FlightSearch::default()
+        };
+        for query in ["", "  ", " \t\n "] {
+            search.query = query.into();
+            let matches = search.matches(&feed);
+            assert!(matches!(matches, FlightMatches::All(_, _)));
+            assert_eq!(matches.len(), 3);
+            assert_eq!(matches.get(0).unwrap().label, "DEMO1");
+            assert_eq!(matches.get(1).unwrap().label, "DEMO2");
+            assert_eq!(matches.get(2).unwrap().label, "OTHER7");
+            assert!(matches.get(3).is_none());
+        }
+        search.query = "DeMo2".into();
+        let matches = search.matches(&feed);
+        assert!(matches!(matches, FlightMatches::Filtered(_)));
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches.get(0).unwrap().label, "DEMO2");
+    }
+
+    #[test]
+    #[ignore = "offline comparison of blank search processing"]
+    fn compare_blank_flight_search_at_feed_cap() {
+        use std::{hint::black_box, sync::Arc, time::Instant};
+
+        let metadata = Arc::new(crate::model::Aircraft {
+            icao: "FAKE01".into(),
+            registration: "DEMO".into(),
+            aircraft_type: "SIM".into(),
+            description: "Synthetic flight track".into(),
+            operator: "Fixture operator".into(),
+            country: "Demo region".into(),
+            squawk: "0000".into(),
+            ..Default::default()
+        });
+        let points: Vec<_> = (0..4_000)
+            .map(|i| Point {
+                label: format!("DEMO{i:04}"),
+                aircraft: Some(Arc::clone(&metadata)),
+                ..Point::default()
+            })
+            .collect();
+        let search = FlightSearch::default();
+        for old in [true, false, false, true, true, false] {
+            let start = Instant::now();
+            for _ in 0..300 {
+                let pts = black_box(&points);
+                let matches = if old {
+                    FlightMatches::Filtered(search.filtered_matches(pts))
+                } else {
+                    search.matches(pts)
+                };
+                black_box(matches.len());
+                for index in 0..12 {
+                    black_box(matches.get(index));
+                }
+            }
+            println!(
+                "filtered_blank={old} {} ns/visible-list",
+                start.elapsed().as_nanos() / 300
+            );
+        }
+    }
+
+    #[test]
+    fn paused_kitty_globe_updates_contacts_without_advancing_the_scene() {
+        use crate::holo::kitty::{self, GpuCaps, GpuMode};
+
+        let mut view = state();
+        view.mode = Mode::Live;
+        view.paused = true;
+        let widget = &mut view.config.dashboards[0].widgets[4];
+        widget.kind = Kind::Globe;
+        let widget = &view.config.dashboards[0].widgets[4];
+        let caps = GpuCaps {
+            mode: GpuMode::KittyDirect,
+            cell_w: 10,
+            cell_h: 20,
+        };
+        let area = Rect::new(0, 0, 32, 17);
+        let draw = |sources: &Sources| {
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            let state = scene(&view, widget, sources);
+            kitty::begin_frame(caps, false, false, false);
+            scenes::render(&mut buf, area, Kind::Globe, &state);
+            let mut wire = Vec::new();
+            kitty::flush_pending(&mut wire).unwrap();
+            wire
+        };
+        let mut sources = Sources::from([(
+            "flights".into(),
+            Snapshot {
+                points: vec![Point::default(); 181],
+                ..Snapshot::default()
+            },
+        )]);
+        assert!(!draw(&sources).is_empty());
+        assert!(draw(&sources).is_empty());
+        sources.get_mut("flights").unwrap().points[17].lat = 22.0;
+        assert!(!draw(&sources).is_empty());
+        assert!(draw(&sources).is_empty());
+        sources.get_mut("flights").unwrap().points[180].lat = 44.0;
+        assert!(draw(&sources).is_empty()); // This point is beyond the drawing cap.
+        sources.remove("flights");
+        assert!(!draw(&sources).is_empty());
+        assert!(draw(&sources).is_empty());
+        kitty::cleanup_on_exit(&mut std::io::sink());
+    }
+
+    #[test]
+    fn borrowed_live_flights_match_the_copied_render() {
+        let mut view = state();
+        view.mode = Mode::Live;
+        let widget = &mut view.config.dashboards[0].widgets[4];
+        widget.kind = Kind::Flights;
+        let widget = &view.config.dashboards[0].widgets[4];
+        let key = format!("{}:flights", widget.id);
+        let sources = Sources::from([(
+            key,
+            Snapshot {
+                points: crate::demo::aircraft(13, 10, 240),
+                ..Snapshot::default()
+            },
+        )]);
+        let borrowed = instance_snapshots(&view, 4, &sources);
+        let owned = widget_snapshots(&view, widget, &sources);
+        let borrowed_view = scene(&view, widget, &borrowed);
+        let mut owned_view = scene(&view, widget, &owned);
+        owned_view.clock = borrowed_view.clock;
+        let area = Rect::new(0, 0, 80, 24);
+        let mut a = ratatui::buffer::Buffer::empty(area);
+        let mut b = ratatui::buffer::Buffer::empty(area);
+        scenes::render(&mut a, area, Kind::Flights, &borrowed_view);
+        scenes::render(&mut b, area, Kind::Flights, &owned_view);
+        assert!(a == b);
+    }
+
+    #[test]
     fn procedural_instance_settings_do_not_mix_with_observed_history() {
         let mut view = state();
         view.config.dashboards[0].widgets[0].symbols = vec!["AMD".into()];
-        let demo = instance_snapshots(&view, 0, &BTreeMap::new());
+        let empty = BTreeMap::new();
+        let demo = instance_snapshots(&view, 0, &empty);
         assert!(demo["stocks"].histories.contains_key("AMD"));
         assert!(!demo["stocks"].histories.contains_key("AAPL"));
         view.mode = Mode::Live;
@@ -1852,5 +2599,101 @@ mod tests {
                 .iter()
                 .all(|c| c.fg == Color::White && c.bg == Color::Black)
         );
+    }
+}
+
+#[cfg(test)]
+mod display_finish_tests {
+    use super::*;
+    use ratatui::buffer::Buffer;
+
+    fn original(
+        buf: &mut Buffer,
+        area: Rect,
+        ascii: bool,
+        monochrome: bool,
+        pal: crate::palette::Palette,
+    ) {
+        if monochrome {
+            for cell in &mut buf.content {
+                if cell.fg == pal.base && cell.bg != pal.base {
+                    cell.modifier.insert(Modifier::REVERSED);
+                }
+                if cell.fg == pal.muted || cell.fg == pal.grid || cell.fg == pal.edge {
+                    cell.modifier.insert(Modifier::DIM);
+                }
+                cell.fg = Color::White;
+                cell.bg = Color::Black;
+            }
+        }
+        if ascii {
+            for y in area.y..area.y + area.height {
+                for x in area.x..area.x + area.width {
+                    let Some(cell) = buf.cell_mut((x, y)) else {
+                        continue;
+                    };
+                    if !cell.symbol().is_ascii() {
+                        cell.set_symbol(ascii_symbol(cell.symbol()));
+                    }
+                }
+            }
+        }
+    }
+
+    fn template(area: Rect, pal: crate::palette::Palette) -> Buffer {
+        let mut buf = Buffer::empty(area);
+        let symbols = ["─", "|", "測", "x", "●", " ", "∴"];
+        let colors = [pal.base, pal.primary, pal.muted, pal.grid, pal.edge];
+        for (i, cell) in buf.content.iter_mut().enumerate() {
+            cell.set_symbol(symbols[i % symbols.len()]);
+            cell.fg = colors[i % colors.len()];
+            cell.bg = colors[(i / 2) % colors.len()];
+            if i % 9 == 0 {
+                cell.modifier.insert(Modifier::BOLD);
+            }
+        }
+        buf
+    }
+
+    #[test]
+    fn accessibility_passes_preserve_cells_in_full_and_partial_viewports() {
+        let pal = crate::palette::ThemeId::PhosphorMint.palette();
+        let full = Rect::new(4, 6, 20, 8);
+        let initial = template(full, pal);
+        for area in [full, Rect::new(5, 6, 9, 5)] {
+            for (ascii, monochrome) in [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let mut prior = initial.clone();
+                let mut current = initial.clone();
+                original(&mut prior, area, ascii, monochrome, pal);
+                finish_cells(&mut current, area, ascii, monochrome, pal);
+                assert_eq!(current, prior);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "offline viewport accessibility microbenchmark"]
+    fn compare_ascii_monochrome_finalize() {
+        use std::{hint::black_box, time::Instant};
+        let pal = crate::palette::ThemeId::PhosphorMint.palette();
+        let area = Rect::new(0, 0, 160, 50);
+        let initial = template(area, pal);
+        let mut buf = initial.clone();
+        for old in [true, false, false, true, false, true, true, false] {
+            let mut elapsed = 0u128;
+            for _ in 0..240 {
+                buf.clone_from(&initial);
+                let start = Instant::now();
+                if old {
+                    original(black_box(&mut buf), area, true, true, pal);
+                } else {
+                    finish_cells(black_box(&mut buf), area, true, true, pal);
+                }
+                elapsed += start.elapsed().as_nanos();
+                black_box(&buf);
+            }
+            println!("old={old}, {} ns/finalize", elapsed / 240);
+        }
     }
 }

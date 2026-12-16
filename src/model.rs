@@ -161,6 +161,8 @@ pub struct SeismicEvent {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SeismicReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<SeismicCoverage>,
     pub events: Vec<SeismicEvent>,
     pub quake_count: usize,
     pub volcano_count: usize,
@@ -168,6 +170,16 @@ pub struct SeismicReport {
     pub plate_shift_count: usize,
     pub max_magnitude: f64,
     pub tsunami_alerts: usize,
+}
+
+/// Which network responses contributed to this composite seismic snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeismicCoverage {
+    pub quake_week: bool,
+    pub quake_day: bool,
+    pub eonet: bool,
+    pub hans: bool,
+    pub gdacs: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -234,6 +246,220 @@ pub struct RadarReport {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CoastalReport {
+    pub station: String,
+    pub start: u64,
+    pub end: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forecast_from: Option<u64>,
+    pub samples: Vec<CoastalSample>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct CoastalSample {
+    pub time: u64,
+    pub observed: Option<f64>,
+    pub predicted: Option<f64>,
+    pub preliminary: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GridReport {
+    pub periods: Vec<GridPeriod>,
+    pub mix: Option<GridMix>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intensity_fetched: Option<u64>,
+    #[serde(default)]
+    pub intensity_cached: bool,
+    #[serde(default)]
+    pub mix_cached: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct GridPeriod {
+    pub start: u64,
+    pub actual: Option<u16>,
+    pub forecast: Option<u16>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GridMix {
+    pub start: u64,
+    pub fuels: Vec<GridFuel>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GridFuel {
+    pub name: String,
+    pub percent: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RiverReport {
+    pub site: String,
+    pub start: u64,
+    pub end: u64,
+    pub flow: Vec<RiverSample>,
+    pub height: Vec<RiverSample>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct RiverSample {
+    pub time: u64,
+    pub value: f64,
+    pub provisional: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct AirSample {
+    pub time: u64,
+    pub us_aqi: Option<u16>,
+    pub pm25: Option<f64>,
+    pub pm10: Option<f64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AirCity {
+    pub name: String,
+    pub current: Option<AirSample>,
+    pub hourly: Vec<AirSample>,
+}
+
+/// An upstream provider's own declaration, not a connectivity measurement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServiceId {
+    GitHub,
+    Cloudflare,
+    Npm,
+    Docker,
+    OpenAi,
+}
+
+impl ServiceId {
+    pub(crate) const DEFAULT: [Self; 3] = [Self::GitHub, Self::Cloudflare, Self::Npm];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::GitHub,
+        Self::Cloudflare,
+        Self::Npm,
+        Self::Docker,
+        Self::OpenAi,
+    ];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::Cloudflare => "cloudflare",
+            Self::Npm => "npm",
+            Self::Docker => "docker",
+            Self::OpenAi => "openai",
+        }
+    }
+
+    pub(crate) fn parse(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|id| key.trim().eq_ignore_ascii_case(id.key()))
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::Cloudflare => "Cloudflare",
+            Self::Npm => "npm",
+            Self::Docker => "Docker",
+            Self::OpenAi => "OpenAI",
+        }
+    }
+
+    pub(crate) fn homepage(self) -> &'static str {
+        match self {
+            Self::GitHub => "https://www.githubstatus.com",
+            Self::Cloudflare => "https://www.cloudflarestatus.com",
+            Self::Npm => "https://status.npmjs.org",
+            Self::Docker => "https://www.dockerstatus.com",
+            Self::OpenAi => "https://status.openai.com",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeclaredStatus {
+    Operational,
+    Degraded,
+    MajorImpact,
+    Maintenance,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ServiceReading {
+    pub id: ServiceId,
+    pub state: DeclaredStatus,
+    pub description: String,
+    pub checked: u64,
+    pub cached: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct WaveSample {
+    pub time: u64,
+    pub meters: f32,
+    pub dom_period: Option<f32>,
+    pub from_deg: Option<u16>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WaveReport {
+    pub station: String,
+    pub hours: [Option<WaveSample>; 24],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TreasuryYield {
+    pub date: String,
+    pub basis_points: [Option<i16>; 7],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TreasuryCurve {
+    pub latest: TreasuryYield,
+    pub prior: Option<TreasuryYield>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReleaseReading {
+    pub repo: String,
+    pub tag: String,
+    pub link: String,
+    pub published: u64,
+    pub checked: u64,
+    pub cached: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReleaseRadar {
+    pub repos: Vec<String>,
+    pub releases: Vec<ReleaseReading>,
+}
+
+/// A three-hour NOAA SWPC Kp period. Phase is reported by the source,
+/// not inferred from the timestamp.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KpPhase {
+    Predicted,
+    Estimated,
+    Observed,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct KpPeriod {
+    pub start: u64,
+    pub index: f64,
+    pub phase: KpPhase,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: String,
     pub source: String,
@@ -252,10 +478,47 @@ pub struct Snapshot {
     pub seismic: Option<Arc<SeismicReport>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radar: Option<Arc<RadarReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coastal: Option<Arc<CoastalReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Arc<GridReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub river: Option<Arc<RiverReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub air: Option<Arc<Vec<AirCity>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_status: Option<Arc<Vec<ServiceReading>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_status_targets: Option<Arc<Vec<ServiceId>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave: Option<Arc<WaveReport>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub treasury: Option<Arc<TreasuryCurve>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_radar: Option<Arc<ReleaseRadar>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solar_kp: Option<Arc<Vec<KpPeriod>>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
     pub error: Option<String>,
+}
+
+/// Read-only snapshots available to a terminal scene.
+pub trait SnapshotLookup {
+    fn get(&self, key: &str) -> Option<&Snapshot>;
+    fn visit(&self, visitor: &mut dyn FnMut(&str, &Snapshot));
+}
+
+impl SnapshotLookup for std::collections::BTreeMap<String, Snapshot> {
+    fn get(&self, key: &str) -> Option<&Snapshot> {
+        std::collections::BTreeMap::get(self, key)
+    }
+    fn visit(&self, visitor: &mut dyn FnMut(&str, &Snapshot)) {
+        for (key, snapshot) in self {
+            visitor(key, snapshot);
+        }
+    }
 }
 
 impl Snapshot {
@@ -267,6 +530,15 @@ impl Snapshot {
             || self.threats.is_some()
             || self.seismic.is_some()
             || self.radar.is_some()
+            || self.coastal.is_some()
+            || self.grid.is_some()
+            || self.river.is_some()
+            || self.air.is_some()
+            || self.service_status.is_some()
+            || self.wave.is_some()
+            || self.treasury.is_some()
+            || self.release_radar.is_some()
+            || self.solar_kp.is_some()
             || !self.histories.is_empty()
             || (self.id == "system" && !self.values.is_empty())
     }
@@ -286,6 +558,15 @@ pub fn sanitize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_coastal_cache_has_no_forecast_boundary() {
+        let report: CoastalReport =
+            serde_json::from_str(r#"{"station":"San Francisco","start":0,"end":360,"samples":[]}"#)
+                .unwrap();
+        assert_eq!(report.forecast_from, None);
+        assert_eq!(report.end, 360);
+    }
+
     #[test]
     fn previous_cache_still_opens_with_position_only_records() {
         let raw = r#"{"id":"satellites","source":"CelesTrak","observed":1,"fetched":2,"lines":["1 OBJECT"],"points":[{"lat":1,"lon":2,"label":"ISS","value":400}],"values":[],"error":null}"#;

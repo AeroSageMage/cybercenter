@@ -1,5 +1,7 @@
 use super::{Acquired, FeedError, acquired, get, snapshot};
-use crate::model::{Point, SeismicEvent, SeismicKind, SeismicReport, Snapshot, sanitize};
+use crate::model::{
+    Point, SeismicCoverage, SeismicEvent, SeismicKind, SeismicReport, Snapshot, sanitize,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -189,15 +191,23 @@ fn assemble_seismology(
     hans: Result<Vec<HansAlert>, FeedError>,
     gdacs: Result<Vec<SeismicEvent>, FeedError>,
 ) -> Result<Acquired, FeedError> {
-    let usgs_ok = week.is_ok() || day.is_ok();
-    let eonet_ok = eonet.is_ok();
-    let hans_ok = hans.is_ok();
-    let gdacs_ok = gdacs.is_ok();
-    let successes = usize::from(week.is_ok())
-        + usize::from(day.is_ok())
-        + usize::from(eonet.is_ok())
-        + usize::from(hans.is_ok())
-        + usize::from(gdacs.is_ok());
+    let coverage = SeismicCoverage {
+        quake_week: week.is_ok(),
+        quake_day: day.is_ok(),
+        eonet: eonet.is_ok(),
+        hans: hans.is_ok(),
+        gdacs: gdacs.is_ok(),
+    };
+    let successes = [
+        coverage.quake_week,
+        coverage.quake_day,
+        coverage.eonet,
+        coverage.hans,
+        coverage.gdacs,
+    ]
+    .into_iter()
+    .filter(|&ok| ok)
+    .count();
     if successes == 0 {
         return Err(FeedError::new("all seismology upstream feeds failed"));
     }
@@ -210,14 +220,20 @@ fn assemble_seismology(
     let (live_submarine, subaerial) = split_submarine(volcanoes);
     let submarine = assemble_submarine(live_submarine, &quakes);
     let plate_shifts = derive_plate_shifts(&quakes);
-    let report = build_report(quakes, subaerial, submarine, plate_shifts);
+    let mut report = build_report(quakes, subaerial, submarine, plate_shifts);
+    report.coverage = Some(coverage);
     let observed = report
         .events
         .iter()
         .map(|event| event.observed)
         .max()
         .unwrap_or(0);
-    let label = source_label(usgs_ok, eonet_ok, hans_ok, gdacs_ok);
+    let label = source_label(
+        coverage.quake_week || coverage.quake_day,
+        coverage.eonet,
+        coverage.hans,
+        coverage.gdacs,
+    );
     let mut snap = snapshot("seismology", &label, observed);
     add_summary_lines(&mut snap, &report);
     add_points(&mut snap, &report);
@@ -249,8 +265,10 @@ fn parse_usgs(raw: &str) -> Result<Vec<SeismicEvent>, FeedError> {
         .as_array()
         .ok_or_else(|| FeedError::new("USGS GeoJSON features missing"))?;
     let events: Vec<_> = rows.iter().filter_map(parse_usgs_feature).collect();
-    if events.is_empty() {
-        return Err(FeedError::new("USGS GeoJSON contained no earthquakes"));
+    if events.is_empty() && !rows.is_empty() {
+        return Err(FeedError::new(
+            "USGS GeoJSON earthquake rows were malformed",
+        ));
     }
     Ok(events)
 }
@@ -794,6 +812,7 @@ fn build_report(
         .chain(plate_shifts)
         .collect();
     SeismicReport {
+        coverage: None,
         events,
         quake_count,
         volcano_count,
@@ -1323,6 +1342,13 @@ mod tests {
     }
 
     #[test]
+    fn valid_empty_earthquake_response_is_not_an_upstream_failure() {
+        assert!(parse_usgs(r#"{"features":[]}"#).unwrap().is_empty());
+        assert!(parse_usgs(r#"{"features":[{}]}"#).is_err());
+        assert!(parse_usgs(r#"{"message":"upstream error"}"#).is_err());
+    }
+
+    #[test]
     fn all_upstream_failures_fail_but_one_success_is_enough() {
         assert!(
             assemble_seismology(missing(), missing(), missing(), missing(), missing()).is_err()
@@ -1333,6 +1359,17 @@ mod tests {
         assert!(acquired.snapshot.seismic.is_some());
         let report = acquired.snapshot.seismic.as_ref().unwrap();
         assert!(report.submarine_count >= SUBMARINE_SITES.len());
+        let expected = SeismicCoverage {
+            quake_week: true,
+            ..Default::default()
+        };
+        assert_eq!(report.coverage, Some(expected));
+        let mut json = serde_json::to_value(report.as_ref()).unwrap();
+        let cached: SeismicReport = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(cached.coverage, Some(expected));
+        json.as_object_mut().unwrap().remove("coverage");
+        let older_cache: SeismicReport = serde_json::from_value(json).unwrap();
+        assert_eq!(older_cache.coverage, None);
         assert!(acquired.snapshot.source.contains("USGS"));
         assert!(acquired.snapshot.source.contains("PB2002"));
     }

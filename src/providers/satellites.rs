@@ -24,6 +24,7 @@ pub(super) fn fetch(agent: &ureq::Agent, config: &Config) -> Result<Acquired, Fe
         snapshot: snap,
         satellite_json: Some(merged_json),
         min_delay: Some(21600),
+        retry_after: None,
     })
 }
 
@@ -122,6 +123,45 @@ pub(super) fn element_positions(
     Ok(points)
 }
 
+/// Filter and initialize the propagators when an element set changes, not each second.
+pub(super) struct PreparedOrbit {
+    element: Elements,
+    constants: Constants,
+}
+
+pub(super) fn prepare_json(
+    raw: &str,
+    selection: &[String],
+) -> Result<Vec<PreparedOrbit>, FeedError> {
+    Ok(prepare(elements(raw)?, selection))
+}
+
+fn prepare(elements: Vec<Elements>, selection: &[String]) -> Vec<PreparedOrbit> {
+    elements
+        .into_iter()
+        .filter(|e| selected(e, selection))
+        .take(300)
+        .filter_map(|element| {
+            let constants = Constants::from_elements(&element).ok()?;
+            Some(PreparedOrbit { element, constants })
+        })
+        .collect()
+}
+
+pub(super) fn prepared_positions(
+    orbits: &[PreparedOrbit],
+    timestamp: u64,
+) -> Result<Vec<Point>, FeedError> {
+    let time = sgp4::chrono::DateTime::from_timestamp(timestamp as i64, 0)
+        .ok_or_else(|| FeedError::new("invalid orbit time"))?
+        .naive_utc();
+    let rotation = sidereal(timestamp).sin_cos();
+    Ok(orbits
+        .iter()
+        .filter_map(|orbit| location_from(&orbit.element, &orbit.constants, &time, rotation))
+        .collect())
+}
+
 fn selected(element: &Elements, selection: &[String]) -> bool {
     if selection.is_empty() {
         return true;
@@ -137,12 +177,18 @@ fn location(
     time: &sgp4::chrono::NaiveDateTime,
     timestamp: u64,
 ) -> Option<Point> {
+    let constants = Constants::from_elements(element).ok()?;
+    location_from(element, &constants, time, sidereal(timestamp).sin_cos())
+}
+
+fn location_from(
+    element: &Elements,
+    constants: &Constants,
+    time: &sgp4::chrono::NaiveDateTime,
+    (s, c): (f64, f64),
+) -> Option<Point> {
     let minutes = element.datetime_to_minutes_since_epoch(time).ok()?;
-    let prediction = Constants::from_elements(element)
-        .ok()?
-        .propagate(minutes)
-        .ok()?;
-    let (s, c) = sidereal(timestamp).sin_cos();
+    let prediction = constants.propagate(minutes).ok()?;
     let rotate = |[x, y, z]: [f64; 3]| [x * c + y * s, -x * s + y * c, z];
     Some(crate::orbit::position(
         rotate(prediction.position),
@@ -161,13 +207,77 @@ fn sidereal(timestamp: u64) -> f64 {
 }
 
 #[cfg(test)]
+pub(super) const TEST_OMM: &str = r#"[{"OBJECT_NAME":"ISS (ZARYA)","OBJECT_ID":"1998-067A","EPOCH":"2020-07-12T01:19:07.402656","MEAN_MOTION":15.49560532,"ECCENTRICITY":0.0001771,"INCLINATION":51.6435,"RA_OF_ASC_NODE":225.4004,"ARG_OF_PERICENTER":44.9625,"MEAN_ANOMALY":5.1087,"EPHEMERIS_TYPE":0,"CLASSIFICATION_TYPE":"U","NORAD_CAT_ID":25544,"ELEMENT_SET_NO":999,"REV_AT_EPOCH":23587,"BSTAR":0.0049645,"MEAN_MOTION_DOT":0.00289036,"MEAN_MOTION_DDOT":0}]"#;
+
+#[cfg(test)]
 mod tests {
+    use super::TEST_OMM as OMM;
     use super::*;
-    const OMM: &str = r#"[{"OBJECT_NAME":"ISS (ZARYA)","OBJECT_ID":"1998-067A","EPOCH":"2020-07-12T01:19:07.402656","MEAN_MOTION":15.49560532,"ECCENTRICITY":0.0001771,"INCLINATION":51.6435,"RA_OF_ASC_NODE":225.4004,"ARG_OF_PERICENTER":44.9625,"MEAN_ANOMALY":5.1087,"EPHEMERIS_TYPE":0,"CLASSIFICATION_TYPE":"U","NORAD_CAT_ID":25544,"ELEMENT_SET_NO":999,"REV_AT_EPOCH":23587,"BSTAR":0.0049645,"MEAN_MOTION_DOT":0.00289036,"MEAN_MOTION_DDOT":0}]"#;
 
     fn custom_omm() -> String {
         OMM.replace("ISS (ZARYA)", "TARGET SAT")
             .replace("25544", "12345")
+    }
+
+    #[test]
+    fn prepared_orbits_match_reference_for_filter_choices_and_time_jumps() {
+        let mut elements = elements(OMM).unwrap();
+        elements.extend(super::elements(&custom_omm()).unwrap());
+        for selection in [
+            vec![],
+            vec!["12345".into()],
+            vec!["iss".into()],
+            vec!["missing".into()],
+        ] {
+            let prepared = prepare(elements.clone(), &selection);
+            for t in [1_594_516_747, 1_594_516_748, 1_594_517_207, 1_594_516_700] {
+                let expected = element_positions(&elements, t, &selection).unwrap();
+                let actual = prepared_positions(&prepared, t).unwrap();
+                assert_eq!(
+                    serde_json::to_vec(&expected).unwrap(),
+                    serde_json::to_vec(&actual).unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "manual offline prepared-orbit benchmark"]
+    fn compare_prepared_and_uncached_orbit_constants() {
+        use std::{hint::black_box, time::Instant};
+        let base = elements(OMM).unwrap().remove(0);
+        let elements: Vec<_> = (0..128)
+            .map(|i| {
+                let mut elt = base.clone();
+                elt.norad_id += i;
+                elt
+            })
+            .collect();
+        let prepared = prepare(elements.clone(), &[]);
+        assert_eq!(prepared.len(), 128);
+        for round in 0..6 {
+            for cached in if round % 2 == 0 {
+                [false, true]
+            } else {
+                [true, false]
+            } {
+                let at = Instant::now();
+                for t in 1_594_516_747..1_594_516_927 {
+                    let points = if cached {
+                        prepared_positions(&prepared, t)
+                    } else {
+                        element_positions(&elements, t, &[])
+                    }
+                    .unwrap();
+                    assert_eq!(black_box(points).len(), 128);
+                }
+                println!(
+                    "{} {:.2} us/tick",
+                    if cached { "prepared" } else { "uncached" },
+                    at.elapsed().as_secs_f64() * 1e6 / 180.0
+                );
+            }
+        }
     }
 
     #[test]

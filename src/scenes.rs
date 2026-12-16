@@ -42,6 +42,14 @@ pub enum Kind {
     Opsec,
     Seismology,
     WeatherRadar,
+    Coastal,
+    GridPulse,
+    RiverGauge,
+    AirQuality,
+    StatusDeck,
+    WaveWatch,
+    YieldCurve,
+    ReleaseRadar,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -76,6 +84,14 @@ pub const PANELS: &[Kind] = &[
     Kind::PulseLog,
     Kind::Probe,
     Kind::Opsec,
+    Kind::Coastal,
+    Kind::GridPulse,
+    Kind::RiverGauge,
+    Kind::AirQuality,
+    Kind::StatusDeck,
+    Kind::WaveWatch,
+    Kind::YieldCurve,
+    Kind::ReleaseRadar,
 ];
 
 impl Kind {
@@ -112,6 +128,14 @@ impl Kind {
             "opsec",
             "seismology",
             "weather_radar",
+            "coastal",
+            "grid_pulse",
+            "river_gauge",
+            "air_quality",
+            "status_deck",
+            "wave_watch",
+            "yield_curve",
+            "release_radar",
         ];
         KEYS[self as usize]
     }
@@ -148,6 +172,14 @@ impl Kind {
             "OPSEC MAINFRAME",
             "SEISMOLOGY",
             "WEATHER RADAR",
+            "COASTAL SIGNAL",
+            "GRID PULSE",
+            "RIVER GAUGE",
+            "AIR QUALITY",
+            "STATUS DECK",
+            "WAVE WATCH",
+            "YIELD CURVE",
+            "RELEASE RADAR",
         ];
         TITLES[self as usize]
     }
@@ -185,6 +217,14 @@ impl Kind {
             "Mainframe breach: 3D maze, 4D pipes, glitch term, 0-day, onion",
             "Earthquakes, active & subsea volcanoes, tectonic plate shifts",
             "Live Doppler weather radar and tropical cyclone PIP tracker",
+            "NOAA tide gauge and predicted water levels",
+            "Great Britain generation mix and carbon-intensity forecast",
+            "USGS river flow and water level over the past day",
+            "Modeled air pollution: US AQI and particles",
+            "Official GitHub, Cloudflare, and npm service status",
+            "NOAA buoy wave height, dominant period, and direction",
+            "U.S. Treasury daily par yields by maturity",
+            "Public GitHub stable releases, npm latest tags and recent PyPI uploads",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -199,6 +239,14 @@ impl Kind {
             Self::Weather => Some("weather"),
             Self::WeatherRadar => Some("radar"),
             Self::Solar => Some("solar"),
+            Self::Coastal => Some("coastal"),
+            Self::GridPulse => Some("grid"),
+            Self::RiverGauge => Some("river"),
+            Self::AirQuality => Some("air"),
+            Self::StatusDeck => Some("service-status"),
+            Self::WaveWatch => Some("wave"),
+            Self::YieldCurve => Some("treasury"),
+            Self::ReleaseRadar => Some("releases"),
             Self::Moon => Some("moon"),
             Self::System => Some("system"),
             Self::Probe => Some("probe"),
@@ -242,7 +290,7 @@ pub struct SceneState<'a> {
     pub probe: Option<&'a crate::probe::ProbeSpec>,
     pub observer: (&'a str, f64, f64),
     pub demo: bool,
-    pub snapshots: &'a BTreeMap<String, Snapshot>,
+    pub snapshots: &'a dyn crate::model::SnapshotLookup,
 }
 
 pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
@@ -256,6 +304,14 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::Threats => threat_board(buf, rect, state),
         Kind::GlobalThreats => global_threat_board(buf, rect, state),
         Kind::System => host_board(buf, rect, state),
+        Kind::Coastal => crate::coastal_view::render(buf, rect, state),
+        Kind::GridPulse => crate::grid_view::render(buf, rect, state),
+        Kind::RiverGauge => crate::river_view::render(buf, rect, state),
+        Kind::AirQuality => crate::air_view::render(buf, rect, state),
+        Kind::StatusDeck => crate::status_view::render(buf, rect, state),
+        Kind::WaveWatch => crate::wave_view::render(buf, rect, state),
+        Kind::YieldCurve => crate::treasury_view::render(buf, rect, state),
+        Kind::ReleaseRadar => crate::release_view::render(buf, rect, state),
         Kind::Stocks | Kind::Weather | Kind::Solar | Kind::Moon => feed(buf, rect, kind, state),
         Kind::Matrix => {
             crate::matrix::render(buf, rect, state, state.matrix_mode, state.matrix_salt)
@@ -1075,13 +1131,12 @@ fn live_logs(buf: &mut Buffer, rect: Rect, state: &SceneState) {
 }
 
 fn live_log_rows(state: &SceneState) -> Vec<LiveLog> {
-    let mut rows: Vec<_> = state
+    let mut rows = Vec::new();
+    state
         .snapshots
-        .iter()
-        .map(|(key, snap)| snapshot_log(key, snap))
-        .collect();
+        .visit(&mut |key, snap| rows.push(snapshot_log(key, snap)));
     if let Some(bus) = state.signals {
-        rows.extend(bus.pulses.recent(64).iter().map(pulse_log));
+        rows.extend(bus.pulses.iter_recent(64).map(pulse_log));
     }
     rows.sort_by_key(|row| std::cmp::Reverse(row.clock));
     rows

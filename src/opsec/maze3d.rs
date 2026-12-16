@@ -551,7 +551,7 @@ pub fn render(
 #[cfg(test)]
 pub(super) fn check_frames(view: fn(&mut Buffer, Rect, &SceneState, &BattleSnap, &OpsecColors)) {
     let cols = OpsecColors::from_palette(crate::theme::pal());
-    let snapshots = Default::default();
+    let snapshots = std::collections::BTreeMap::new();
     let frame = |area, ascii, seed, tick| {
         crate::holo::kitty::suppress_frame();
         let state = SceneState {

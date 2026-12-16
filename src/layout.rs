@@ -262,6 +262,11 @@ pub fn solve_anchored(
     if enabled.is_empty() {
         return plan;
     }
+    if let [index] = enabled {
+        plan.page_len = 1;
+        add_pane_raw(&mut plan, *index, body, true);
+        return plan;
+    }
     let n = page_size(mode, body, capacity);
     let anchor = if mode == DeskLayout::ControlDesk {
         desk_hero
@@ -336,10 +341,41 @@ fn control_desk_anchored(
         body.width.saturating_sub(rail_width).saturating_sub(gap),
         body.height,
     );
-    if capacity >= 12 {
+    if capacity >= 12 && plan.page_len >= 6 {
         control_twelve(plan, work, hero, pins);
+    } else if capacity >= 12 && plan.page_len > 1 {
+        control_sparse(plan, work, hero, pins);
     } else {
         add_pane_raw(plan, hero, clip(work, body), true);
+    }
+}
+
+fn control_sparse(plan: &mut LayoutPlan, work: Rect, hero: usize, pins: [Option<usize>; 5]) {
+    let count = pins.iter().flatten().count() as u32;
+    if count == 0 {
+        add_pane_raw(plan, hero, work, true);
+        return;
+    }
+    let gap = u16::from(work.width >= 8);
+    let main_width = work
+        .width
+        .saturating_sub(control_side_width(work.width))
+        .saturating_sub(gap);
+    add_pane_raw(
+        plan,
+        hero,
+        Rect {
+            width: main_width,
+            ..work
+        },
+        true,
+    );
+    let side_x = work.x.saturating_add(main_width).saturating_add(gap);
+    let side_width = work.right().saturating_sub(side_x);
+    let row_gap = u16::from(u32::from(work.height) >= count * 4);
+    for (row, item) in pins.into_iter().flatten().enumerate() {
+        let (y, height) = axis_slice(work.y, work.height, row as u32, count, row_gap);
+        add_pane_raw(plan, item, Rect::new(side_x, y, side_width, height), false);
     }
 }
 
@@ -399,11 +435,18 @@ fn bottom_cell(work: Rect, y: u16, height: u16, col: u16) -> Rect {
 }
 
 fn command_grid_anchored(plan: &mut LayoutPlan, body: Rect, page: &[usize], selected: usize) {
-    let (cols, rows) = grid_shape(body);
-    let cells = (cols * rows) as usize;
-    for (cell, &index) in page.iter().take(cells).enumerate() {
-        let rect = grid_cell(body, cell as u32 % cols, cell as u32 / cols, cols, rows);
-        add_pane_raw(plan, index, rect, index == selected);
+    let (max_cols, max_rows) = grid_shape(body);
+    let rows = (page.len() as u32).div_ceil(max_cols).clamp(1, max_rows);
+    for (r, row) in page
+        .chunks(max_cols as usize)
+        .take(rows as usize)
+        .enumerate()
+    {
+        let cols = row.len() as u32;
+        for (c, &index) in row.iter().enumerate() {
+            let rect = grid_cell(body, c as u32, r as u32, cols, rows);
+            add_pane_raw(plan, index, rect, index == selected);
+        }
     }
 }
 
@@ -814,6 +857,47 @@ mod tests {
             .map(|s| s.index)
             .collect();
         assert_eq!(ids2, vec![6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn one_widget_uses_the_whole_body_and_no_redundant_rail() {
+        let area = Rect::new(2, 3, 120, 35);
+        for mode in [
+            DeskLayout::ControlDesk,
+            DeskLayout::CommandGrid,
+            DeskLayout::DualScope,
+            DeskLayout::Cinema,
+        ] {
+            let plan = solve_anchored(mode, area, &[7], 7, 7, [None; 5], 16);
+            assert!(plan.rail.is_none());
+            assert_eq!(plan.page_len, 1);
+            assert_eq!(plan.pane_count, 1);
+            let pane = plan.panes_slice()[0].unwrap();
+            assert_eq!(pane.index, 7);
+            assert_eq!(pane.rect, area);
+        }
+    }
+
+    #[test]
+    fn grid_stretches_the_last_partial_row() {
+        let area = body(160, 50);
+        let plan = solve_anchored(
+            DeskLayout::CommandGrid,
+            area,
+            &[0, 1, 2, 3],
+            0,
+            0,
+            [None; 5],
+            16,
+        );
+        let fourth = plan.panes_slice()[3].unwrap().rect;
+        assert_eq!(fourth.width, area.width);
+        assert_eq!(fourth.x, area.x);
+        assert_eq!(fourth.bottom(), area.bottom());
+        assert_eq!(
+            neighbor(&plan, DeskZone::Pane(1), Dir::Down, None),
+            Some(DeskZone::Pane(3))
+        );
     }
 
     #[test]

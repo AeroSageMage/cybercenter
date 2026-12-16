@@ -54,6 +54,14 @@ pub fn solar(s: &mut Snapshot, seed: u64, tick: u64) {
     s.lines = vec!["FLARE  C1.3".into(), "SOLAR WIND 428 km/s".into()];
 }
 pub fn threats(s: &mut Snapshot) {
+    use std::sync::{Arc, OnceLock};
+    static REPORT: OnceLock<Arc<ThreatReport>> = OnceLock::new();
+    s.threats = Some(Arc::clone(
+        REPORT.get_or_init(|| Arc::new(threat_fixture())),
+    ));
+}
+
+fn threat_fixture() -> ThreatReport {
     let sources = [
         ("192.0.2.10", 142),
         ("198.51.100.8", 87),
@@ -104,13 +112,10 @@ pub fn threats(s: &mut Snapshot) {
         ]),
         records,
     };
-    s.threats = Some(
-        ThreatReport {
-            sources: Some(reports.to_vec()),
-            indicators: Some(indicators),
-        }
-        .into(),
-    );
+    ThreatReport {
+        sources: Some(reports.to_vec()),
+        indicators: Some(indicators),
+    }
 }
 
 fn demo_threat_records() -> Vec<ThreatIp> {
@@ -256,41 +261,77 @@ const AIRCRAFT_PROFILES: &[AircraftProfile] = &[
     ),
 ];
 
+type FlightRouteSeed = ((f64, f64), (f64, f64), &'static str);
+
+const FLIGHT_ROUTES: [FlightRouteSeed; 8] = [
+    ((37.62, -122.38), (51.47, -0.45), "United States"),
+    ((35.55, 139.78), (1.36, 103.99), "Japan"),
+    ((-33.94, 151.18), (-36.99, 174.79), "Australia"),
+    ((-23.43, -46.47), (38.77, -9.13), "Brazil"),
+    ((50.04, 8.56), (25.25, 55.36), "Germany"),
+    ((6.58, 3.32), (-26.13, 28.24), "Nigeria"),
+    ((40.64, -73.78), (19.44, -99.07), "United States"),
+    ((22.31, 113.92), (28.56, 77.10), "China"),
+];
+
+#[derive(Clone, Copy)]
+struct FlightRoute {
+    start: crate::orbit::Vec3,
+    end: crate::orbit::Vec3,
+    angle: f64,
+    inv_sine: f64,
+    country: &'static str,
+}
+
+impl FlightRoute {
+    fn from_seed(((lat, lon), (dest_lat, dest_lon), country): FlightRouteSeed) -> Self {
+        use crate::orbit::{direction, dot};
+        let start = direction(lat, lon);
+        let end = direction(dest_lat, dest_lon);
+        let angle = dot(start, end).clamp(-1., 1.).acos();
+        Self {
+            start,
+            end,
+            angle,
+            inv_sine: 1. / angle.sin(),
+            country,
+        }
+    }
+
+    fn position(self, fraction: f64) -> crate::orbit::Vec3 {
+        use crate::orbit::{add, scale};
+        scale(
+            add(
+                scale(self.start, ((1. - fraction) * self.angle).sin()),
+                scale(self.end, (fraction * self.angle).sin()),
+            ),
+            self.inv_sine,
+        )
+    }
+}
+
+fn flight_routes() -> &'static [FlightRoute; 8] {
+    static ROUTES: std::sync::OnceLock<[FlightRoute; 8]> = std::sync::OnceLock::new();
+    ROUTES.get_or_init(|| FLIGHT_ROUTES.map(FlightRoute::from_seed))
+}
+
 pub fn flights(seed: u64, tick: u64, count: usize) -> Vec<Point> {
-    use crate::orbit::{add, direction, dot, scale};
-    // Illustrative air corridors keep demo positions and heading vectors consistent.
-    let routes = [
-        ((37.62, -122.38), (51.47, -0.45), "United States"),
-        ((35.55, 139.78), (1.36, 103.99), "Japan"),
-        ((-33.94, 151.18), (-36.99, 174.79), "Australia"),
-        ((-23.43, -46.47), (38.77, -9.13), "Brazil"),
-        ((50.04, 8.56), (25.25, 55.36), "Germany"),
-        ((6.58, 3.32), (-26.13, 28.24), "Nigeria"),
-        ((40.64, -73.78), (19.44, -99.07), "United States"),
-        ((22.31, 113.92), (28.56, 77.10), "China"),
-    ];
+    use crate::orbit::{direction, dot};
+    // The fixed route endpoints, angles and divisors are shared across ticks.
+    let routes = flight_routes();
     (0..count)
         .map(|i| {
-            let ((lat, lon), (dest_lat, dest_lon), country) = routes[i % routes.len()];
+            let route = routes[i % routes.len()];
             let (registration, aircraft_type, description, operator, squawk, category, baro_rate) =
                 AIRCRAFT_PROFILES[i % AIRCRAFT_PROFILES.len()];
-            let a = direction(lat, lon);
-            let b = direction(dest_lat, dest_lon);
-            let distance = dot(a, b).clamp(-1., 1.).acos();
             let t = ((seed % 97) as f64 / 97. + i as f64 * 0.618 + tick as f64 / 24000.).fract();
-            let xyz = scale(
-                add(
-                    scale(a, ((1. - t) * distance).sin()),
-                    scale(b, (t * distance).sin()),
-                ),
-                1. / distance.sin(),
-            );
+            let xyz = route.position(t);
             let lat = xyz[2].asin().to_degrees();
             let lon = xyz[1].atan2(xyz[0]).to_degrees();
             let east = direction(0., lon + 90.);
             let north = crate::orbit::cross(xyz, east);
-            let heading = dot(b, east)
-                .atan2(dot(b, north))
+            let heading = dot(route.end, east)
+                .atan2(dot(route.end, north))
                 .to_degrees()
                 .rem_euclid(360.);
             let value = 218. + ((seed.wrapping_add(i as u64 * 13)) % 34) as f64;
@@ -303,7 +344,7 @@ pub fn flights(seed: u64, tick: u64, count: usize) -> Vec<Point> {
                 aircraft: Some(
                     Aircraft {
                         icao: format!("{:06X}", 0xF00000 + i),
-                        country: country.into(),
+                        country: route.country.into(),
                         altitude_m: Some(10100. + i as f64 * 27.),
                         heading: Some(heading),
                         speed_ms: Some(value),
@@ -1381,6 +1422,75 @@ mod tests {
             assert!((10..=14).contains(&cyclone.track.len()));
             assert!(cyclone.heading_deg.is_some());
             assert!(cyclone.speed_kt.is_some());
+        }
+    }
+}
+
+#[cfg(test)]
+mod shared_report_tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_snapshots_share_the_same_report_without_changing_data() {
+        let mut a = Snapshot::default();
+        let mut b = Snapshot::default();
+        threats(&mut a);
+        threats(&mut b);
+        let (a, b) = (a.threats.unwrap(), b.threats.unwrap());
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        let original = serde_json::to_value(threat_fixture()).unwrap();
+        assert_eq!(serde_json::to_value(&*a).unwrap(), original);
+    }
+}
+
+#[cfg(test)]
+mod flight_route_tests {
+    use super::*;
+
+    #[test]
+    fn cached_route_positions_match_the_previous_geometry() {
+        use crate::orbit::{add, direction, dot, scale};
+        for (i, ((lat, lon), (dest_lat, dest_lon), country)) in
+            FLIGHT_ROUTES.into_iter().enumerate()
+        {
+            let a = direction(lat, lon);
+            let b = direction(dest_lat, dest_lon);
+            let distance = dot(a, b).clamp(-1., 1.).acos();
+            let route = flight_routes()[i];
+            assert_eq!(route.country, country);
+            for t in [0.0, 0.125, 0.5, 0.875, 1.0] {
+                let expected = scale(
+                    add(
+                        scale(a, ((1. - t) * distance).sin()),
+                        scale(b, (t * distance).sin()),
+                    ),
+                    1. / distance.sin(),
+                );
+                assert_eq!(route.position(t), expected);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "local route-geometry microbenchmark"]
+    fn compare_static_route_basis() {
+        use std::{hint::black_box, time::Instant};
+        let routes = flight_routes();
+        for old in [true, false, false, true, false, true, true, false] {
+            let start = Instant::now();
+            for i in 0..200_000 {
+                let route_index = black_box(i % FLIGHT_ROUTES.len());
+                let seeded = if old {
+                    FlightRoute::from_seed(black_box(FLIGHT_ROUTES[route_index]))
+                } else {
+                    routes[route_index]
+                };
+                black_box(seeded.position(black_box((i % 1000) as f64 / 1000.)));
+            }
+            println!(
+                "old={old}, {} ns/point",
+                start.elapsed().as_nanos() / 200_000
+            );
         }
     }
 }

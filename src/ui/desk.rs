@@ -60,26 +60,26 @@ pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hit
     footer(frame, area, state, hits);
 }
 
-struct SnapshotCache {
-    entries: Vec<(usize, std::sync::Arc<Sources>)>,
+struct SnapshotCache<'a> {
+    entries: Vec<(usize, ReadySources<'a>)>,
 }
 
-impl SnapshotCache {
+impl<'a> SnapshotCache<'a> {
     fn new() -> Self {
         Self {
             entries: Vec::with_capacity(22),
         }
     }
 
-    fn insert(&mut self, index: usize, sources: std::sync::Arc<Sources>) {
+    fn insert(&mut self, index: usize, sources: ReadySources<'a>) {
         self.entries.push((index, sources));
     }
 
     fn get_or_insert_with(
         &mut self,
         index: usize,
-        make: impl FnOnce() -> std::sync::Arc<Sources>,
-    ) -> &std::sync::Arc<Sources> {
+        make: impl FnOnce() -> ReadySources<'a>,
+    ) -> &ReadySources<'a> {
         let pos = match self.entries.iter().position(|(i, _)| *i == index) {
             Some(pos) => pos,
             None => {
@@ -94,7 +94,7 @@ impl SnapshotCache {
         self.entries.len()
     }
 
-    fn iter(&self) -> impl Iterator<Item = (usize, &std::sync::Arc<Sources>)> {
+    fn iter(&self) -> impl Iterator<Item = (usize, &ReadySources<'a>)> {
         self.entries.iter().map(|(i, sources)| (*i, sources))
     }
 }
@@ -143,7 +143,7 @@ fn directory(
     rect: Rect,
     state: &ViewState,
     plan: &LayoutPlan,
-    data: &SnapshotCache,
+    data: &SnapshotCache<'_>,
     hits: &mut HitMap,
 ) {
     let start = plan.page_start;
@@ -199,7 +199,13 @@ fn directory(
     );
 }
 
-fn directory_summary(frame: &mut Frame, r: Rect, state: &ViewState, i: usize, sources: &Sources) {
+fn directory_summary(
+    frame: &mut Frame,
+    r: Rect,
+    state: &ViewState,
+    i: usize,
+    sources: &dyn SnapshotLookup,
+) {
     let w = &state.widgets()[i];
     let mut s = summary(w, sources);
     if state.mode == Mode::Default && origin(w.kind, sources, state.mode) == "SIM" {
@@ -281,16 +287,15 @@ fn inset_left(r: Rect, n: u16) -> Rect {
     Rect::new(r.x + n, r.y, r.width - n, r.height)
 }
 
-fn summary(widget: &Widget, sources: &Sources) -> String {
+fn summary(widget: &Widget, sources: &dyn SnapshotLookup) -> String {
     let kind = widget.kind;
     if kind == Kind::Wireframe {
         return widget.mesh.name().into();
     }
     if kind == Kind::Globe {
-        return format!(
-            "{} map points",
-            sources.values().map(|s| s.points.len()).sum::<usize>()
-        );
+        let mut count = 0;
+        sources.visit(&mut |_, snap| count += snap.points.len());
+        return format!("{count} map points");
     }
     let Some(key) = kind.source_key() else {
         return kind.description().into();
@@ -298,7 +303,8 @@ fn summary(widget: &Widget, sources: &Sources) -> String {
     let Some(s) = sources.get(key) else {
         return "AWAITING SOURCE".into();
     };
-    match kind {
+    let detail = match kind {
+        _ if !s.has_observations() && s.error.is_some() => "SOURCE ERROR".into(),
         _ if !s.has_observations() => "AWAITING SOURCE".into(),
         Kind::Satellites => format!("{} objects", s.points.len()),
         Kind::Threats => s
@@ -341,11 +347,24 @@ fn summary(widget: &Widget, sources: &Sources) -> String {
             .unwrap_or_default(),
         Kind::Flights => format!("{} aircraft", s.points.len()),
         Kind::System => system_summary(s),
+        Kind::GridPulse => s.grid.as_ref().map_or_else(
+            || "AWAITING SOURCE".into(),
+            |g| match (&g.mix, g.periods.len()) {
+                (Some(mix), n) if n > 0 => format!("{} fuels · {n} periods", mix.fuels.len()),
+                (Some(mix), _) => format!("{} fuel shares", mix.fuels.len()),
+                (None, n) => format!("{n} periods"),
+            },
+        ),
         _ => s
             .lines
             .first()
             .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
             .unwrap_or_else(|| "AWAITING SOURCE".into()),
+    };
+    if s.error.is_some() && s.has_observations() && !s.source.starts_with("LOCAL DISPLAY DATA") {
+        format!("CACHED · {detail}")
+    } else {
+        detail
     }
 }
 
@@ -358,7 +377,7 @@ fn system_summary(s: &Snapshot) -> String {
         .unwrap_or_else(|| "CPU sampling".into())
 }
 
-pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
+pub(super) fn origin(kind: Kind, data: &dyn SnapshotLookup, mode: Mode) -> &'static str {
     if kind == Kind::PulseLog {
         return "BUS";
     }
@@ -380,11 +399,15 @@ pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
     if s.source.starts_with("LOCAL DISPLAY DATA") {
         return "SIM";
     }
+    if s.error.is_some() {
+        return if s.has_observations() {
+            "CACHED"
+        } else {
+            "ERROR"
+        };
+    }
     if !s.has_observations() {
         return "WAIT";
-    }
-    if s.error.is_some() {
-        return "CACHED";
     }
     match kind {
         Kind::System => "HOST",
@@ -400,7 +423,7 @@ fn pane(
     state: &ViewState,
     index: usize,
     pfocus: PaneFocus,
-    data: &Sources,
+    data: &dyn SnapshotLookup,
     hits: &mut HitMap,
 ) {
     hits.push(r, HitTarget::Pane(index));
@@ -451,7 +474,7 @@ fn draw_active_chrome(
     state: &ViewState,
     kind: Kind,
     scene: &SceneState,
-    data: &Sources,
+    data: &dyn SnapshotLookup,
     hits: &mut HitMap,
 ) {
     hits.focused_inner = Some(inner);
@@ -869,6 +892,38 @@ mod tests {
             signals: Default::default(),
             ai_usage: Default::default(),
         }
+    }
+
+    #[test]
+    fn rail_distinguishes_waiting_failure_cached_and_simulated() {
+        let widget = Widget::new(Kind::Weather, &crate::config::Config::default());
+        let mut data = Sources::new();
+        assert_eq!(origin(Kind::Weather, &data, Mode::Live), "WAIT");
+        assert_eq!(summary(&widget, &data), "AWAITING SOURCE");
+        let mut snapshot = Snapshot {
+            error: Some("timed out".into()),
+            ..Snapshot::default()
+        };
+        data.insert("weather".into(), snapshot.clone());
+        assert_eq!(origin(Kind::Weather, &data, Mode::Live), "ERROR");
+        assert_eq!(summary(&widget, &data), "SOURCE ERROR");
+        snapshot.lines.push("San Francisco 12°C".into());
+        data.insert("weather".into(), snapshot.clone());
+        assert_eq!(origin(Kind::Weather, &data, Mode::Live), "CACHED");
+        assert_eq!(summary(&widget, &data), "CACHED · San Francisco 12°C");
+        snapshot.source = "LOCAL DISPLAY DATA".into();
+        data.insert("weather".into(), snapshot);
+        assert_eq!(origin(Kind::Weather, &data, Mode::Default), "SIM");
+        assert_eq!(summary(&widget, &data), "San Francisco 12°C");
+    }
+
+    #[test]
+    fn grid_rail_reports_live_data_instead_of_waiting() {
+        let widget = Widget::new(Kind::GridPulse, &crate::config::Config::default());
+        let mut snapshot = Snapshot::default();
+        crate::grid_view::demo(&mut snapshot);
+        let data = Sources::from([("grid".into(), snapshot)]);
+        assert_eq!(summary(&widget, &data), "6 fuels · 96 periods");
     }
 
     #[test]

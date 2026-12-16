@@ -3,7 +3,7 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds (USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 31 live &amp; procedural channels — packed into one native Rust binary.<br>
+Kitty GPU pixel graphics, keyless live global feeds (USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 41 live &amp; procedural channels — packed into one native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -16,7 +16,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
   <a href="https://github.com/masterhej/cybercenter/releases"><img src="https://img.shields.io/github/downloads/masterhej/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
-  <img src="https://img.shields.io/badge/macOS-Apple_Silicon%20%7C%20Intel-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon and Intel">
+  <img src="https://img.shields.io/badge/macOS-Apple_Silicon_prebuilt-64748b?logo=apple&amp;logoColor=white" alt="macOS prebuilt for Apple Silicon">
   <img src="https://img.shields.io/badge/Windows-x86__64-0ea5e9?logo=windows&amp;logoColor=white" alt="Windows x86_64">
   <img src="https://img.shields.io/badge/Graphics-Kitty_GPU_%2B_Braille-06b6d4" alt="Kitty Graphics Protocol and Braille">
   <a href="https://cyberfracture.com"><img src="https://img.shields.io/badge/CYBERFRACTURE.COM-111827?style=flat" alt="CYBERFRACTURE.COM"></a>
@@ -39,6 +39,18 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </div>
 
 ---
+
+## Try the control wall offline
+
+After [installing Cybercenter](#quick-start), run `cybercenter --demo` for
+a deterministic tour with no network requests. If glyphs render poorly,
+try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
+
+- **Windows x64, no install:** extract the
+  [v1.6.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-x86_64-pc-windows-msvc.zip)
+  and run `.\cybercenter.exe --demo` from the extracted folder in PowerShell.
+- **macOS:** the [v1.6.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.6.0)
+  includes an Apple Silicon binary. For Intel Mac, [build from source](#build-from-source-rust-199-linux-macos--windows).
 
 ## What's New in v1.6.0
 
@@ -110,6 +122,43 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 
 ---
 
+### Dev Signal Desk
+
+Preview the four-pane developer dashboard without fetching live feeds:
+
+```sh
+cargo run --release -- --demo --config examples/dev-signal-desk.toml
+```
+
+The desk combines HN Front Page, Release Radar (GitHub, npm, and PyPI),
+Status Deck, and System Telemetry. Switch `--demo` to `--live` for real
+data. Use PgUp/PgDn on compact terminals to see more panes.
+
+### Sun & Moon Desk
+
+See daylight and civil twilight for a configured city beside the Moon's
+phase and illuminated disc. Both are calculated locally:
+
+```sh
+cargo run --release -- --demo --config examples/sun-moon-desk.toml
+```
+
+Switch to `--live` for the current sky, and change the Daylight Desk city
+in Widget Settings. On narrow terminals, use PgUp/PgDn to switch panes.
+
+### Space Signal Desk
+
+Preview NASA's public Deep Space Network totals beside Solar Activity:
+
+```sh
+cargo run --release -- --demo --config examples/space-signals.toml
+```
+
+Use `]` for the second desk, with lunar phase and NASA Dispatch. On
+narrow terminals, PgUp/PgDn switches panes. Use `--live` for public feeds.
+Space weather and station activity are separate signals; neither
+dashboard infers network health from them.
+
 ## Live Motion Tour
 
 ### Weather Radar, Seismology, Global Threats, Orbital & Airspace
@@ -125,6 +174,16 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 - **Network Threats (Live Packet Ingress Telemetry):** Aspect-locked global threat radar plotting glowing curved incoming packet trajectories from live NetAPI compromised IP clusters and SANS ISC top attackers onto your configured observer location, paired with real per-country `PROTO` (`TCP/445`, `TCP/22`, `UDP/500`, `TCP/3389`, etc.), flow pipeline stage (`SYN` / `TRANSIT` / `INSPECT` / `DROP!`), and a live `PCAP ▸` packet capture readout (source IP, ASN, L4 TCP/UDP flags, payload size, vector, and sensor count).
 - **Global Threats (`10 GLOBAL THREATS` — 3-Section NetAPI Command Deck):** Directly below Network Threats, combining a **continuously rotating 3D World Threat Grid**, **2.5D Geo-Relief Cartography** (177 embedded Natural Earth country borders + 3D regional threat spike pylons), and a **flowing IP Analysis Stream + Periodic Random Deep Inspector** (engage with `E`/`Enter`, then `A`/`D` or `←`/`→` switch section, `W`/`S` or `↑`/`↓` step country, `T` lock/unlock tour, `F` inspect IP).
 - **Seismology (`11 SEISMOLOGY` — Tectonic & Seismic Observatory):** Rotating 3D holographic Earth with embedded PB2002 subduction trenches, mid-ocean spreading ridges, and transform faults, categorized across `ALL`, `QUAKES`, `VOLCANO`, `SUBSEA`, and `PLATES` with P/S-wave shockwaves, 3D volcanic cones, abyssal ROV sonar vents, and category-specific Orbital PIP visualizers.
+- **Release Radar:** Tracks up to four public targets. Use `owner/repo` for GitHub stable releases, `npm:typescript` for npm’s latest tag, or `pypi:rich` for the newest upload reported by PyPI RSS. npm shows the check date, not a publication date. No credentials or package downloads.
+- **Daylight Desk:** See estimated geometric rise/set times and a 24-hour day/twilight band for the first configured city. It runs locally, shows UTC, and does not fetch a feed.
+- **Fire Activity:** Browse approximate NASA EONET catalog records, including prescribed fires, with source dates and reported acreage where available. Optional, not a warning feed.
+- **DSN Activity:** See NASA’s public ground-station activity totals across Goldstone, Madrid, and Canberra. Shows sample age and clearly distinguishes missing data from zero active flags.
+- **HN Front Page:** Ranked [Hacker News headlines](https://news.ycombinator.com/rss) with submission times. Press X for official discussion links. The pane never fetches linked article bodies.
+- **NASA Dispatch:** Recent [official NASA RSS headlines](https://www.nasa.gov/rss-feeds/) with publication times in UTC. Press X for story links. The pane does not request linked articles or images.
+- **Yield Curve:** Compare the two latest published [U.S. Treasury par yield curves](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed), from 3 months to 30 years. Shows the 10-year minus 2-year spread in basis points and each curve's reference date. Daily reference data, not intraday quotes.
+- **Wave Watch:** Actual offshore wave height, dominant period, and incoming direction from a selectable [NOAA buoy](https://www.ndbc.noaa.gov/faq/measdes.shtml). The 24-hour trace leaves gaps where the buoy didn't report a wave measurement. Not a forecast or navigation product.
+- **Status Deck:** GitHub, Cloudflare, and npm by default, with Docker and OpenAI available in Widget Settings. Shows what the providers report, when each source was checked, and whether a result is cached or expired. It does not test your connection.
+- **METAR Deck:** Batch airport weather observations from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/). Compare reported wind, visibility, and temperature for up to six ICAO airports, with age and cached status visible. Set airport IDs in Widget Settings; the default list is KSFO, KJFK, and KLAX. Not for flight planning.
 - **Weather Radar (`03 WEATHER RADAR` — 2D 6-Projection & 3D Fresnel Globe):** Full-bleed edge-to-edge **2D multi-projection** radar (`Mercator`, `Equirect`, `Ortho 3D`, `Azimuth`, `Mollweide`, `Sinusoid`) and mouse-orbitable **3D holographic Fresnel globe** with scanline landmasses, 177 country borders, decluttered coastal/city/country landmarks, live RainViewer precipitation, Coriolis spiral rainbands, historical tracks, 72h forecast cones, and an Orbital Hurricane Telemetry PIP.
 
 ---
@@ -185,7 +244,7 @@ Controls inside OPSEC Mainframe (after engaging with `E` / `Enter`): `A` / `D` o
 
 ## All 31 Built-In Channels
 
-Press `R` on any tile to replace it with any of Cybercenter's 31 channels, disable/enable channels anytime in `~` → **Configurations → Channels** (16 live by default on the Control Wall: **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Audio Analyzer**, **Wireframe**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **System Telemetry**, **Matrix**, **Starfield**, **Plasma**, and **OPSEC Mainframe**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
+Press `R` on any tile to replace it with any available Cybercenter channel, disable/enable channels anytime in `~` → **Configurations → Channels** (16 live by default on the Control Wall: **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Audio Analyzer**, **Wireframe**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **System Telemetry**, **Matrix**, **Starfield**, **Plasma**, and **OPSEC Mainframe**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
 
 | Category | Channels | Highlights |
 | --- | --- | --- |
@@ -264,8 +323,19 @@ cybercenter --ascii                          # Strict 7-bit ASCII / universal te
 cybercenter --config /path/to/config.toml    # Custom configuration file
 ```
 
+To try the R&D panes together without changing the default wall, run
+`cybercenter --demo --config examples/research-wall.toml`. Use `[` / `]`
+to switch between **Bay Area Field Desk** and **Operations Desk**. Replace
+`--demo` with `--live` to request the public feeds. The grids have their
+most room at 132×34 or larger; focus a pane with `E` for a full-size chart.
+An explicit dashboard in the config file may contain 1–16 panes; Cybercenter
+keeps exactly the panes you configured.
+Use Configurations → Visible Widgets to add a pane, or press Delete on a
+selected slot to stage removal. Save with Ctrl+S. The last pane cannot be removed.
+
 > [!TIP]
 > **HiDPI GPU Graphics** activate automatically in **Ghostty 1.4+, Kitty, WezTerm, and Konsole**. Set `CYBERCENTER_GPU=0` to force Unicode Braille/half-block mode, or pass `--ascii` for pure 7-bit ASCII.
+> On the R&D branch, try `CYBERCENTER_KITTY_ZLIB=1 cybercenter` on a slow SSH connection to a Kitty-compatible terminal that supports compressed graphics. It saves bandwidth at the cost of CPU time. Unset it to return to the default. Local shared-memory graphics are unchanged.
 
 ---
 

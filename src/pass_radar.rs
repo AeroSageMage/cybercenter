@@ -1,6 +1,6 @@
 //! Polar observer horizon pass radar for orbital objects.
 use crate::{
-    astro::{LookAngle, PassSummary, look_angle, point_altitude_km, summarize_passes},
+    astro::{LookAngle, look_angle, point_altitude_km},
     holo::{self, color_rgb, fb::PixelFb, kitty, palette_hash, sig_hash},
     model::Point,
     plot::Plot,
@@ -27,8 +27,8 @@ pub fn render(
     if area.is_empty() {
         return;
     }
-    let passes = summarize_passes(points, observer.lat, observer.lon);
-    let visible_count = passes.iter().filter(|p| p.visible).count();
+    let looks = prepare_look_angles(points, observer);
+    let visible_count = looks.iter().filter(|p| p.el_deg >= 0.0).count();
     draw_header(buf, row(area, 0), observer, visible_count, ascii);
     if area.height < 3 {
         return;
@@ -46,10 +46,10 @@ pub fn render(
         width: body.width.saturating_sub(table_w),
         ..body
     };
-    draw_disc(buf, disc, points, selected, observer, ascii);
+    draw_disc(buf, disc, points, &looks, selected, observer, ascii);
     if side {
         let table = Rect::new(disc.right() + 1, body.y, table_w - 1, body.height);
-        draw_table(buf, table, &passes, selected, ascii);
+        draw_table(buf, table, points, &looks, selected, ascii);
     }
     if hint {
         let line = row(area, area.height - 1);
@@ -60,6 +60,35 @@ pub fn render(
         };
         write(buf, line, text, fg(MUTED));
     }
+}
+
+fn prepare_look_angles(points: &[Point], obs: Observer<'_>) -> Vec<LookAngle> {
+    points
+        .iter()
+        .map(|p| look_angle(obs.lat, obs.lon, p.lat, p.lon, point_altitude_km(p)))
+        .collect()
+}
+
+fn elevation_order(looks: &[LookAngle], rows: usize) -> Vec<usize> {
+    let rows = rows.min(looks.len());
+    if rows == 0 {
+        return Vec::new();
+    }
+    let mut indices: Vec<_> = (0..looks.len()).collect();
+    // The input-order tie break matches the original stable ordering,
+    // including when tied entries straddle the viewport cutoff.
+    let order = |&a: &usize, &b: &usize| {
+        looks[b]
+            .el_deg
+            .total_cmp(&looks[a].el_deg)
+            .then_with(|| a.cmp(&b))
+    };
+    if rows < indices.len() {
+        indices.select_nth_unstable_by(rows, order);
+        indices.truncate(rows);
+    }
+    indices.sort_unstable_by(order);
+    indices
 }
 
 fn draw_header(buf: &mut Buffer, r: Rect, obs: Observer<'_>, visible: usize, ascii: bool) {
@@ -103,6 +132,7 @@ fn draw_disc(
     buf: &mut Buffer,
     area: Rect,
     points: &[Point],
+    looks: &[LookAngle],
     selected: usize,
     obs: Observer<'_>,
     ascii: bool,
@@ -120,7 +150,7 @@ fn draw_disc(
         palette_hash(theme::pal()) as u64,
     ]);
     let gpu_drawn = kitty::render_panel(area, sig, |fb| {
-        draw_disc_gpu(fb, points, selected, obs);
+        draw_disc_gpu(fb, looks, selected);
     });
     if gpu_drawn {
         holo::register_rect(area);
@@ -135,12 +165,12 @@ fn draw_disc(
     let cy = (plot.height() - 1.0) * 0.5;
     let radius = (cx.min(cy) * 0.84).max(1.0);
     draw_rings(&mut plot, cx, cy, radius);
-    draw_satellites(&mut plot, (cx, cy, radius), points, selected, obs);
+    draw_satellites(&mut plot, (cx, cy, radius), looks, selected);
     plot.paint(buf, ascii);
     draw_cardinals(buf, area, cx, cy, radius);
 }
 
-fn draw_disc_gpu(fb: &mut PixelFb, points: &[Point], selected: usize, obs: Observer<'_>) {
+fn draw_disc_gpu(fb: &mut PixelFb, looks: &[LookAngle], selected: usize) {
     let pal = theme::pal();
     let teal = color_rgb(pal.secondary);
     let grid = color_rgb(pal.grid);
@@ -177,9 +207,8 @@ fn draw_disc_gpu(fb: &mut PixelFb, points: &[Point], selected: usize, obs: Obser
     draw_satellites_gpu(
         fb,
         (cx, cy, rad),
-        points,
+        looks,
         selected,
-        obs,
         [mint, warn, white, ret, edge],
     );
 }
@@ -187,21 +216,13 @@ fn draw_disc_gpu(fb: &mut PixelFb, points: &[Point], selected: usize, obs: Obser
 fn draw_satellites_gpu(
     fb: &mut PixelFb,
     geom: (f32, f32, f32),
-    points: &[Point],
+    looks: &[LookAngle],
     selected: usize,
-    obs: Observer<'_>,
     cols: [[u8; 3]; 5],
 ) {
     let (cx, cy, rad) = geom;
     let [mint, warn, white, ret, edge] = cols;
-    for (idx, point) in points.iter().enumerate() {
-        let look = look_angle(
-            obs.lat,
-            obs.lon,
-            point.lat,
-            point.lon,
-            point_altitude_km(point),
-        );
+    for (idx, &look) in looks.iter().enumerate() {
         if look.el_deg < 0.0 {
             continue;
         }
@@ -229,22 +250,9 @@ fn draw_rings(plot: &mut Plot, cx: f64, cy: f64, radius: f64) {
     plot.line((cx, cy - radius), (cx, cy + radius), GRID, 0);
 }
 
-fn draw_satellites(
-    plot: &mut Plot,
-    geom: (f64, f64, f64),
-    points: &[Point],
-    selected: usize,
-    obs: Observer<'_>,
-) {
+fn draw_satellites(plot: &mut Plot, geom: (f64, f64, f64), looks: &[LookAngle], selected: usize) {
     let (cx, cy, radius) = geom;
-    for (idx, point) in points.iter().enumerate() {
-        let look = look_angle(
-            obs.lat,
-            obs.lon,
-            point.lat,
-            point.lon,
-            point_altitude_km(point),
-        );
+    for (idx, &look) in looks.iter().enumerate() {
         if look.el_deg < 0.0 {
             continue;
         }
@@ -284,25 +292,38 @@ fn draw_cardinals(buf: &mut Buffer, area: Rect, cx: f64, cy: f64, radius: f64) {
     }
 }
 
-fn draw_table(buf: &mut Buffer, r: Rect, passes: &[PassSummary], selected: usize, ascii: bool) {
+fn draw_table(
+    buf: &mut Buffer,
+    r: Rect,
+    points: &[Point],
+    looks: &[LookAngle],
+    selected: usize,
+    ascii: bool,
+) {
     theme::fill(buf, row(r, 0), BAR);
     write(buf, row(r, 0), "OBJECT         AZ    EL   KM", bold(TEXT));
     let deg = if ascii { "d" } else { "°" };
-    for (row_idx, pass) in passes
-        .iter()
-        .take(r.height.saturating_sub(1) as usize)
+    for (row_idx, index) in elevation_order(looks, usize::from(r.height.saturating_sub(1)))
+        .into_iter()
         .enumerate()
     {
-        let name: String = pass.label.chars().take(12).collect();
+        let point = &points[index];
+        let pass = looks[index];
+        let end = point
+            .label
+            .char_indices()
+            .nth(12)
+            .map_or(point.label.len(), |(i, _)| i);
+        let name = &point.label[..end];
         let line = format!(
             "{name:<12} {:>3.0}{deg} {:>+4.0}{deg} {:>4.0}",
             pass.az_deg,
             pass.el_deg,
             pass.range_km.min(9999.0)
         );
-        let style = if pass.index == selected {
+        let style = if index == selected {
             bold(AMBER)
-        } else if pass.visible {
+        } else if pass.el_deg >= 0.0 {
             fg(MINT)
         } else {
             fg(MUTED)
@@ -318,6 +339,83 @@ fn draw_table(buf: &mut Buffer, r: Rect, passes: &[PassSummary], selected: usize
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OBS: Observer<'static> = Observer {
+        name: "San Francisco",
+        lat: 37.77,
+        lon: -122.42,
+    };
+
+    #[test]
+    fn shared_look_angles_match_sorted_reference_including_ties() {
+        let mut points: Vec<_> = (0..32).map(|i| crate::orbit::demo(i, 42, 30)).collect();
+        points.push(points[1].clone());
+        points.push(points[1].clone());
+        let fresh = prepare_look_angles(&points, OBS);
+        let order = elevation_order(&fresh, points.len());
+        let old = crate::astro::summarize_passes(&points, OBS.lat, OBS.lon);
+        for rows in [0, 1, 7, points.len() - 1, points.len() + 1] {
+            assert_eq!(
+                elevation_order(&fresh, rows),
+                old.iter().take(rows).map(|r| r.index).collect::<Vec<_>>()
+            );
+        }
+        for (index, reference) in order.into_iter().zip(old) {
+            let look = fresh[index];
+            assert_eq!(index, reference.index);
+            assert_eq!(
+                (look.az_deg, look.el_deg, look.range_km),
+                (reference.az_deg, reference.el_deg, reference.range_km)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "timing probe: run explicitly on a quiet machine"]
+    fn compare_pass_radar_geometry_paths() {
+        use std::{hint::black_box, time::Instant};
+        let points: Vec<_> = (0..400).map(|i| crate::orbit::demo(i, 42, 30)).collect();
+        let measure = |candidate, wide| {
+            let start = Instant::now();
+            for _ in 0..900 {
+                let points = black_box(&points);
+                if candidate {
+                    let angles = prepare_look_angles(points, OBS);
+                    black_box(angles.iter().filter(|p| p.el_deg >= 0.0).count());
+                    if wide {
+                        black_box(elevation_order(&angles, 24));
+                    }
+                    black_box(angles);
+                } else {
+                    let passes = crate::astro::summarize_passes(points, OBS.lat, OBS.lon);
+                    black_box(passes.iter().filter(|p| p.visible).count());
+                    for p in points {
+                        black_box(look_angle(
+                            OBS.lat,
+                            OBS.lon,
+                            p.lat,
+                            p.lon,
+                            point_altitude_km(p),
+                        ));
+                    }
+                    black_box(passes);
+                }
+            }
+            start.elapsed().as_secs_f64() * 1e6 / 900.
+        };
+        for wide in [false, true] {
+            for i in 0..4 {
+                let (base, new) = if i % 2 == 0 {
+                    let a = measure(false, wide);
+                    (a, measure(true, wide))
+                } else {
+                    let b = measure(true, wide);
+                    (measure(false, wide), b)
+                };
+                eprintln!("wide={wide}: original {base:.1} µs, shared look angles {new:.1} µs");
+            }
+        }
+    }
 
     #[test]
     fn pass_radar_renders_safely_across_sizes_and_ascii() {

@@ -195,6 +195,7 @@ struct KittyState {
     caps: GpuCaps,
     active_for_frame: bool,
     crt_scanlines: bool,
+    compress_direct: bool,
     used_mask: u64,
     prev_mask: u64,
     next_slot: usize,
@@ -213,6 +214,7 @@ impl Default for KittyState {
             caps: GpuCaps::default(),
             active_for_frame: false,
             crt_scanlines: false,
+            compress_direct: std::env::var("CYBERCENTER_KITTY_ZLIB").as_deref() == Ok("1"),
             used_mask: 0,
             prev_mask: 0,
             next_slot: 0,
@@ -484,7 +486,13 @@ fn emit_slot(out: &mut impl Write, st: &mut KittyState, i: usize) -> io::Result<
     }
     write!(out, "\x1b[{};{}H", slot.area.y + 1, slot.area.x + 1)?;
     if st.caps.mode != GpuMode::KittyShm || !emit_slot_shm(out, st, i, id)? {
-        emit_slot_direct(out, &st.slots[i], id)?;
+        let slot = &st.slots[i];
+        if st.caps.mode != GpuMode::KittyDirect
+            || !st.compress_direct
+            || !try_emit_slot_direct_zlib(out, slot, id)?
+        {
+            emit_slot_direct(out, slot, id)?;
+        }
     }
     st.slots[i].dirty = false;
     st.slots[i].moved = false;
@@ -509,6 +517,58 @@ fn emit_slot_shm(out: &mut impl Write, st: &mut KittyState, i: usize, id: u32) -
         "\x1b_Ga=T,t=s,f=32,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2;{name_b64}\x1b\\",
         area.width, area.height
     )?;
+    Ok(true)
+}
+
+/// Compress the same scanline-adjusted, opaque RGB pixels used by the
+/// uncompressed direct transport. Do not change the default or SHM path.
+fn try_emit_slot_direct_zlib(out: &mut impl Write, slot: &SlotState, id: u32) -> io::Result<bool> {
+    const CHUNK: usize = 4096;
+    let len = slot.bytes_len();
+    if len < 4 * CHUNK {
+        return Ok(false);
+    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut rgba = [0u8; CHUNK];
+    let mut rgb = [0u8; 3 * CHUNK / 4];
+    for offset in (0..len).step_by(CHUNK) {
+        let n = CHUNK.min(len - offset);
+        slot.fill::<false>(offset, &mut rgba[..n]);
+        let used = n / 4 * 3;
+        for (src, dst) in rgba[..n]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(rgb[..used].as_chunks_mut::<3>().0)
+        {
+            dst.copy_from_slice(&src[..3]);
+        }
+        encoder.write_all(&rgb[..used])?;
+    }
+    let compressed = encoder.finish()?;
+    let wire_len = compressed.len().div_ceil(3) * 4;
+    if wire_len >= len {
+        return Ok(false);
+    }
+    let mut encoded = String::with_capacity(wire_len);
+    encode_base64(&compressed, &mut encoded);
+    let (area, w, h) = (slot.area, slot.w, slot.h);
+    let chunks = encoded.as_bytes().chunks(CHUNK);
+    let count = chunks.len();
+    for (idx, chunk) in chunks.enumerate() {
+        let more = usize::from(idx + 1 < count);
+        if idx == 0 {
+            write!(
+                out,
+                "\x1b_Ga=T,t=d,f=24,o=z,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2,m={more};",
+                area.width, area.height
+            )?;
+        } else {
+            write!(out, "\x1b_Gm={more};")?;
+        }
+        out.write_all(chunk)?;
+        out.write_all(b"\x1b\\")?;
+    }
     Ok(true)
 }
 
@@ -1192,6 +1252,97 @@ mod tests {
             assert_eq!(shm, slot.fb.rgba);
             assert_eq!(direct, reference_direct(&slot.fb.rgba));
         }
+    }
+
+    #[test]
+    fn compressed_direct_preserves_rgb_scanlines_and_kitty_chunking() {
+        use std::io::Read;
+
+        for strong in [false, true] {
+            let mut slot = scanline_fixture(strong);
+            let mut seed = 0x10e1_3749_u32;
+            for (i, px) in slot.fb.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                if i % 11 < 4 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    *px = seed.to_le_bytes();
+                }
+            }
+            let mut compressed_wire = Vec::new();
+            assert!(try_emit_slot_direct_zlib(&mut compressed_wire, &slot, ID_BASE).unwrap());
+            let wire = std::str::from_utf8(&compressed_wire).unwrap();
+            let mut packets = wire.split_terminator("\x1b\\").peekable();
+            let mut data = Vec::new();
+            let mut count = 0;
+            while let Some(packet) = packets.next() {
+                let (hdr, payload) = packet
+                    .strip_prefix("\x1b_G")
+                    .unwrap()
+                    .split_once(';')
+                    .unwrap();
+                let more = usize::from(packets.peek().is_some());
+                assert!(payload.len() <= 4096);
+                assert_eq!(payload.len() % 4, 0);
+                if count == 0 {
+                    assert_eq!(
+                        hdr,
+                        format!(
+                            "a=T,t=d,f=24,o=z,s=1031,v=19,i=4200,p=1,c=7,r=3,z=-1,C=1,q=2,m={more}"
+                        )
+                    );
+                } else {
+                    assert_eq!(hdr, format!("m={more}"));
+                }
+                for quad in payload.as_bytes().as_chunks::<4>().0 {
+                    let num = quad.iter().fold(0u32, |n, b| {
+                        (n << 6) | B64_TABLE.iter().position(|v| v == b).unwrap_or(0) as u32
+                    });
+                    data.extend_from_slice(
+                        &num.to_be_bytes()[1..if quad[2] == b'=' {
+                            2
+                        } else if quad[3] == b'=' {
+                            3
+                        } else {
+                            4
+                        }],
+                    );
+                }
+                count += 1;
+            }
+            assert!(count > 1);
+            let mut decoded = Vec::new();
+            flate2::read::ZlibDecoder::new(data.as_slice())
+                .read_to_end(&mut decoded)
+                .unwrap();
+            slot.fb.apply_micro_scanlines(strong, [33, 44, 55]);
+            let reference: Vec<_> = slot
+                .fb
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|px| [px[0], px[1], px[2]])
+                .collect();
+            assert_eq!(decoded, reference);
+        }
+    }
+
+    #[test]
+    fn zlib_candidate_leaves_small_or_incompressible_frames_unwritten() {
+        let mut slot = scanline_fixture(false);
+        slot.scanlines = None;
+        let mut seed = 0xb2c5_61db_u32;
+        for px in slot.fb.rgba.as_chunks_mut::<4>().0 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            *px = seed.to_le_bytes();
+        }
+        let mut wire = Vec::new();
+        assert!(!try_emit_slot_direct_zlib(&mut wire, &slot, ID_BASE).unwrap());
+        assert!(!try_emit_slot_direct_zlib(&mut wire, &SlotState::default(), ID_BASE).unwrap());
+        assert!(wire.is_empty());
     }
 
     #[test]

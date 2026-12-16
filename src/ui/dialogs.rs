@@ -1,9 +1,6 @@
 use super::*;
 use crate::theme::{AMBER, BAR, MINT, MUTED, TEAL, TEXT, bold, fg, inset, right, row, write};
-use ratatui::{
-    text::Line,
-    widgets::{Paragraph, Wrap},
-};
+use ratatui::text::Line;
 
 pub(super) fn commands(frame: &mut Frame, state: &ViewState, query: &str, cursor: usize) -> Rect {
     let items = crate::commands::items(state, query);
@@ -89,7 +86,12 @@ pub(super) fn picker(
     }
 }
 
-pub(super) fn flights(frame: &mut Frame, area: Rect, search: &FlightSearch, data: &Sources) {
+pub(super) fn flights(
+    frame: &mut Frame,
+    area: Rect,
+    search: &FlightSearch,
+    data: &dyn SnapshotLookup,
+) {
     let points = data.get("flights").map_or(&[][..], |s| &s.points[..]);
     let matches = search.matches(points);
     let total = points.len() + search.remote_results.len();
@@ -109,10 +111,9 @@ pub(super) fn flights(frame: &mut Frame, area: Rect, search: &FlightSearch, data
     let list = list_area(inner);
     let cursor = search.cursor.min(matches.len().saturating_sub(1));
     let offset = (cursor + 1).saturating_sub(list.height as usize);
-    let labels: Vec<_> = matches
-        .iter()
-        .skip(offset)
-        .take(list.height as usize)
+    let end = (offset + usize::from(list.height)).min(matches.len());
+    let labels: Vec<_> = (offset..end)
+        .filter_map(|index| matches.get(index))
         .map(|point| {
             let Some(a) = &point.aircraft else {
                 return (point.label.clone(), "");
@@ -161,14 +162,22 @@ fn preview_widget(frame: &mut Frame, r: Rect, state: &ViewState, raw: &Sources, 
         .unwrap_or(state.widget())
         .clone();
     widget.kind = kind;
-    let data = widget_snapshots(state, &widget, raw);
-    let area = theme::plate(
-        frame,
-        r,
-        "PREVIEW",
-        desk::origin(kind, &data, state.mode),
-        TEAL,
-    );
+    let mut data = widget_snapshots(state, &widget, raw);
+    let mut demo = false;
+    if state.mode != Mode::Demo
+        && let Some(key) = kind.source_key()
+        && !data.get(key).is_some_and(Snapshot::has_observations)
+    {
+        let sample = instance_demo(key, &widget, state.seed, widget_tick(state, &widget));
+        if sample.has_observations() {
+            data.insert(key.into(), sample);
+            demo = true;
+        }
+    }
+    let loaded_origin = desk::origin(kind, &data, state.mode);
+    let demo = demo || loaded_origin == "SIM";
+    let origin = if demo { "DEMO PREVIEW" } else { loaded_origin };
+    let area = theme::plate(frame, r, "PREVIEW", origin, TEAL);
     if area.height < 2 {
         return;
     }
@@ -180,12 +189,12 @@ fn preview_widget(frame: &mut Frame, r: Rect, state: &ViewState, raw: &Sources, 
         area.width,
         area.height.saturating_sub(2),
     );
-    scenes::render(
-        frame.buffer_mut(),
-        body,
-        kind,
-        &scene(state, &widget, &data),
-    );
+    let mut scene = scene(state, &widget, &data);
+    if demo {
+        scene.clock = demo_clock(state.tick);
+        scene.demo = true;
+    }
+    scenes::render(frame.buffer_mut(), body, kind, &scene);
 }
 
 fn search_input(frame: &mut Frame, inner: Rect, prefix: &str, query: &str, placeholder: &str) {
@@ -260,40 +269,125 @@ fn hint(frame: &mut Frame, inner: Rect, s: &str) {
     );
 }
 
-pub(super) fn inspector(frame: &mut Frame, state: &ViewState, data: &Sources) -> Rect {
+const INSPECTOR_SIZE: (u16, u16) = (78, 19);
+
+pub(super) fn inspector_body(area: Rect) -> Rect {
+    let outer = theme::dialog_rect(area, INSPECTOR_SIZE);
+    let inner = inset(inset(outer, 1, 1), 1, 0);
+    Rect::new(
+        inner.x,
+        inner.y.saturating_add(3),
+        inner.width,
+        inner.height.saturating_sub(4),
+    )
+}
+
+fn wrap_inspector_lines(lines: Vec<String>, width: u16) -> Vec<String> {
+    if width == 0 {
+        return Vec::new();
+    }
+    use ratatui::{style::Style, text::Span};
+    let width = usize::from(width);
+    let mut rows = Vec::new();
+    for line in lines {
+        if Span::raw(line.as_str()).width() <= width {
+            rows.push(line);
+            continue;
+        }
+        let mut row = String::new();
+        let mut cells = 0;
+        let mut break_at = None;
+        let mut continuation = false;
+        for grapheme in Line::raw(line.as_str()).styled_graphemes(Style::default()) {
+            let symbol = grapheme.symbol;
+            let blank = symbol.chars().all(char::is_whitespace);
+            let n = Span::raw(symbol).width();
+            if n > width {
+                continue;
+            }
+            if cells + n > width {
+                if !blank && let Some(at) = break_at {
+                    let tail = row.split_off(at);
+                    rows.push(row.trim_end().to_owned());
+                    row = tail.trim_start().to_owned();
+                    cells = Span::raw(row.as_str()).width();
+                }
+                if cells + n > width {
+                    rows.push(row.trim_end().to_owned());
+                    row.clear();
+                    cells = 0;
+                }
+                break_at = None;
+                continuation = true;
+            }
+            if blank && continuation && row.is_empty() {
+                continue;
+            }
+            if blank && !row.trim().is_empty() {
+                break_at = Some(row.len());
+            }
+            row.push_str(symbol);
+            cells += n;
+        }
+        if !row.is_empty() {
+            rows.push(row.trim_end().to_owned());
+        }
+    }
+    rows
+}
+
+pub(super) fn inspector_rows(
+    state: &ViewState,
+    data: &dyn SnapshotLookup,
+    width: u16,
+) -> Vec<String> {
+    wrap_inspector_lines(
+        source_lines(state.widget().kind, data, state.clock()),
+        width,
+    )
+}
+
+pub(super) fn inspector(
+    frame: &mut Frame,
+    state: &ViewState,
+    data: &dyn SnapshotLookup,
+    scroll: usize,
+) -> Rect {
     let widget = state.widget();
-    let outer = theme::dialog_rect(frame.area(), (78, 19));
-    let inner = theme::dialog(
-        frame,
-        frame.area(),
-        (78, 19),
-        "SOURCE INSPECTOR",
-        &format!("CH {:02}", state.channel_number(state.selected)),
+    let outer = theme::dialog_rect(frame.area(), INSPECTOR_SIZE);
+    let inner = inset(
+        theme::dialog(
+            frame,
+            frame.area(),
+            INSPECTOR_SIZE,
+            "SOURCE INSPECTOR",
+            &format!("CH {:02}", state.channel_number(state.selected)),
+        ),
+        1,
+        0,
     );
-    let inner = inset(inner, 1, 0);
     write(
         frame.buffer_mut(),
         row(inner, 1),
         widget.label(),
         bold(MINT),
     );
-    let lines = source_lines(widget.kind, data, state.clock())
-        .into_iter()
-        .map(Line::raw)
-        .collect::<Vec<_>>();
-    let body = Rect::new(
-        inner.x,
-        inner.y + 3,
-        inner.width,
-        inner.height.saturating_sub(4),
-    );
-    frame.render_widget(
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .style(fg(TEXT)),
-        body,
-    );
-    hint(frame, inner, "Esc Back");
+    let body = inspector_body(frame.area());
+    let rows = inspector_rows(state, data, body.width);
+    let page = usize::from(body.height);
+    let max = rows.len().saturating_sub(page);
+    let offset = scroll.min(max);
+    for (y, line) in rows.iter().skip(offset).take(page).enumerate() {
+        write(frame.buffer_mut(), row(body, y as u16), line, fg(TEXT));
+    }
+    let footer = if max == 0 || page == 0 {
+        "Esc Back".to_owned()
+    } else if inner.width >= 45 {
+        format!("Up/Dn / PgUp/Dn   {}/{}   Esc Back", offset + 1, max + 1)
+    } else {
+        format!("Up/Dn  {}/{}  Esc Back", offset + 1, max + 1)
+    };
+    hint(frame, inner, &footer);
     outer
 }
 
@@ -410,5 +504,29 @@ fn draw_help_owned_col(
             let desc = Rect::new(line.x + kwidth + 1, line.y, line.width - kwidth - 1, 1);
             theme::ellipsize(buf, desc, action, fg(TEXT));
         }
+    }
+}
+
+#[cfg(test)]
+mod inspector_tests {
+    use super::wrap_inspector_lines;
+
+    #[test]
+    fn source_urls_wrap_without_losing_the_tail_or_splitting_graphemes() {
+        let rows = wrap_inspector_lines(
+            vec!["https://x.example/whole".into(), "a界e\u{301}b".into()],
+            4,
+        );
+        assert_eq!(&rows[..6], &["http", "s://", "x.ex", "ampl", "e/wh", "ole"]);
+        assert_eq!(&rows[6..], &["a界e\u{301}", "b"]);
+        assert_eq!(
+            wrap_inspector_lines(vec!["one two three".into()], 7),
+            ["one two", "three"]
+        );
+        assert_eq!(
+            wrap_inspector_lines(vec!["one two three".into()], 6),
+            ["one", "two", "three"]
+        );
+        assert!(wrap_inspector_lines(vec!["hidden".into()], 0).is_empty());
     }
 }

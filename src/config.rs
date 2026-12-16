@@ -5,6 +5,133 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) const COASTAL_DEFAULT_STATION: &str = "9414290";
+pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 3] =
+    ["ratatui/ratatui", "starship/starship", "burntsushi/ripgrep"];
+
+pub(crate) fn valid_release_repo(value: &str) -> bool {
+    let Some((owner, repo)) = value.trim().split_once('/') else {
+        return false;
+    };
+    !owner.is_empty()
+        && owner.len() <= 39
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !repo.is_empty()
+        && repo.len() <= 100
+        && !matches!(repo, "." | "..")
+        && repo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Registry targets are explicit so an npm package never shadows a GitHub slug.
+pub(crate) fn npm_release_name(value: &str) -> Option<&str> {
+    let name = value.trim().strip_prefix("npm:")?;
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment.as_bytes()[0].is_ascii_alphanumeric()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    };
+    if name.len() > 120 {
+        return None;
+    }
+    if let Some(scope) = name.strip_prefix('@') {
+        let (org, package) = scope.split_once('/')?;
+        (valid_segment(org) && valid_segment(package)).then_some(name)
+    } else {
+        valid_segment(name).then_some(name)
+    }
+}
+
+pub(crate) fn pypi_release_name(value: &str) -> Option<&str> {
+    let name = value.trim().strip_prefix("pypi:")?;
+    (name.len() <= 120
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')))
+    .then_some(name)
+}
+
+fn canonical_pypi_name(name: &str) -> String {
+    let mut name_out = String::with_capacity(name.len());
+    for b in name.bytes() {
+        if matches!(b, b'.' | b'_' | b'-') {
+            if !name_out.ends_with('-') {
+                name_out.push('-');
+            }
+        } else {
+            name_out.push(b.to_ascii_lowercase().into());
+        }
+    }
+    name_out
+}
+
+fn valid_release_target(value: &str) -> bool {
+    valid_release_repo(value)
+        || npm_release_name(value).is_some()
+        || pypi_release_name(value).is_some()
+}
+
+pub(crate) fn release_repositories(configured: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for repo in configured.iter().filter(|s| valid_release_target(s)) {
+        let repo = if let Some(package) = pypi_release_name(repo) {
+            format!("pypi:{}", canonical_pypi_name(package))
+        } else {
+            repo.trim().to_ascii_lowercase()
+        };
+        if !out.contains(&repo) {
+            out.push(repo);
+        }
+        if out.len() == 4 {
+            break;
+        }
+    }
+    if out.is_empty() {
+        out.extend(RELEASE_DEFAULT_REPOS.map(str::to_owned));
+    }
+    out
+}
+
+pub(crate) fn status_targets(configured: &[String]) -> Vec<crate::model::ServiceId> {
+    use crate::model::ServiceId;
+    let mut ids = Vec::new();
+    for id in configured.iter().filter_map(|s| ServiceId::parse(s)) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        ids.extend(ServiceId::DEFAULT);
+    }
+    ids
+}
+
+pub(crate) const WAVE_DEFAULT_STATION: &str = "46026";
+
+pub(crate) fn valid_wave_station(id: &str) -> bool {
+    let id = id.trim();
+    id.len() == 5 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) const RIVER_DEFAULT_STATION: &str = "01646500";
+
+pub(crate) fn valid_river_station(id: &str) -> bool {
+    (8..=15).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn default_true() -> bool {
     true
 }
@@ -20,6 +147,16 @@ pub struct Config {
     pub symbols: Vec<String>,
     pub cities: Vec<City>,
     pub satellites: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coastal_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub river_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_services: Vec<String>,
     pub enabled: Vec<String>,
     pub animation: bool,
     pub reduced_color: bool,
@@ -114,6 +251,11 @@ impl Default for Config {
                 },
             ],
             satellites: vec![],
+            coastal_station: None,
+            river_station: None,
+            wave_station: None,
+            release_repos: Vec::new(),
+            status_services: Vec::new(),
             enabled: vec![],
             animation: true,
             reduced_color: false,
@@ -313,6 +455,46 @@ impl Config {
         }
         for symbol in &self.symbols {
             validate_symbol(symbol)?;
+        }
+        if let Some(id) = &self.coastal_station
+            && (id.len() != 7 || !id.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err("coastal_station must be a seven-digit NOAA tide station ID".into());
+        }
+        if self
+            .river_station
+            .as_deref()
+            .is_some_and(|id| !valid_river_station(id))
+        {
+            return Err("river_station must be an 8–15 digit USGS station ID".into());
+        }
+        if self
+            .wave_station
+            .as_deref()
+            .is_some_and(|id| !valid_wave_station(id))
+        {
+            return Err("wave_station must be a five-digit NOAA buoy ID".into());
+        }
+        if self.release_repos.len() > 4
+            || self
+                .release_repos
+                .iter()
+                .any(|repo| !valid_release_target(repo))
+        {
+            return Err(
+                "release_repos accepts up to four public owner/repo, npm:package or pypi:package entries".into(),
+            );
+        }
+        if self.status_services.len() > 5
+            || self
+                .status_services
+                .iter()
+                .any(|key| crate::model::ServiceId::parse(key).is_none())
+        {
+            return Err(
+                "status_services accepts up to five names: github, cloudflare, npm, docker, openai"
+                    .into(),
+            );
         }
         validate_refresh(&self.refresh)?;
         self.top_bar.validate()?;
@@ -766,6 +948,16 @@ pub struct Widget {
     pub symbols: Vec<String>,
     pub cities: Vec<City>,
     pub satellites: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coastal_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub river_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_station: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_repos: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_services: Vec<String>,
     pub refresh: Refresh,
 }
 pub fn new_id() -> String {
@@ -810,6 +1002,11 @@ impl Widget {
             symbols: config.symbols.clone(),
             cities: config.cities.clone(),
             satellites: config.satellites.clone(),
+            coastal_station: config.coastal_station.clone(),
+            river_station: config.river_station.clone(),
+            wave_station: config.wave_station.clone(),
+            release_repos: config.release_repos.clone(),
+            status_services: config.status_services.clone(),
             refresh: config.refresh.clone(),
         }
     }
@@ -829,6 +1026,11 @@ impl Widget {
                 .collect(),
             cities: self.cities.clone(),
             satellites: self.satellites.clone(),
+            coastal_station: self.coastal_station.clone(),
+            river_station: self.river_station.clone(),
+            wave_station: self.wave_station.clone(),
+            release_repos: self.release_repos.clone(),
+            status_services: self.status_services.clone(),
             refresh: self.refresh.clone(),
             ..Config::default()
         }
@@ -877,13 +1079,10 @@ impl Dashboard {
 }
 impl Config {
     pub fn ensure_dashboards(&mut self) {
+        // Seed only configurations without an explicit dashboard collection.
+        // Existing desks deliberately choose which live feeds they may run.
         if self.dashboards.is_empty() {
             self.dashboards.push(Dashboard::new(self));
-            return;
-        }
-        let template = self.clone();
-        for dashboard in &mut self.dashboards {
-            upgrade_dashboard_slots(dashboard, &template);
         }
     }
     fn validate_dashboards(&self) -> Result<(), String> {
@@ -920,8 +1119,8 @@ impl Dashboard {
         if self.name.trim().is_empty() || !valid_label(&self.name) {
             return Err("dashboard name must contain 1–80 characters".into());
         }
-        if !(12..=16).contains(&self.widgets.len()) {
-            return Err("each dashboard requires twelve to sixteen positions".into());
+        if !(1..=16).contains(&self.widgets.len()) {
+            return Err("each dashboard requires one to sixteen positions".into());
         }
         for widget in &self.widgets {
             valid_id(&widget.id, ids)?;
@@ -943,39 +1142,6 @@ impl Config {
             self.disabled_channels.push(key.into());
         }
     }
-}
-
-fn upgrade_dashboard_slots(dashboard: &mut Dashboard, template: &Config) {
-    use crate::scenes::Kind;
-    insert_missing_after(dashboard, template, Kind::GlobalThreats, Kind::Threats);
-    insert_missing_after(dashboard, template, Kind::Seismology, Kind::GlobalThreats);
-    insert_missing_after(dashboard, template, Kind::WeatherRadar, Kind::Weather);
-    if dashboard.widgets.len() < 16
-        && !template.is_channel_disabled(Kind::Opsec)
-        && !dashboard.widgets.iter().any(|w| w.kind == Kind::Opsec)
-    {
-        dashboard.widgets.push(Widget::new(Kind::Opsec, template));
-    }
-}
-
-fn insert_missing_after(
-    dashboard: &mut Dashboard,
-    template: &Config,
-    kind: crate::scenes::Kind,
-    after: crate::scenes::Kind,
-) {
-    if dashboard.widgets.len() >= 16
-        || template.is_channel_disabled(kind)
-        || dashboard.widgets.iter().any(|w| w.kind == kind)
-    {
-        return;
-    }
-    let pos = dashboard
-        .widgets
-        .iter()
-        .position(|w| w.kind == after)
-        .map_or(dashboard.widgets.len(), |i| i + 1);
-    dashboard.widgets.insert(pos, Widget::new(kind, template));
 }
 
 fn valid_id(id: &str, ids: &mut std::collections::HashSet<String>) -> Result<(), String> {
@@ -1209,4 +1375,58 @@ fn matches_legacy_kind(kind: crate::scenes::Kind, entry: &str) -> bool {
     normalized == kind.title().to_ascii_lowercase().replace(' ', "_")
         || kind.source_key() == Some(normalized.as_str())
         || normalized == kind.config_key()
+}
+
+#[cfg(test)]
+mod npm_release_target_tests {
+    use super::*;
+
+    #[test]
+    fn targets_canonicalize_packages_and_reject_paths_or_query_strings() {
+        assert_eq!(
+            release_repositories(&[
+                "OWNER/Repo".into(),
+                "npm:React".into(),
+                "npm:@Types/Node".into(),
+                "npm:react".into()
+            ]),
+            ["owner/repo", "npm:react", "npm:@types/node"],
+        );
+        for invalid in [
+            "npm:",
+            "npm:../foo",
+            "npm:@org/..",
+            "npm:foo?x=y",
+            "npm:@org/p%2fq",
+            "npm:@org/p/q",
+        ] {
+            assert!(!valid_release_target(invalid), "{invalid}");
+        }
+        assert_eq!(release_repositories(&[]), RELEASE_DEFAULT_REPOS);
+    }
+}
+
+#[cfg(test)]
+mod pypi_release_target_tests {
+    use super::*;
+
+    #[test]
+    fn pypi_project_keys_follow_canonical_package_names() {
+        assert_eq!(
+            release_repositories(&[
+                "pypi:Zope.Interface".into(),
+                "pypi:zope_interface".into(),
+                "npm:typescript".into()
+            ]),
+            ["pypi:zope-interface", "npm:typescript"]
+        );
+        for invalid in [
+            "pypi:..",
+            "pypi:some/package",
+            "pypi:pkg?x=y",
+            "pypi:pkg%2f",
+        ] {
+            assert!(!valid_release_target(invalid), "{invalid}");
+        }
+    }
 }

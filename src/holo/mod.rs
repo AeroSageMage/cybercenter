@@ -209,12 +209,29 @@ pub fn begin_frame(caps: kitty::GpuCaps, ascii: bool, reduced_color: bool, crt_s
 
 /// Computes a fast 64-bit FNV-1a signature for GPU static-frame caching.
 pub fn sig_hash(parts: &[u64]) -> u64 {
-    let mut h = 0xcbf2_9ce4_8422_2325u64;
-    for &p in parts {
-        h ^= p;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    let mut sig = Signature::new();
+    for &part in parts {
+        sig.push(part);
     }
-    if h == 0 { 1 } else { h }
+    sig.finish()
+}
+
+/// Incremental signature so large inputs do not need a temporary allocation.
+pub(crate) struct Signature(u64);
+
+impl Signature {
+    pub(crate) const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    #[inline(always)]
+    pub(crate) fn push(&mut self, part: u64) {
+        self.0 = (self.0 ^ part).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    pub(crate) fn finish(self) -> u64 {
+        if self.0 == 0 { 1 } else { self.0 }
+    }
 }
 
 pub fn reduced_color_flag() -> bool {

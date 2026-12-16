@@ -36,7 +36,7 @@ pub(super) struct CamPose {
 #[derive(Clone, Copy)]
 pub(super) struct RenderCtx<'a> {
     pub view: SeismicView,
-    pub events: &'a [&'a SeismicEvent],
+    pub events: super::EventView<'a>,
     pub active: Option<&'a SeismicEvent>,
     pub cam: CamPose,
     pub tick: u64,

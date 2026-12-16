@@ -3,7 +3,7 @@
 use crate::{
     audio::N,
     dsp::{AudioSignals, DspScratch, analyze},
-    model::Snapshot,
+    model::{DeclaredStatus, ServiceId, ServiceReading, Snapshot},
     scenes::Kind,
 };
 use std::collections::BTreeMap;
@@ -37,6 +37,7 @@ pub enum PulseSource {
     Orbit,
     Probe,
     Audio,
+    Status,
 }
 
 impl PulseSource {
@@ -49,6 +50,7 @@ impl PulseSource {
             Self::Orbit => "ORBIT",
             Self::Probe => "PROBE",
             Self::Audio => "AUDIO",
+            Self::Status => "STATUS",
         }
     }
 }
@@ -143,16 +145,18 @@ impl PulseRing {
         self.items[idx].as_ref()
     }
 
-    pub fn recent(&self, limit: usize) -> Vec<PulseEvent> {
-        let count = self.len.min(limit);
-        let mut out = Vec::with_capacity(count);
-        for step in 0..count {
+    /// Newest first, without copying the fixed ring's event records.
+    pub fn iter_recent(&self, limit: usize) -> impl Iterator<Item = &PulseEvent> {
+        (0..self.len.min(limit)).filter_map(|step| {
             let idx = (self.head + RING_CAP - 1 - step) % RING_CAP;
-            if let Some(ev) = self.items[idx] {
-                out.push(ev);
-            }
-        }
-        out
+            self.items[idx].as_ref()
+        })
+    }
+
+    pub fn recent(&self, limit: usize) -> Vec<PulseEvent> {
+        let mut events = Vec::with_capacity(limit.min(self.len()));
+        events.extend(self.iter_recent(limit).copied());
+        events
     }
 }
 
@@ -218,6 +222,7 @@ pub struct SignalBus {
     pub last_alert_kind: Option<(Kind, bool)>,
     ticker_gen: u64,
     latches: Latches,
+    provider_state: [Option<(u64, DeclaredStatus)>; ServiceId::ALL.len()],
 }
 
 impl SignalBus {
@@ -278,6 +283,55 @@ impl SignalBus {
         };
         if self.ticker_gen != self.pulses.generation() {
             self.rebuild_ticker();
+        }
+    }
+
+    /// Runs only on a newly delivered provider snapshot, not on each render.
+    pub(crate) fn observe_provider_status(&mut self, clock: u64, readings: &[ServiceReading]) {
+        for reading in readings {
+            if reading.cached
+                || reading.state == DeclaredStatus::Unknown
+                || reading.checked == 0
+                || reading.checked > clock
+                || clock - reading.checked > 15 * 60
+            {
+                continue;
+            }
+            let Some(index) = ServiceId::ALL.iter().position(|&id| id == reading.id) else {
+                continue;
+            };
+            let previous = self.provider_state[index];
+            if previous.is_some_and(|(checked, _)| checked >= reading.checked) {
+                continue;
+            }
+            self.provider_state[index] = Some((reading.checked, reading.state));
+            let Some((_, was)) = previous.filter(|(_, state)| *state != reading.state) else {
+                continue; // Initial state is a baseline, not a new incident.
+            };
+            let label = |state| match state {
+                DeclaredStatus::Operational => "operational",
+                DeclaredStatus::Degraded => "degraded",
+                DeclaredStatus::MajorImpact => "major impact",
+                DeclaredStatus::Maintenance => "maintenance",
+                DeclaredStatus::Unknown => "unknown",
+            };
+            let severity = match reading.state {
+                DeclaredStatus::Degraded | DeclaredStatus::MajorImpact => Severity::Warn,
+                _ => Severity::Info,
+            };
+            // Do not trigger the host alarm animation for a remote provider's declaration.
+            self.pulses.push(PulseEvent::new(
+                reading.checked,
+                severity,
+                PulseSource::Status,
+                Some(Kind::StatusDeck),
+                &format!(
+                    "{} reports {} (was {})",
+                    reading.id.name(),
+                    label(reading.state),
+                    label(was)
+                ),
+            ));
         }
     }
 
@@ -675,5 +729,96 @@ mod tests {
         bus.step(&mut scratch, 33, 500, &[0.99; N], true, &snaps);
         assert_eq!(bus.pulses.len(), 1);
         assert_eq!(bus.pulses.latest().unwrap().source, PulseSource::Audio);
+    }
+}
+
+#[cfg(test)]
+mod provider_status_tests {
+    use super::*;
+
+    #[test]
+    fn status_pulses_track_only_new_fresh_known_changes() {
+        let mut bus = SignalBus::default();
+        let row = |id, state, checked, cached| ServiceReading {
+            id,
+            state,
+            checked,
+            cached,
+            description: String::new(),
+        };
+        let stable = row(ServiceId::Docker, DeclaredStatus::Operational, 1000, false);
+        let degraded = row(ServiceId::Docker, DeclaredStatus::Degraded, 1100, false);
+        bus.observe_provider_status(1001, std::slice::from_ref(&stable));
+        bus.observe_provider_status(
+            1050,
+            &[row(
+                ServiceId::Docker,
+                DeclaredStatus::MajorImpact,
+                1050,
+                true,
+            )],
+        );
+        bus.observe_provider_status(
+            1080,
+            &[row(ServiceId::Docker, DeclaredStatus::Unknown, 1080, false)],
+        );
+        assert!(bus.pulses.is_empty());
+        bus.observe_provider_status(1101, &[degraded.clone(), degraded.clone()]);
+        assert_eq!(bus.pulses.len(), 1);
+        let pulse = bus.pulses.latest().unwrap();
+        assert_eq!(pulse.channel_hint, Some(Kind::StatusDeck));
+        assert_eq!(pulse.severity, Severity::Warn);
+        assert_eq!(pulse.source, PulseSource::Status);
+        assert_eq!(pulse.summary(), "Docker reports degraded (was operational)");
+        assert_eq!(bus.last_alert_kind, None);
+        bus.observe_provider_status(
+            2100,
+            &[
+                stable,
+                row(ServiceId::Docker, DeclaredStatus::Operational, 1101, false),
+            ],
+        );
+        assert_eq!(bus.pulses.len(), 1);
+        bus.observe_provider_status(
+            2200,
+            &[row(
+                ServiceId::Docker,
+                DeclaredStatus::Operational,
+                2200,
+                false,
+            )],
+        );
+        assert_eq!(bus.pulses.len(), 2);
+        assert_eq!(
+            bus.pulses.latest().unwrap().summary(),
+            "Docker reports operational (was degraded)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod borrowed_event_tests {
+    use super::*;
+
+    #[test]
+    fn ring_iterator_reuses_storage_and_keeps_newest_first_after_wrap() {
+        let mut ring = PulseRing::default();
+        for clock in 0..70 {
+            ring.push(PulseEvent::new(
+                clock,
+                Severity::Info,
+                PulseSource::Status,
+                None,
+                "record",
+            ));
+        }
+        let mut recent = ring.iter_recent(3);
+        assert!(std::ptr::eq(recent.next().unwrap(), ring.latest().unwrap()));
+        assert_eq!(
+            recent.map(|event| event.clock).collect::<Vec<_>>(),
+            [68, 67]
+        );
+        assert_eq!(ring.iter_recent(100).count(), 64);
+        assert_eq!(ring.iter_recent(0).count(), 0);
     }
 }

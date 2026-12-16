@@ -2,7 +2,7 @@
 │                                                                              │
 │  / s▏                                                                        │
 │                                                                              │
-│   ORBITAL OBJECTS         ┌ PREVIEW ────────────────────────────────── SIM ┐ │
+│   ORBITAL OBJECTS         ┌ PREVIEW ───────────────────────── DEMO PREVIEW ┐ │
 │   AIR TRAFFIC             │ Source reports and NetAPI vectors              │ │
 │ ▸ NETWORK THREATS         │                                                │ │
 │   GLOBAL THREATS          │SOURCES         REPORTS         ACTIVE IPS      │ │
@@ -23,4 +23,4 @@
 │ ↑↓ Select   Enter Replace   Esc Back                                         │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: 7addf066e01f011b
+Styled buffer FNV: a89274be0f79f815

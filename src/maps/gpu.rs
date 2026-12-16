@@ -1,7 +1,7 @@
 //! Native HiDPI PixelFb renderers for Orbital Tracking Globe, World Airspace, and network threat ingress radar.
 use super::{
-    Camera, CoastRing, Globe, Projection, World, arc_point, coasts_lod, globe_graticules,
-    separate_origin, with_astro_overlays,
+    Camera, CoastRing, Globe, Projection, World, arc_point, astro_key, coasts_lod,
+    globe_graticules, separate_origin, with_astro_overlays,
 };
 use crate::{
     holo::{
@@ -71,7 +71,7 @@ pub(super) fn render_orbital_gpu(
         quant_deg(c.lat, fb.w, c.zoom),
         quant_deg(c.lon, fb.w, c.zoom),
         utc / 60,
-        (kp * 2.0).round() as u64,
+        astro_key(kp),
         palette_hash(pal) as u64,
     ]);
     apply_cached_backdrop(fb, 0, key, |fb| {
@@ -400,7 +400,7 @@ pub(super) fn render_air_gpu(
         quant_deg(c.lon, fb.w, c.zoom),
         (c.zoom * 100.0).round() as u64,
         utc / 60,
-        (kp * 2.0).round() as u64,
+        astro_key(kp),
         palette_hash(pal) as u64,
     ]);
     apply_cached_backdrop(fb, 1, key, |fb| {

@@ -222,7 +222,7 @@ impl App {
         if self.should_step_signals(listen, changed || clock_changed) {
             self.step_signals(self.last_dt_ms);
         }
-        self.step_orbit_cameras();
+        changed |= self.step_orbit_cameras();
         if clock_changed || listen || changed {
             self.dirty = true;
         }
@@ -305,21 +305,47 @@ impl App {
     }
 
     fn poll_feeds(&mut self) -> bool {
-        let mut changed = false;
-        for snapshot in self.feeds.poll() {
-            self.snapshots.insert(snapshot.id.clone(), snapshot);
-            changed = true;
+        let updates = self.feeds.poll_updates();
+        let changed = !updates.is_empty();
+        for snapshot in updates {
+            self.apply_feed_snapshot(snapshot);
         }
         changed
     }
 
-    fn step_orbit_cameras(&mut self) {
-        if self.view.config.is_channel_disabled(Kind::Wireframe) {
-            return;
+    fn apply_feed_snapshot(&mut self, snapshot: Snapshot) {
+        if self.view.mode != Mode::Demo
+            && snapshot.error.is_none()
+            && let Some(readings) = snapshot.service_status.as_deref()
+        {
+            let clock = self.view.clock();
+            self.view.signals.observe_provider_status(clock, readings);
         }
-        for cam in self.view.orbit_cameras.values_mut() {
-            cam.step_damping();
+        self.snapshots.insert(snapshot.id.clone(), snapshot);
+    }
+
+    fn step_orbit_cameras(&mut self) -> bool {
+        if !self.view.orbit_cameras.values().any(|cam| cam.moving()) {
+            return false;
         }
+        // Running animation already redraws. When paused, only a visible
+        // camera settling after input should keep the render loop awake.
+        let visible = (self.view.paused
+            && matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen))
+        .then(|| self.view.visible_widget_indices());
+        let widgets = &self.view.config.dashboards[self.view.dashboard].widgets;
+        let mut redraw = false;
+        for (id, cam) in &mut self.view.orbit_cameras {
+            if cam.moving() && cam.step_damping() {
+                redraw |= visible.as_ref().is_some_and(|indices| {
+                    indices.iter().any(|&i| {
+                        widgets[i].id == *id
+                            && !self.view.config.is_channel_disabled(widgets[i].kind)
+                    })
+                });
+            }
+        }
+        redraw
     }
 
     fn poll_flight_lookup(&mut self) -> bool {
@@ -580,7 +606,7 @@ impl App {
                 self.settings_key(key);
                 false
             }
-            Screen::Inspector | Screen::Help => {
+            Screen::Inspector { .. } | Screen::Help => {
                 self.disarm_quit();
                 self.overlay_key(key);
                 false
@@ -593,10 +619,34 @@ impl App {
             (&self.view.screen, key.code),
             (_, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('e' | 'E'))
                 | (Screen::Help, KeyCode::Char('z' | 'Z' | '?'))
-                | (Screen::Inspector, KeyCode::Char('x' | 'X'))
+                | (Screen::Inspector { .. }, KeyCode::Char('x' | 'X'))
         );
         if close {
             self.return_screen();
+        } else if let Screen::Inspector { scroll } = self.view.screen
+            && matches!(
+                key.code,
+                KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                    | KeyCode::Home
+                    | KeyCode::End
+            )
+        {
+            let (max, page) =
+                crate::ui::inspector_scroll_bounds(&self.view, &self.snapshots, self.screen_area);
+            let scroll = scroll.min(max);
+            self.view.screen = Screen::Inspector {
+                scroll: match key.code {
+                    KeyCode::Up => scroll.saturating_sub(1),
+                    KeyCode::Down => (scroll + 1).min(max),
+                    KeyCode::PageUp => scroll.saturating_sub(page),
+                    KeyCode::PageDown => (scroll + page).min(max),
+                    KeyCode::Home => 0,
+                    _ => max,
+                },
+            };
         }
     }
     fn disarm_quit(&mut self) {
@@ -675,7 +725,7 @@ impl App {
             DeskIntent::OpenConfig => self.open_settings(true),
             DeskIntent::ReplaceWidget => self.open_picker(),
             DeskIntent::OpenInspector if self.screen_tracks() => {
-                self.open_overlay(Screen::Inspector)
+                self.open_overlay(Screen::Inspector { scroll: 0 })
             }
             DeskIntent::OpenHelp => self.open_overlay(Screen::Help),
             DeskIntent::CycleTheme => self.cycle_theme(),
@@ -1424,12 +1474,35 @@ impl App {
         let ai_changed = ai_usage_config_changed(&self.view.config.top_bar, &config.top_bar);
         self.persist_settings_bundle(&config, &credentials)?;
         let changed_ids = changed_widget_ids(&self.view.config, &config);
-        let id = self.view.config.dashboards[self.view.dashboard].id.clone();
-        self.view.dashboard = config
+        let previous = &self.view.config.dashboards[self.view.dashboard];
+        let dashboard = config
             .dashboards
             .iter()
-            .position(|d| d.id == id)
+            .position(|d| d.id == previous.id)
             .unwrap_or(0);
+        let next = &config.dashboards[dashboard];
+        if previous.id == next.id
+            && !previous
+                .widgets
+                .iter()
+                .map(|w| &w.id)
+                .eq(next.widgets.iter().map(|w| &w.id))
+        {
+            let remap = |index: usize| {
+                let id = &previous.widgets.get(index)?.id;
+                next.widgets.iter().position(|w| &w.id == id)
+            };
+            self.view.selected = remap(self.view.selected)
+                .unwrap_or_else(|| self.view.selected.min(next.widgets.len().saturating_sub(1)));
+            self.view.secondary = remap(self.view.secondary).unwrap_or(self.view.selected);
+            self.view.nav.hero = self.view.nav.hero.and_then(remap);
+            self.view.nav.pins = self.view.nav.pins.map(|p| p.and_then(remap));
+            if let DeskZone::Pane(index) = self.view.nav.zone {
+                self.view.nav.zone = DeskZone::Pane(remap(index).unwrap_or(self.view.selected));
+            }
+            self.view.nav.last_move = None;
+        }
+        self.view.dashboard = dashboard;
         self.view.paused = !config.animation;
         self.view.ascii = config.ascii;
         self.view.reduced_color = config.reduced_color;
@@ -1493,14 +1566,14 @@ fn ai_usage_config_changed(
 }
 
 fn changed_widget_ids(old: &Config, new: &Config) -> Vec<String> {
-    let mut old_kinds = BTreeMap::new();
-    for w in old.dashboards.iter().flat_map(|d| &d.widgets) {
-        old_kinds.insert(w.id.as_str(), w.kind);
+    let mut next_kinds = BTreeMap::new();
+    for w in new.dashboards.iter().flat_map(|d| &d.widgets) {
+        next_kinds.insert(w.id.as_str(), w.kind);
     }
-    new.dashboards
+    old.dashboards
         .iter()
         .flat_map(|d| &d.widgets)
-        .filter(|w| old_kinds.get(w.id.as_str()).is_some_and(|&k| k != w.kind))
+        .filter(|w| next_kinds.get(w.id.as_str()) != Some(&w.kind))
         .map(|w| w.id.clone())
         .collect()
 }
@@ -2443,7 +2516,7 @@ mod tests {
         assert!(matches!(a.view.screen, Screen::Commands { .. }));
         a.paste("inspect source");
         a.key(key(KeyCode::Enter));
-        assert!(matches!(a.view.screen, Screen::Inspector));
+        assert!(matches!(a.view.screen, Screen::Inspector { .. }));
         a.key(key(KeyCode::Esc));
         assert!(matches!(a.view.screen, Screen::Fullscreen));
         a.control(KeyCode::Char('`'));
@@ -2453,6 +2526,99 @@ mod tests {
         assert!(matches!(a.view.screen, Screen::Commands { .. }));
         a.key(key(KeyCode::Esc));
         assert!(matches!(a.view.screen, Screen::Fullscreen));
+    }
+    #[test]
+    fn feed_updates_route_provider_changes_but_not_failures_into_world_pulse() {
+        use crate::model::{DeclaredStatus, ServiceId, ServiceReading};
+        let mut a = app();
+        a.view.mode = Mode::Live;
+        let now = a.view.clock();
+        let snapshot = |state, checked, error| Snapshot {
+            id: "fixture:service-status".into(),
+            service_status: Some(Arc::new(vec![ServiceReading {
+                id: ServiceId::Docker,
+                state,
+                checked,
+                cached: false,
+                description: String::new(),
+            }])),
+            error,
+            ..Snapshot::default()
+        };
+        let original = a.view.signals.pulses.generation();
+        a.apply_feed_snapshot(snapshot(DeclaredStatus::Operational, now - 30, None));
+        a.apply_feed_snapshot(snapshot(
+            DeclaredStatus::MajorImpact,
+            now - 15,
+            Some("request failed".into()),
+        ));
+        assert_eq!(a.view.signals.pulses.generation(), original);
+        a.apply_feed_snapshot(snapshot(DeclaredStatus::Degraded, now, None));
+        assert_eq!(a.view.signals.pulses.generation(), original + 1);
+        assert_eq!(
+            a.view.signals.pulses.latest().unwrap().summary(),
+            "Docker reports degraded (was operational)"
+        );
+    }
+
+    #[test]
+    fn a_paused_visible_camera_repaints_until_inertia_settles() {
+        let mut a = app();
+        a.view.config.top_bar.ai_usage = false;
+        a.view.config.set_channel_disabled(Kind::Wireframe, true);
+        a.view.config.dashboards[0].widgets[0].kind = Kind::Seismology;
+        a.view.selected = 0;
+        a.view.paused = true;
+        a.view.screen = Screen::Fullscreen;
+        let id = a.view.widget().id.clone();
+        a.view
+            .orbit_cameras
+            .entry(id.clone())
+            .or_default()
+            .drag(4, 1);
+        let pose = a.view.orbit_cameras[&id];
+        let tick = a.view.tick;
+        a.dirty = false;
+        a.update(Duration::from_millis(20));
+        assert!(a.dirty);
+        assert_ne!(a.view.orbit_cameras[&id].yaw_off, pose.yaw_off);
+        assert_eq!(
+            a.view.tick, tick,
+            "manual camera motion does not restart ticks"
+        );
+        for _ in 0..120 {
+            a.step_orbit_cameras();
+        }
+        assert!(!a.view.orbit_cameras[&id].moving());
+        assert!(!a.step_orbit_cameras());
+        a.view.orbit_cameras.get_mut(&id).unwrap().drag(4, 1);
+        a.view.selected = 1;
+        let pose = a.view.orbit_cameras[&id];
+        assert!(!a.step_orbit_cameras(), "hidden motion should not redraw");
+        assert_ne!(a.view.orbit_cameras[&id].yaw_off, pose.yaw_off);
+    }
+
+    #[test]
+    fn source_inspector_scroll_is_bounded_and_resets_on_reopen() {
+        let mut a = app();
+        a.resize(36, 12);
+        a.view.config.dashboards[0].widgets[a.view.selected].kind = Kind::Scope;
+        a.open_overlay(Screen::Inspector { scroll: 0 });
+        a.control(KeyCode::End);
+        let Screen::Inspector { scroll: end } = a.view.screen else {
+            panic!("inspector closed")
+        };
+        assert!(end > 1);
+        a.control(KeyCode::Down);
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll } if scroll == end));
+        a.control(KeyCode::PageUp);
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll } if scroll < end));
+        a.control(KeyCode::Home);
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 0 }));
+        a.control(KeyCode::End);
+        a.control(KeyCode::Esc);
+        a.open_overlay(Screen::Inspector { scroll: 0 });
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 0 }));
     }
     #[test]
     fn mesh_models_roundtrip_without_changing_other_widgets() {
@@ -2711,6 +2877,37 @@ mod tests {
         assert!(a.ai_poller.is_none());
         assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
         assert!(!Config::load(Some(&a.path)).unwrap().top_bar.ai_usage);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn removing_a_slot_keeps_focus_and_state_on_surviving_ids() {
+        let mut a = app();
+        a.view.config.dashboards[0].widgets.truncate(3);
+        let removed = a.view.widgets()[0].id.clone();
+        let keep = a.view.widgets()[2].id.clone();
+        a.view.selected = 2;
+        a.view.secondary = 1;
+        a.view.nav.hero = Some(2);
+        a.view.nav.zone = DeskZone::Pane(2);
+        a.view.matrix_salts.insert(removed.clone(), 7);
+        a.view.matrix_salts.insert(keep.clone(), 9);
+        let mut candidate = a.view.config.clone();
+        candidate.dashboards[0].widgets.remove(0);
+        a.commit_settings(candidate, a.credentials.clone()).unwrap();
+        assert_eq!(a.view.selected, 1);
+        assert_eq!(a.view.widget().id, keep);
+        assert_eq!(a.view.secondary, 0);
+        assert_eq!(a.view.nav.hero, Some(1));
+        assert_eq!(a.view.nav.zone, DeskZone::Pane(1));
+        assert_eq!(a.view.matrix_salts[&keep], 9);
+        assert!(!a.view.matrix_salts.contains_key(&removed));
+        assert_eq!(
+            Config::load(Some(&a.path)).unwrap().dashboards[0]
+                .widgets
+                .len(),
+            2
+        );
         let _ = std::fs::remove_file(a.path);
     }
 

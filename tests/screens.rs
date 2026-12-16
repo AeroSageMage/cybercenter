@@ -92,7 +92,7 @@ fn fixture(width: u16, height: u16, kind: &str) -> String {
             Some(0),
         ))),
         "fullscreen" => Screen::Fullscreen,
-        "inspector" => Screen::Inspector,
+        "inspector" => Screen::Inspector { scroll: 0 },
         "help" => Screen::Help,
         _ => state.screen,
     };
@@ -134,10 +134,17 @@ fn fixture(width: u16, height: u16, kind: &str) -> String {
     text
 }
 fn rendered(state: &ViewState) -> (String, Vec<cybercenter::layout::HitTarget>) {
+    rendered_from(state, &BTreeMap::new())
+}
+
+fn rendered_from(
+    state: &ViewState,
+    sources: &BTreeMap<String, cybercenter::model::Snapshot>,
+) -> (String, Vec<cybercenter::layout::HitTarget>) {
     let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
     let mut hits = cybercenter::layout::HitMap::default();
     terminal
-        .draw(|f| cybercenter::ui::draw_with_fx(f, state, &BTreeMap::new(), &mut hits, None))
+        .draw(|f| cybercenter::ui::draw_with_fx(f, state, sources, &mut hits, None))
         .unwrap();
     let text = terminal
         .backend()
@@ -220,8 +227,16 @@ fn command_tabs_share_a_header_and_render_channels() {
     let (text, _) = rendered(&state);
     assert!(text.contains(header));
     assert!(text.contains("Feeds & Refresh"));
-    assert_eq!(text.matches("[ON]").count(), 30);
+    assert!(text.contains("[ON]"));
     assert_eq!(text.matches("[OFF]").count(), 1);
+    let Screen::Settings(settings) = &mut state.screen else {
+        unreachable!()
+    };
+    for _ in 1..cybercenter::scenes::PANELS.len() {
+        settings.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    let (scrolled, _) = rendered(&state);
+    assert!(scrolled.contains("RELEASE RADAR"));
 }
 
 #[test]
@@ -740,5 +755,386 @@ fn slim_holocore_top_bar_mounts_flush_and_settings_exposes_top_bar() {
             hits.contains(&HitTarget::ToggleTour),
             "channel index {index} missing clickable ToggleTour pill"
         );
+    }
+}
+
+#[test]
+fn coastal_demo_keeps_comparison_labels_at_both_sizes() {
+    let narrow = fixture(45, 20, "coastal");
+    assert!(narrow.contains("24h ago"));
+    assert!(!narrow.contains("FORECAST >"));
+    for (width, height) in [(80, 24), (160, 50)] {
+        let screen = fixture(width, height, "coastal");
+        for expected in [
+            "COASTAL SIGNAL",
+            "San Francisco / DEMO",
+            "m MLLW",
+            "DELTA",
+            "TIDE dotted",
+            "FORECAST >",
+            "+12h",
+        ] {
+            assert!(
+                screen.contains(expected),
+                "missing {expected} at {width}x{height}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn grid_pulse_tells_demo_intensity_and_fuel_mix_apart_at_both_sizes() {
+    for (w, h) in [(80, 24), (160, 50)] {
+        let screen = fixture(w, h, "grid_pulse");
+        for label in [
+            "GRID PULSE",
+            "GREAT BRITAIN / DEMO",
+            "gCO2/kWh",
+            "LOW 2h",
+            "GENERATION MIX",
+            "CARBON FORECAST",
+        ] {
+            assert!(
+                screen.contains(label),
+                "missing {label} at {w}x{h}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stale_grid_screen_preserves_chart_without_recommending_a_window() {
+    use cybercenter::model::{GridPeriod, GridReport, Snapshot};
+    let mut state = view();
+    state.mode = Mode::Live;
+    state.screen = Screen::Fullscreen;
+    state.config.dashboards[0].widgets[state.selected].kind = cybercenter::scenes::Kind::GridPulse;
+    let now = state.clock() / 1800 * 1800;
+    let periods = (0..8)
+        .map(|i| GridPeriod {
+            start: now + i * 1800,
+            actual: None,
+            forecast: Some(110),
+        })
+        .collect();
+    let snap = Snapshot {
+        fetched: now,
+        grid: Some(std::sync::Arc::new(GridReport {
+            periods,
+            intensity_cached: true,
+            ..GridReport::default()
+        })),
+        ..Snapshot::default()
+    };
+    let sources = BTreeMap::from([(format!("{}:grid", state.widget().id), snap)]);
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| draw(f, &state, &sources)).unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(text.contains("CACHED 110"), "{text}");
+    assert!(text.contains("Forecast stale"));
+    assert!(text.contains("CARBON FORECAST"));
+    assert!(!text.contains("LOW 2h"));
+}
+
+#[test]
+fn river_gauge_separates_flow_and_height_in_fullscreen() {
+    for (w, h) in [(80, 24), (160, 50)] {
+        let screen = fixture(w, h, "river_gauge");
+        for label in [
+            "RIVER GAUGE",
+            "POTOMAC / LITTLE FALLS / DEMO",
+            "FLOW",
+            "HEIGHT",
+            "STREAMFLOW (cfs)",
+            "GAUGE HEIGHT (ft)",
+        ] {
+            assert!(
+                screen.contains(label),
+                "missing {label} at {w}x{h}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn air_quality_renders_city_comparison_and_labeled_forecast() {
+    for (w, h) in [(80, 24), (160, 50)] {
+        let screen = fixture(w, h, "air_quality");
+        for label in [
+            "AIR QUALITY",
+            "DEMO / MODELED AIR",
+            "San Francisco",
+            "London",
+            "Tokyo",
+            "US AQI FORECAST",
+            "PM2.5",
+        ] {
+            assert!(
+                screen.contains(label),
+                "missing {label} at {w}x{h}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn widget_search_matches_terms_in_feed_descriptions() {
+    use cybercenter::scenes::Kind;
+    assert_eq!(
+        cybercenter::ui::picker_items("USGS river"),
+        vec![Kind::RiverGauge]
+    );
+    assert_eq!(
+        cybercenter::ui::picker_items("US AQI"),
+        vec![Kind::AirQuality]
+    );
+    assert_eq!(
+        cybercenter::ui::picker_items("air pollution"),
+        vec![Kind::AirQuality]
+    );
+    assert!(cybercenter::ui::picker_items("noaa tides nonexistent").is_empty());
+}
+
+#[test]
+fn live_widget_picker_can_preview_simulated_data_without_using_it_in_the_widget() {
+    let mut state = view();
+    state.mode = Mode::Live;
+    state.screen = Screen::Picker {
+        query: "USGS river".into(),
+        cursor: 0,
+    };
+    let (preview, _) = rendered(&state);
+    assert!(preview.contains("DEMO PREVIEW"), "{preview}");
+    assert!(preview.contains("POTOMAC / LITTLE FALLS / DEMO"));
+
+    state.screen = Screen::Fullscreen;
+    state.config.dashboards[0].widgets[state.selected].kind = cybercenter::scenes::Kind::RiverGauge;
+    let (installed, _) = rendered(&state);
+    assert!(installed.contains("Waiting for USGS gauge"));
+    assert!(!installed.contains("POTOMAC / LITTLE FALLS / DEMO"));
+}
+
+#[test]
+fn picker_prefers_loaded_live_data_to_a_demo_preview() {
+    use cybercenter::model::{RiverReport, RiverSample, Snapshot};
+    let mut state = view();
+    state.mode = Mode::Live;
+    state.config.dashboards[0].widgets[state.selected].kind = cybercenter::scenes::Kind::RiverGauge;
+    state.screen = Screen::Picker {
+        query: "USGS river".into(),
+        cursor: 0,
+    };
+    let t = state.clock();
+    let snap = Snapshot {
+        river: Some(std::sync::Arc::new(RiverReport {
+            site: "USGS-01491000".into(),
+            start: t - 86400,
+            end: t,
+            flow: vec![RiverSample {
+                time: t,
+                value: 123.0,
+                provisional: false,
+            }],
+            height: vec![],
+        })),
+        ..Snapshot::default()
+    };
+    let sources = BTreeMap::from([(format!("{}:river", state.widget().id), snap)]);
+    let (preview, _) = rendered_from(&state, &sources);
+    assert!(preview.contains("USGS-01491000"));
+    assert!(preview.contains("FLOW 123.00"));
+    assert!(!preview.contains("DEMO PREVIEW"));
+}
+
+#[test]
+fn status_deck_in_demo_distinguishes_degradation_and_maintenance() {
+    for (width, height) in [(45, 20), (80, 24), (160, 50)] {
+        let screen = fixture(width, height, "status_deck");
+        for label in [
+            "STATUS DECK",
+            "DEMO / PROVIDER STATUS",
+            "GitHub",
+            "Cloudflare",
+            "npm",
+            "OPERATIONAL",
+            "DEGRADED",
+            "MAINTENANCE",
+        ] {
+            assert!(
+                screen.contains(label),
+                "{width}x{height} missing {label}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn status_deck_does_not_present_expired_or_missing_reports_as_operational() {
+    use cybercenter::{
+        model::{DeclaredStatus, ServiceId, ServiceReading, Snapshot, now},
+        scenes::Kind,
+    };
+    let mut state = view();
+    state.mode = Mode::Live;
+    state.screen = Screen::Fullscreen;
+    let widget = &mut state.config.dashboards[0].widgets[4];
+    widget.kind = Kind::StatusDeck;
+    let key = format!("{}:service-status", widget.id);
+    let empty = rendered(&state).0;
+    assert!(empty.contains("WAITING"));
+    assert!(!empty.contains("OPERATIONAL"));
+    let rows = vec![
+        ServiceReading {
+            id: ServiceId::GitHub,
+            state: DeclaredStatus::Operational,
+            description: String::new(),
+            checked: now().saturating_sub(4800),
+            cached: true,
+        },
+        ServiceReading {
+            id: ServiceId::Cloudflare,
+            state: DeclaredStatus::Degraded,
+            description: "Provider report".into(),
+            checked: now().saturating_sub(780),
+            cached: true,
+        },
+    ];
+    let snapshot = Snapshot {
+        service_status: Some(std::sync::Arc::new(rows)),
+        ..Snapshot::default()
+    };
+    let (screen, _) = rendered_from(&state, &BTreeMap::from([(key, snapshot)]));
+    for label in [
+        "UPSTREAM / STATUS PAGES",
+        "EXPIRED",
+        "CACHED 13m",
+        "UNAVAILABLE",
+        "DEGRADED",
+    ] {
+        assert!(screen.contains(label), "Missing {label}");
+    }
+    assert!(!screen.contains("OPERATIONAL"));
+}
+
+#[test]
+fn wave_watch_keeps_observations_and_units_visible_at_two_sizes() {
+    for (w, h) in [(44, 18), (80, 24), (160, 50)] {
+        let r = fixture(w, h, "wave_watch");
+        for text in [
+            "WAVE WATCH",
+            "DEMO / 46026",
+            "WAVE HEIGHT",
+            "PERIOD 13s",
+            "FROM 282 degT",
+            "Last poll",
+        ] {
+            assert!(r.contains(text), "At {w}x{h}: missing {text}\n{r}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_first_fetch_is_not_presented_as_loading() {
+    use cybercenter::{
+        model::{Snapshot, WaveReport, WaveSample, now},
+        scenes::Kind,
+    };
+    let mut state = view();
+    state.mode = Mode::Live;
+    state.screen = Screen::Dashboard;
+    let widget = &mut state.config.dashboards[0].widgets[4];
+    widget.kind = Kind::WaveWatch;
+    let key = format!("{}:wave", widget.id);
+    let (waiting, _) = rendered(&state);
+    assert!(waiting.contains("[WAIT]"));
+    let failed = Snapshot {
+        error: Some("NOAA buoy request timed out".into()),
+        ..Snapshot::default()
+    };
+    let (error, _) = rendered_from(&state, &BTreeMap::from([(key.clone(), failed.clone())]));
+    assert!(error.contains("[ERROR]"));
+    assert!(error.contains("NOAA buoy request timed out"));
+    let mut hours = [None; 24];
+    hours[23] = Some(WaveSample {
+        time: now().saturating_sub(300),
+        meters: 2.1,
+        dom_period: Some(14.0),
+        from_deg: Some(283),
+    });
+    let cached = Snapshot {
+        wave: Some(std::sync::Arc::new(WaveReport {
+            station: "46026".into(),
+            hours,
+        })),
+        ..failed
+    };
+    let (retained, _) = rendered_from(&state, &BTreeMap::from([(key, cached)]));
+    assert!(retained.contains("[CACHED]"));
+    assert!(retained.contains("WAVE HEIGHT 2.1 m"));
+}
+
+#[test]
+fn yield_curve_preserves_dates_yield_units_and_spread_signs() {
+    for (width, height) in [(44, 18), (80, 24), (160, 50)] {
+        let screen = fixture(width, height, "yield_curve");
+        for label in [
+            "YIELD CURVE",
+            "DEMO / 2026-10-01",
+            "2Y 3.48%",
+            "10Y 4.02%",
+            "10Y - 2Y  +54 bp",
+            "Prior report 2026-09-30",
+        ] {
+            assert!(
+                screen.contains(label),
+                "{width}x{height} missing {label}:\n{screen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn status_deck_demo_shows_only_selected_providers() {
+    let mut state = view();
+    state.screen = Screen::Fullscreen;
+    let widget = &mut state.config.dashboards[0].widgets[state.selected];
+    widget.kind = cybercenter::scenes::Kind::StatusDeck;
+    widget.status_services = vec!["Docker".into(), "OpenAI".into()];
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal
+        .draw(|f| draw(f, &state, &BTreeMap::new()))
+        .unwrap();
+    let shown: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(shown.contains("DEMO / PROVIDER STATUS"));
+    assert!(shown.contains("Docker") && shown.contains("OpenAI"));
+    assert!(!shown.contains("Cloudflare") && !shown.contains("GitHub"));
+}
+
+#[test]
+fn release_radar_keeps_versions_visible_without_claiming_demo_is_live() {
+    for (w, h) in [(44, 18), (80, 24), (160, 50)] {
+        let screen = fixture(w, h, "release_radar");
+        for label in [
+            "RELEASE RADAR",
+            "DEMO / STABLE RELEASES",
+            "ratatui/ratatui",
+            "starship/starship",
+            "burntsushi/ripgrep",
+            "sample-v1.0",
+        ] {
+            assert!(screen.contains(label), "{w}x{h} missing {label}\n{screen}");
+        }
     }
 }

@@ -163,7 +163,7 @@ pub(super) fn sub_header_tour_rect(
     zoom: f64,
     ascii: bool,
 ) -> Rect {
-    if area.is_empty() {
+    if area.is_empty() || active.is_none() {
         return Rect::default();
     }
     let s = sep(ascii);
@@ -249,6 +249,7 @@ pub(super) fn draw_pip_or_footer(
     map: Rect,
     dock: Option<PipLayout>,
     active: Option<&SeismicEvent>,
+    empty: &str,
     ctrl: SeismicCtrl,
     effect: LoadEffect,
     progress: f32,
@@ -259,14 +260,7 @@ pub(super) fn draw_pip_or_footer(
     let foot = Rect::new(map.x, map.bottom(), map.width, 1);
     let Some(ev) = active else {
         let slot = dock.map_or(foot, |d| theme::inset(d.bar, 1, 0));
-        pip::put_pal_text(
-            buf,
-            slot,
-            "SCANNING TECTONIC NET",
-            ink(pal.secondary, reduced),
-            true,
-            ascii,
-        );
+        pip::put_pal_text(buf, slot, empty, ink(pal.secondary, reduced), true, ascii);
         return;
     };
     let Some(layout) = dock else {

@@ -1,6 +1,6 @@
 //! Configurations tab. Changes are staged until the caller persists `candidate`.
 use crate::{
-    config::{City, Config, Dashboard, TopBarModule},
+    config::{City, Config, Dashboard, TopBarModule, Widget},
     credentials::SavedCredentials,
     keymap::{self, Dir},
     scenes::Kind,
@@ -55,6 +55,7 @@ struct KindChooser {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     Slot(usize),
+    AddSlot,
     WidgetKind,
     Channel(Kind),
     GoToSection(usize),
@@ -99,6 +100,11 @@ enum Field {
     RefreshSolar,
     RefreshSeismology,
     RefreshRadar,
+    CoastalStation,
+    RiverStation,
+    WaveStation,
+    ReleaseRepos,
+    StatusServices,
     ProbeName,
     ProbeUrl,
     ProbeJsonPath,
@@ -127,6 +133,7 @@ enum Prompt {
     Exit,
     Commands,
     Delete,
+    DeleteSlot(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -374,6 +381,22 @@ impl Settings {
         });
     }
     fn replace_slot_kind(&mut self, slot: usize, kind: Kind) {
+        let count = self.config.dashboards[self.dashboard].widgets.len();
+        if slot > count || (slot == count && count == 16) {
+            return;
+        }
+        if slot == count {
+            let widget = Widget::new(kind, &self.config);
+            self.config.set_channel_disabled(kind, false);
+            self.config.dashboards[self.dashboard].widgets.push(widget);
+            self.visible_slots.clear();
+            self.dirty = true;
+            self.error.clear();
+            self.info_note = format!("Added {} to slot {:02}", kind.title(), slot + 1);
+            self.clamp_position();
+            return;
+        }
+
         let was_off = self.config.is_channel_disabled(kind);
         if was_off {
             self.config.set_channel_disabled(kind, false);
@@ -395,7 +418,7 @@ impl Settings {
         self.clamp_position();
     }
     fn prompt_count(&self) -> usize {
-        if self.prompt == Some(Prompt::Delete) {
+        if matches!(self.prompt, Some(Prompt::Delete | Prompt::DeleteSlot(_))) {
             2
         } else {
             3
@@ -413,6 +436,10 @@ impl Settings {
                 action => action,
             },
             (Some(Prompt::Commands), 1) => SettingsAction::Commands,
+            (Some(Prompt::DeleteSlot(slot)), 0) => {
+                self.delete_widget_slot(slot);
+                SettingsAction::None
+            }
             (Some(Prompt::Delete), 0) => {
                 self.delete_dashboard();
                 SettingsAction::None
@@ -571,6 +598,7 @@ impl Settings {
                 self.info_note.clear();
             }
             KeyCode::Enter | KeyCode::Char('e' | 'E' | ' ') => self.activate(),
+            KeyCode::Delete if self.section() == Section::Slots => self.prompt_delete_widget_slot(),
             KeyCode::Char('r' | 'R') => self.activate_replace_shortcut(),
             _ => match keymap::nav_dir(key) {
                 Some(Dir::Left) => {
@@ -625,6 +653,34 @@ impl Settings {
             _ => {}
         }
     }
+    fn prompt_delete_widget_slot(&mut self) {
+        if self.section() != Section::Slots
+            || self.field >= self.config.dashboards[self.dashboard].widgets.len()
+        {
+            return;
+        }
+        if self.config.dashboards[self.dashboard].widgets.len() == 1 {
+            self.error = "A dashboard must keep at least one widget".into();
+            return;
+        }
+        self.prompt = Some(Prompt::DeleteSlot(self.field));
+        self.prompt_choice = 1;
+    }
+
+    fn delete_widget_slot(&mut self, slot: usize) {
+        let widgets = &mut self.config.dashboards[self.dashboard].widgets;
+        if widgets.len() <= 1 || slot >= widgets.len() {
+            return;
+        }
+        let removed = widgets.remove(slot);
+        self.visible_slots.clear();
+        self.field = self.field.min(widgets.len().saturating_sub(1));
+        self.dirty = true;
+        self.error.clear();
+        self.info_note = format!("Removed {} (save to apply)", removed.label());
+        self.clamp_position();
+    }
+
     fn move_slot(&mut self, delta: isize) {
         let widgets = &mut self.config.dashboards[self.dashboard].widgets;
         if widgets.len() <= 1 || self.field >= widgets.len() {
@@ -854,6 +910,9 @@ impl Settings {
                 self.field = 0;
             }
             Field::Slot(slot) => self.open_chooser(slot),
+            Field::AddSlot => {
+                self.open_chooser(self.config.dashboards[self.dashboard].widgets.len())
+            }
             Field::WidgetKind => {
                 if let Section::Widget(slot) = self.section() {
                     self.open_chooser(slot);
@@ -1241,6 +1300,20 @@ impl Settings {
             Symbols => self.widget_mut().symbols = split_items(value),
             Cities => self.widget_mut().cities = parse_cities(value)?,
             Satellites => self.widget_mut().satellites = split_items(value),
+            CoastalStation => self.widget_mut().coastal_station = nonempty(value),
+            RiverStation => self.widget_mut().river_station = nonempty(value),
+            WaveStation => self.widget_mut().wave_station = nonempty(value),
+            StatusServices => {
+                self.widget_mut().status_services = split_items(value);
+            }
+            ReleaseRepos => {
+                self.widget_mut().release_repos = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+            }
             _ => self.apply_refresh_text(field, value)?,
         }
         Ok(())
@@ -1376,6 +1449,9 @@ impl Settings {
                 self.config.ascii,
             );
             add(Field::Slot(i), &label, value);
+        }
+        if widgets.len() < 16 {
+            add(Field::AddSlot, "Add widget", "Open picker".into());
         }
     }
     fn effective_visible_slots(&self) -> Vec<usize> {
@@ -1641,6 +1717,19 @@ impl Settings {
                 );
                 add(Field::Info, "Scope", "This Weather widget only".into());
             }
+            Kind::AirQuality => {
+                add(
+                    Field::Cities,
+                    "Cities (first three)",
+                    cities_preview(&w.cities, self.config.ascii),
+                );
+                add(
+                    Field::RefreshWeather,
+                    "Refresh seconds",
+                    w.refresh.weather.to_string(),
+                );
+                add(Field::Info, "Source", "Open-Meteo / CAMS model".into());
+            }
             Kind::Satellites => {
                 add(
                     Field::Cities,
@@ -1705,6 +1794,44 @@ impl Settings {
                 Field::RefreshSolar,
                 "Refresh seconds",
                 w.refresh.solar.to_string(),
+            ),
+            Kind::Coastal => add(
+                Field::CoastalStation,
+                "NOAA tide station ID",
+                w.coastal_station
+                    .as_deref()
+                    .unwrap_or(crate::config::COASTAL_DEFAULT_STATION)
+                    .into(),
+            ),
+            Kind::RiverGauge => add(
+                Field::RiverStation,
+                "USGS gauge station ID",
+                w.river_station
+                    .as_deref()
+                    .unwrap_or(crate::config::RIVER_DEFAULT_STATION)
+                    .into(),
+            ),
+            Kind::WaveWatch => add(
+                Field::WaveStation,
+                "NOAA buoy ID",
+                w.wave_station
+                    .as_deref()
+                    .unwrap_or(crate::config::WAVE_DEFAULT_STATION)
+                    .into(),
+            ),
+            Kind::StatusDeck => add(
+                Field::StatusServices,
+                "Service names (CSV)",
+                crate::config::status_targets(&w.status_services)
+                    .iter()
+                    .map(|id| id.key())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            Kind::ReleaseRadar => add(
+                Field::ReleaseRepos,
+                "GitHub, npm: or pypi: (CSV)",
+                crate::config::release_repositories(&w.release_repos).join(", "),
             ),
             Kind::Probe => self.probe_rows(w, add),
             _ => {}
@@ -1851,7 +1978,7 @@ impl Settings {
     fn footer_hints(&self) -> (&'static str, &'static str) {
         if self.chooser.is_some() {
             return (
-                " ↑/↓ Select widget   Type to filter   Enter Replace",
+                " ↑/↓ Select widget   Type to filter   Enter Apply",
                 " Esc Cancel chooser",
             );
         }
@@ -1869,7 +1996,7 @@ impl Settings {
         }
         match self.section() {
             Section::Slots => (
-                " ↑/↓ or W/S Slot   Enter/R Replace widget   Shift+↑/↓ Reorder",
+                " ↑/↓ Slot   Enter Add/Replace   Del Remove   Shift+↑/↓ Reorder",
                 " ←/A/Esc Sections   [/] Dashboard   Ctrl+S Save   Tab Commands",
             ),
             Section::TopBar => (
@@ -2072,7 +2199,12 @@ impl Settings {
             return;
         }
         let tag = format!("SLOT {:02}", chooser.slot + 1);
-        let inner = theme::dialog(frame, area, (78, 24), "REPLACE WIDGET", &tag);
+        let title = if chooser.slot == self.config.dashboards[self.dashboard].widgets.len() {
+            "ADD WIDGET"
+        } else {
+            "REPLACE WIDGET"
+        };
+        let inner = theme::dialog(frame, area, (78, 24), title, &tag);
         let inner = theme::inset(inner, 1, 0);
         if inner.height < 4 {
             return;
@@ -2130,6 +2262,7 @@ impl Settings {
                 ("Unsaved changes", ["Save", "Discard", "Continue editing"])
             }
             Prompt::Delete => ("Delete dashboard?", ["Delete", "Cancel", ""]),
+            Prompt::DeleteSlot(_) => ("Remove widget from this desk?", ["Remove", "Cancel", ""]),
         };
         let rect = theme::dialog(frame, area, (52, 7), title, "");
         for (i, choice) in choices.iter().enumerate() {
@@ -2437,12 +2570,17 @@ mod tests {
         s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Right));
         assert_eq!(s.section(), Section::Channels);
-        assert_eq!(s.rows().len(), 31);
+        assert_eq!(s.rows().len(), crate::scenes::PANELS.len());
         for i in 0..s.rows().len() {
             s.field = i;
             s.key(key(KeyCode::Enter));
         }
-        assert_eq!(s.config.disabled_channels.len(), 30);
+        assert_eq!(
+            s.config.disabled_channels.len(),
+            crate::scenes::PANELS.len() - 1
+        );
+        s.field = s.rows().iter().position(|r| r.value == "[ON]").unwrap();
+        s.key(key(KeyCode::Enter));
         assert!(s.error.contains("at least one"));
         s.field = 0;
         assert_eq!(s.rows()[0].value, "[OFF]");
@@ -2667,6 +2805,50 @@ mod tests {
         assert!(s.is_dirty());
         assert_eq!(s.candidate().unwrap().0.rotation.seconds, 20);
     }
+    #[test]
+    fn river_widget_keeps_leading_zeros_in_gauge_id() {
+        let mut s = settings(Some(4));
+        s.config.dashboards[0].widgets[4].kind = Kind::RiverGauge;
+        assert!(
+            s.rows()
+                .iter()
+                .any(|r| r.field == Field::RiverStation && r.value == "01646500")
+        );
+        s.set_text(Field::RiverStation, "01491000").unwrap();
+        assert!(s.set_text(Field::RiverStation, "0149&000").is_err());
+        assert_eq!(s.widget().river_station.as_deref(), Some("01491000"));
+    }
+
+    #[test]
+    fn wave_station_accepts_a_five_digit_buoy_only() {
+        let mut s = settings(Some(4));
+        s.config.dashboards[0].widgets[4].kind = Kind::WaveWatch;
+        assert!(
+            s.rows()
+                .iter()
+                .any(|row| row.field == Field::WaveStation && row.value == "46026")
+        );
+        s.set_text(Field::WaveStation, "44013").unwrap();
+        assert!(s.set_text(Field::WaveStation, "440/3").is_err());
+        assert_eq!(s.widget().wave_station.as_deref(), Some("44013"));
+    }
+
+    #[test]
+    fn coastal_widget_station_accepts_only_noaa_ids() {
+        let mut s = settings(Some(4));
+        s.config.dashboards[0].widgets[4].kind = Kind::Coastal;
+        assert!(
+            s.rows()
+                .iter()
+                .any(|r| r.field == Field::CoastalStation && r.value == "9414290")
+        );
+        s.set_text(Field::CoastalStation, "8518750").unwrap();
+        assert!(s.set_text(Field::CoastalStation, "8518&50").is_err());
+        assert_eq!(s.widget().coastal_station.as_deref(), Some("8518750"));
+        s.set_text(Field::CoastalStation, "").unwrap();
+        assert_eq!(s.widget().coastal_station, None);
+    }
+
     #[test]
     fn probe_widget_exposes_and_edits_probe_spec() {
         let mut s = settings(Some(4));
@@ -3176,6 +3358,44 @@ mod tests {
         s.key(KeyEvent::new(KeyCode::Char('S'), KeyModifiers::SHIFT));
         assert_eq!(s.field, 1);
         assert_eq!(s.config.dashboards[0].widgets[0].id, slot1_id);
+    }
+
+    #[test]
+    fn add_and_remove_slots_stays_staged_and_preserves_survivors() {
+        let mut config = Config::default();
+        config.ensure_dashboards();
+        config.dashboards[0].widgets.truncate(1);
+        let survivor = config.dashboards[0].widgets[0].id.clone();
+        let mut s =
+            Settings::new_with_visible(&config, &SavedCredentials::default(), 0, None, vec![0]);
+        s.key(key(KeyCode::Right));
+        s.key(key(KeyCode::Delete));
+        assert!(s.prompt.is_none());
+        assert!(s.error.contains("at least one"));
+        s.key(key(KeyCode::Down));
+        assert_eq!(s.rows()[s.field].field, Field::AddSlot);
+        s.key(key(KeyCode::Enter));
+        assert!(s.chooser.is_some());
+        s.key(key(KeyCode::Esc));
+        assert!(!s.is_dirty());
+        s.key(key(KeyCode::Enter));
+        s.paste("yield curve");
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.config.dashboards[0].widgets.len(), 2);
+        assert_eq!(s.config.dashboards[0].widgets[1].kind, Kind::YieldCurve);
+        assert_ne!(s.config.dashboards[0].widgets[1].id, survivor);
+        assert!(s.is_dirty());
+        assert_eq!(config.dashboards[0].widgets.len(), 1);
+        s.key(key(KeyCode::Delete));
+        assert_eq!(s.prompt, Some(Prompt::DeleteSlot(1)));
+        s.key(key(KeyCode::Enter)); // Cancel is the default.
+        assert_eq!(s.config.dashboards[0].widgets.len(), 2);
+        s.key(key(KeyCode::Delete));
+        s.key(key(KeyCode::Left));
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.config.dashboards[0].widgets.len(), 1);
+        assert_eq!(s.config.dashboards[0].widgets[0].id, survivor);
+        assert!(s.candidate().is_ok());
     }
 
     #[test]

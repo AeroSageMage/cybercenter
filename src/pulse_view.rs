@@ -153,11 +153,10 @@ fn draw_wide_gauge(buf: &mut Buffer, r: Rect, label: &str, value: f32, color: Co
 }
 
 fn draw_severity_strip(buf: &mut Buffer, r: Rect, signals: &SignalBus) {
-    let events = signals.pulses.recent(64);
     let mut crit = 0usize;
     let mut warn = 0usize;
     let mut info = 0usize;
-    for ev in &events {
+    for ev in signals.pulses.iter_recent(64) {
         match ev.severity {
             Severity::Crit => crit += 1,
             Severity::Warn => warn += 1,
@@ -288,8 +287,7 @@ fn draw_events(buf: &mut Buffer, area: Rect, signals: &SignalBus, clock: u64, as
     if area.is_empty() {
         return;
     }
-    let events = signals.pulses.recent(area.height as usize);
-    if events.is_empty() {
+    if signals.pulses.is_empty() {
         write(
             buf,
             area,
@@ -298,32 +296,36 @@ fn draw_events(buf: &mut Buffer, area: Rect, signals: &SignalBus, clock: u64, as
         );
         return;
     }
-    for (i, ev) in events.iter().enumerate() {
+    for (i, ev) in signals.pulses.iter_recent(area.height as usize).enumerate() {
         draw_event_row(buf, row(area, i as u16), ev, clock, ascii);
     }
 }
 
 fn draw_event_row(buf: &mut Buffer, r: Rect, ev: &PulseEvent, clock: u64, ascii: bool) {
     let sev_color = severity_color(ev.severity);
-    let age = format_age(clock.saturating_sub(ev.clock));
-    let prefix = format!("{:<4} {:<6} ", ev.severity.tag(), ev.source.tag());
-    let age_w = if r.width >= 36 {
-        age.len() as u16 + 1
-    } else {
-        0
-    };
+    let age = (r.width >= 36).then(|| format_age(clock.saturating_sub(ev.clock)));
+    let age_w = age.as_ref().map_or(0, |value| value.len() as u16 + 1);
     let text_area = Rect {
         width: r.width.saturating_sub(age_w),
         ..r
     };
-    let line = format!("{prefix}{}", ev.summary());
+    let line = format!(
+        "{:<4} {:<6} {}",
+        ev.severity.tag(),
+        ev.source.tag(),
+        ev.summary()
+    );
     if ascii {
-        write(buf, text_area, &line.replace('·', "-"), fg(TEXT));
+        if line.contains('·') {
+            write(buf, text_area, &line.replace('·', "-"), fg(TEXT));
+        } else {
+            write(buf, text_area, &line, fg(TEXT));
+        }
     } else {
         theme::ellipsize(buf, text_area, &line, fg(TEXT));
     }
     write(buf, text_area, ev.severity.tag(), bold(sev_color));
-    if age_w > 0 {
+    if let Some(age) = age {
         theme::right(buf, r, &age, fg(MUTED));
     }
 }
@@ -349,6 +351,90 @@ fn format_age(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn previous_row(buf: &mut Buffer, r: Rect, event: &PulseEvent, clock: u64, ascii: bool) {
+        let age = format_age(clock.saturating_sub(event.clock));
+        let prefix = format!("{:<4} {:<6} ", event.severity.tag(), event.source.tag());
+        let age_w = if r.width >= 36 {
+            age.len() as u16 + 1
+        } else {
+            0
+        };
+        let text_area = Rect {
+            width: r.width.saturating_sub(age_w),
+            ..r
+        };
+        let line = format!("{prefix}{}", event.summary());
+        if ascii {
+            write(buf, text_area, &line.replace('·', "-"), fg(TEXT));
+        } else {
+            theme::ellipsize(buf, text_area, &line, fg(TEXT));
+        }
+        write(
+            buf,
+            text_area,
+            event.severity.tag(),
+            bold(severity_color(event.severity)),
+        );
+        if age_w > 0 {
+            theme::right(buf, r, &age, fg(MUTED));
+        }
+    }
+
+    #[test]
+    fn recorded_event_rows_match_before_and_after_the_allocation_change() {
+        use crate::signals::PulseSource;
+        for message in [
+            "Docker reports operational",
+            "Host · disk and memory observations",
+        ] {
+            let event = PulseEvent::new(100, Severity::Warn, PulseSource::Status, None, message);
+            for width in [11, 35, 36, 80] {
+                for ascii in [false, true] {
+                    for clock in [102, 400, 7_400] {
+                        let area = Rect::new(2, 3, width, 1);
+                        let mut prior = Buffer::empty(area);
+                        let mut current = Buffer::empty(area);
+                        previous_row(&mut prior, area, &event, clock, ascii);
+                        draw_event_row(&mut current, area, &event, clock, ascii);
+                        assert_eq!(current, prior, "{width} {ascii} {clock}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "offline event console microbenchmark"]
+    fn compare_event_console_allocations() {
+        use crate::signals::PulseSource;
+        use std::{hint::black_box, time::Instant};
+        let mut bus = SignalBus::default();
+        for n in 0..64 {
+            bus.pulses.push(PulseEvent::new(
+                n,
+                Severity::Info,
+                PulseSource::Status,
+                None,
+                "Docker reports operational (was degraded)",
+            ));
+        }
+        let area = Rect::new(0, 0, 75, 20);
+        let mut buf = Buffer::empty(area);
+        for old in [true, false, false, true] {
+            let time = Instant::now();
+            for _ in 0..800 {
+                if old {
+                    for (y, event) in bus.pulses.recent(area.height as usize).iter().enumerate() {
+                        previous_row(black_box(&mut buf), row(area, y as u16), event, 80, true);
+                    }
+                } else {
+                    draw_events(black_box(&mut buf), area, &bus, 80, true);
+                }
+            }
+            println!("old={old}, {} ns/console", time.elapsed().as_nanos() / 800);
+        }
+    }
 
     #[test]
     fn pulse_view_handles_tiny_fullscreen_and_ascii_areas() {

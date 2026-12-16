@@ -3,7 +3,7 @@
 //! volumetric HDR Solar disc with arched magnetic coronal loops.
 //! Tier 2 (Unicode): lossless `▀` half-block spheres (zero fuzzy 2x2 blocks).
 use super::{
-    braille,
+    Signature, braille,
     cache::{self, BackdropKey},
     color_rgb,
     fb::{PixelFb, bayer4, blend_block_rows},
@@ -130,6 +130,27 @@ fn point_in_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
     inside
 }
 
+const GLOBE_GPU_CONTACT_LIMIT: usize = 180;
+const GLOBE_CONTACT_FEEDS: [&str; 3] = ["satellites", "flights", "threats"];
+
+fn globe_contact_key(state: &SceneState) -> u64 {
+    let mut sig = Signature::new();
+    for feed in GLOBE_CONTACT_FEEDS {
+        let points = state
+            .snapshots
+            .get(feed)
+            .map_or(&[][..], |snap| &snap.points);
+        let displayed = &points[..points.len().min(GLOBE_GPU_CONTACT_LIMIT)];
+        // Delimit sources: identical coordinates in another feed use different ink.
+        sig.push(displayed.len() as u64);
+        for point in displayed {
+            sig.push(point.lat.to_bits());
+            sig.push(point.lon.to_bits());
+        }
+    }
+    sig.finish()
+}
+
 /// Holographic planetary globe for `Kind::Globe` (native HiDPI vector globe or lossless `▀` fallback).
 pub fn render_globe(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     if rect.is_empty() {
@@ -138,15 +159,18 @@ pub fn render_globe(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     let phase_deg = (((state.tick / 3 + state.rotation * 120) % 2400) as f64 * 360.0 / 2400.0)
         .rem_euclid(360.0);
     let sweep_rad = ((state.tick % 120) as f64 * TAU) / 120.0;
-    let sig = sig_hash(&[
-        201,
-        state.tick,
-        state.rotation,
-        palette_hash(theme::pal()) as u64,
-    ]);
-    let gpu_drawn = kitty::render_panel_raw(rect, sig, |fb| {
-        render_globe_gpu(fb, state, phase_deg, sweep_rad);
-    });
+    let gpu_drawn = kitty::is_active() && {
+        let sig = sig_hash(&[
+            201,
+            state.tick,
+            state.rotation,
+            globe_contact_key(state),
+            palette_hash(theme::pal()) as u64,
+        ]);
+        kitty::render_panel_raw(rect, sig, |fb| {
+            render_globe_gpu(fb, state, phase_deg, sweep_rad);
+        })
+    };
     if gpu_drawn {
         super::register_rect(rect);
     } else {
@@ -467,11 +491,11 @@ fn draw_globe_contacts_gpu(
         ))
     };
     let alert = color_rgb(pal.alert);
-    for &(key, rgb) in &[
-        ("satellites", color_rgb(pal.secondary)),
-        ("flights", color_rgb(pal.warn)),
-        ("threats", alert),
-    ] {
+    for (key, rgb) in
+        GLOBE_CONTACT_FEEDS
+            .into_iter()
+            .zip([color_rgb(pal.secondary), color_rgb(pal.warn), alert])
+    {
         let Some(snap) = state.snapshots.get(key) else {
             continue;
         };
@@ -492,7 +516,7 @@ fn draw_globe_contacts_gpu(
             }
         }
         let white = color_rgb(pal.text);
-        for (i, pt) in snap.points.iter().take(180).enumerate() {
+        for (i, pt) in snap.points.iter().take(GLOBE_GPU_CONTACT_LIMIT).enumerate() {
             if let Some((x, y)) = proj(pt.lat, pt.lon) {
                 let pulse = (state.tick / 3 + i as u64 * 7) % 30;
                 let rad = if pulse < 6 { 3 } else { 2 };
@@ -613,7 +637,7 @@ fn draw_globe_legend(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     }
     let total: usize = ["satellites", "flights", "threats"]
         .iter()
-        .map(|k| state.snapshots.get(*k).map_or(0, |s| s.points.len()))
+        .map(|k| state.snapshots.get(k).map_or(0, |s| s.points.len()))
         .sum();
     let sym = if state.ascii {
         ("*", "o")

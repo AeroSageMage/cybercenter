@@ -120,17 +120,31 @@ impl SeismicCtrl {
     }
 
     pub fn resolved_index(self, events: &[&SeismicEvent], tick: u64) -> usize {
-        let len = events.len();
+        self.resolve(
+            events.len(),
+            |i| events[i],
+            |id| events.iter().position(|ev| event_identity(ev) == Some(id)),
+            tick,
+        )
+    }
+
+    fn resolve<'a>(
+        self,
+        len: usize,
+        at: impl FnOnce(usize) -> &'a SeismicEvent,
+        find: impl FnOnce(u64) -> Option<usize>,
+        tick: u64,
+    ) -> usize {
         if len == 0 {
             return 0;
         }
         if self.locked {
             let cur = self.cursor % len;
             if let Some(id) = self.pinned_id {
-                if event_identity(events[cur]) == Some(id) {
+                if event_identity(at(cur)) == Some(id) {
                     return cur;
                 }
-                if let Some(found) = events.iter().position(|ev| event_identity(ev) == Some(id)) {
+                if let Some(found) = find(id) {
                     return found;
                 }
             }
@@ -167,8 +181,8 @@ pub fn tour_pill_rect(
     if area.height < 16 || area.width < 56 {
         return Rect::default();
     }
-    let filtered = filter_events(report, ctrl.view);
-    let (active, _) = select_target(&filtered, ctrl, tick);
+    let filtered = EventView::new(report, ctrl.view);
+    let (active, _) = select_target(filtered, ctrl, tick);
     hud::sub_header_tour_rect(row(area, 1), ctrl, active, ctrl.zoom_factor(), ascii)
 }
 
@@ -183,11 +197,11 @@ pub fn pick_event_at(
         return None;
     }
     let ctrl = state.seismic_ctrl;
-    let filtered = filter_events(report, ctrl.view);
+    let filtered = EventView::new(report, ctrl.view);
     if filtered.is_empty() {
         return None;
     }
-    let (active, prev_ev) = select_target(&filtered, ctrl, state.tick);
+    let (active, prev_ev) = select_target(filtered, ctrl, state.tick);
     let cam = compute_camera(active, prev_ev, ctrl, state);
     let show_sub = area.height >= 16 && area.width >= 56;
     let top_y = area.y + 1 + u16::from(show_sub);
@@ -253,8 +267,8 @@ pub fn render(buf: &mut Buffer, rect: Rect, report: Option<&SeismicReport>, stat
     if rect.height < 3 || rect.width < 10 {
         return;
     }
-    let filtered = filter_events(report, ctrl.view);
-    let (active, prev_ev) = select_target(&filtered, ctrl, state.tick);
+    let filtered = EventView::new(report, ctrl.view);
+    let (active, prev_ev) = select_target(filtered, ctrl, state.tick);
     let cam = compute_camera(active, prev_ev, ctrl, state);
     let show_sub = rect.height >= 16 && rect.width >= 56;
     if show_sub {
@@ -277,50 +291,126 @@ pub fn render(buf: &mut Buffer, rect: Rect, report: Option<&SeismicReport>, stat
     let pane = SeismicPane::new(raw_map, active, cam, ctrl, state);
     let ctx = RenderCtx {
         view: ctrl.view,
-        events: &filtered,
+        events: filtered,
         active,
         cam,
         tick: state.tick,
     };
-    pane.render(buf, state, &ctx);
+    pane.render(buf, state, &ctx, empty_status(report, ctrl.view));
+}
+
+/// Borrow the full or category-grouped portion of a seismic report. Older
+/// snapshots or synthetic fixtures can be interleaved; those preserve input
+/// order through a filtered iterator rather than an allocated index list.
+#[derive(Clone, Copy)]
+pub(super) struct EventView<'a> {
+    span: &'a [SeismicEvent],
+    filter: SeismicView,
+    len: usize,
+}
+
+impl<'a> EventView<'a> {
+    fn new(report: Option<&'a SeismicReport>, view: SeismicView) -> Self {
+        let events = report.map_or(&[][..], |r| r.events.as_slice());
+        if view == SeismicView::All {
+            return Self::all(events);
+        }
+        let matches = |ev: &SeismicEvent| view.matches_kind(ev.kind);
+        let Some(first) = events.iter().position(matches) else {
+            return Self::all(&[]);
+        };
+        let last = events.iter().rposition(matches).unwrap_or(first);
+        let span = &events[first..=last];
+        let len = span.iter().filter(|ev| matches(ev)).count();
+        if len == span.len() {
+            Self::all(span)
+        } else {
+            Self {
+                span,
+                filter: view,
+                len,
+            }
+        }
+    }
+
+    fn all(span: &'a [SeismicEvent]) -> Self {
+        Self {
+            span,
+            filter: SeismicView::All,
+            len: span.len(),
+        }
+    }
+
+    fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    fn at(self, index: usize) -> &'a SeismicEvent {
+        if self.filter == SeismicView::All {
+            &self.span[index]
+        } else {
+            self.iter().nth(index).expect("validated event index")
+        }
+    }
+
+    pub(super) fn iter(self) -> impl Iterator<Item = &'a SeismicEvent> {
+        let (direct, mixed) = if self.filter == SeismicView::All {
+            (self.span, &[][..])
+        } else {
+            (&[][..], self.span)
+        };
+        direct.iter().chain(
+            mixed
+                .iter()
+                .filter(move |ev| self.filter.matches_kind(ev.kind)),
+        )
+    }
 }
 
 pub fn filtered_events(report: Option<&SeismicReport>, view: SeismicView) -> Vec<&SeismicEvent> {
-    filter_events(report, view)
+    EventView::new(report, view).iter().collect()
 }
 
-fn filter_events(report: Option<&SeismicReport>, view: SeismicView) -> Vec<&SeismicEvent> {
-    let Some(rep) = report else {
-        return Vec::new();
+fn empty_status(report: Option<&SeismicReport>, view: SeismicView) -> &'static str {
+    let Some(report) = report else {
+        return "NO SOURCE SNAPSHOT";
     };
-    let mut out: Vec<&SeismicEvent> = rep
-        .events
-        .iter()
-        .filter(|ev| view.matches_kind(ev.kind))
-        .collect();
-    if out.is_empty() && !rep.events.is_empty() {
-        out.extend(rep.events.iter());
+    if let Some(c) = report.coverage {
+        match view {
+            SeismicView::Quakes | SeismicView::Plates if !c.quake_week && !c.quake_day => {
+                return "QUAKE FEEDS UNAVAILABLE";
+            }
+            SeismicView::Volcanoes if !c.eonet && !c.hans && !c.gdacs => {
+                return "VOLCANO FEEDS UNAVAILABLE";
+            }
+            _ => {}
+        }
     }
-    out
+    "NO MATCHES IN SNAPSHOT"
 }
 
 fn select_target<'a>(
-    events: &[&'a SeismicEvent],
+    events: EventView<'a>,
     ctrl: SeismicCtrl,
     tick: u64,
 ) -> (Option<&'a SeismicEvent>, Option<&'a SeismicEvent>) {
-    let len = events.len();
+    let len = events.len;
     if len == 0 {
         return (None, None);
     }
     if ctrl.locked {
-        let cur = events[ctrl.resolved_index(events, tick)];
+        let cur = events.at(ctrl.resolve(
+            len,
+            |i| events.at(i),
+            |id| events.iter().position(|ev| event_identity(ev) == Some(id)),
+            tick,
+        ));
         return (Some(cur), Some(cur));
     }
     let slot = (tick / TOUR_DWELL) as usize;
     let cur_idx = (slot + ctrl.cursor) % len;
     let prev_idx = (slot.saturating_add(len - 1) + ctrl.cursor) % len;
-    (Some(events[cur_idx]), Some(events[prev_idx]))
+    (Some(events.at(cur_idx)), Some(events.at(prev_idx)))
 }
 
 fn wrap_lon(deg: f64) -> f64 {
@@ -394,7 +484,7 @@ impl<'a> SeismicPane<'a> {
         state: &SceneState,
     ) -> Self {
         let mut map = raw_map;
-        let dock = pip::compute_right_dock(map, true);
+        let dock = active.and_then(|_| pip::compute_right_dock(map, true));
         if dock.is_none() && map.height > 2 {
             map.height -= 1;
         }
@@ -430,7 +520,13 @@ impl<'a> SeismicPane<'a> {
         }
     }
 
-    fn render(&self, buf: &mut Buffer, state: &SceneState, ctx: &RenderCtx<'_>) {
+    fn render(
+        &self,
+        buf: &mut Buffer,
+        state: &SceneState,
+        ctx: &RenderCtx<'_>,
+        empty: &'static str,
+    ) {
         let drawn = kitty::render_panel_raw(self.map, self.signature, |fb| {
             let (_, _, safe_w, _) = pip::cell_rect_px(fb, self.map, self.safe);
             let tip = globe::render_gpu(fb, safe_w.max(16), ctx);
@@ -451,6 +547,7 @@ impl<'a> SeismicPane<'a> {
             self.map,
             self.dock,
             self.active,
+            empty,
             self.ctrl,
             self.effect,
             self.progress,
@@ -690,6 +787,7 @@ mod tests {
             },
         ];
         SeismicReport {
+            coverage: None,
             quake_count: 2,
             volcano_count: 2,
             submarine_count: 2,
@@ -792,6 +890,98 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_event_views_preserve_order_and_tour_selection() {
+        let grouped = sample_report();
+        let mut mixed = grouped.clone();
+        mixed.events.swap(1, 4);
+        for report in [&grouped, &mixed] {
+            let all = EventView::new(Some(report), SeismicView::All);
+            assert_eq!(all.span.as_ptr(), report.events.as_ptr());
+            for view in SeismicView::ALL {
+                let events = EventView::new(Some(report), view);
+                let expected: Vec<_> = report
+                    .events
+                    .iter()
+                    .filter(|ev| view.matches_kind(ev.kind))
+                    .collect();
+                assert_eq!(events.len, expected.len());
+                for (i, (actual, baseline)) in events.iter().zip(&expected).enumerate() {
+                    assert!(std::ptr::eq(actual, *baseline));
+                    assert!(std::ptr::eq(events.at(i), *baseline));
+                }
+                if expected.is_empty() {
+                    continue;
+                }
+                for locked in [false, true] {
+                    let ctrl = SeismicCtrl {
+                        view,
+                        locked,
+                        pinned_id: event_identity(expected[expected.len() - 1]),
+                        ..Default::default()
+                    };
+                    let tick = 2 * TOUR_DWELL;
+                    let (active, _) = select_target(events, ctrl, tick);
+                    assert!(std::ptr::eq(
+                        active.unwrap(),
+                        expected[ctrl.resolved_index(&expected, tick)]
+                    ));
+                }
+            }
+        }
+        assert_eq!(
+            EventView::new(Some(&grouped), SeismicView::Quakes).filter,
+            SeismicView::All
+        );
+        assert_eq!(
+            EventView::new(Some(&mixed), SeismicView::Quakes).filter,
+            SeismicView::Quakes
+        );
+    }
+
+    #[test]
+    fn quakes_view_does_not_tour_unrelated_events_when_empty() {
+        let snaps = BTreeMap::new();
+        for (received, banner) in [
+            (true, "NO MATCHES IN SNAPSHOT"),
+            (false, "QUAKE FEEDS UNAVAILABLE"),
+        ] {
+            let ctrl = SeismicCtrl {
+                view: SeismicView::Quakes,
+                ..Default::default()
+            };
+            let report = SeismicReport {
+                coverage: Some(crate::model::SeismicCoverage {
+                    quake_week: received,
+                    hans: true,
+                    ..Default::default()
+                }),
+                events: vec![SeismicEvent {
+                    kind: SeismicKind::Volcano,
+                    name: "UNRELATED VOLCANO".into(),
+                    ..Default::default()
+                }],
+                volcano_count: 1,
+                ..Default::default()
+            };
+            assert!(filtered_events(Some(&report), ctrl.view).is_empty());
+            assert_eq!(filtered_events(Some(&report), SeismicView::All).len(), 1);
+            for (w, h) in [(42, 16), (80, 24), (120, 36)] {
+                crate::holo::kitty::suppress_frame();
+                let area = Rect::new(0, 0, w, h);
+                let mut buf = Buffer::empty(area);
+                let state = make_state(ctrl, 90, true, false, &snaps);
+                render(&mut buf, area, Some(&report), &state);
+                let text: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+                assert!(text.contains(banner), "missing {banner} at {w}×{h}");
+                assert!(!text.contains("UNRELATED VOLCANO"));
+                assert!(!text.contains("[TOUR]"));
+                assert!(tour_pill_rect(area, Some(&report), ctrl, 90, true).is_empty());
+                assert!(pick_event_at(w / 2, h / 2, area, Some(&report), &state).is_none());
+            }
+        }
+    }
+
+    #[test]
     fn all_four_pip_gpu_visualizers_and_all_five_themes_render_cleanly() {
         let rep = sample_report();
         let mut fb = PixelFb::default();
@@ -818,12 +1008,12 @@ mod tests {
             zoom_step: 0,
         };
         let state = make_state(ctrl, 120, false, false, &snaps);
-        let filtered = filter_events(Some(&rep), ctrl.view);
-        let (active, prev) = select_target(&filtered, ctrl, state.tick);
+        let filtered = EventView::new(Some(&rep), ctrl.view);
+        let (active, prev) = select_target(filtered, ctrl, state.tick);
         let cam = compute_camera(active, prev, ctrl, &state);
         let ctx = RenderCtx {
             view: ctrl.view,
-            events: &filtered,
+            events: filtered,
             active,
             cam,
             tick: state.tick,
@@ -844,11 +1034,11 @@ mod tests {
         let rep = sample_report();
         let snaps = BTreeMap::new();
         let ctrl = SeismicCtrl::default();
-        let filtered = filter_events(Some(&rep), ctrl.view);
+        let filtered = EventView::new(Some(&rep), ctrl.view);
         let s_before = make_state(ctrl, TOUR_DWELL - 1, false, false, &snaps);
         let s_at = make_state(ctrl, TOUR_DWELL, false, false, &snaps);
-        let (a0, p0) = select_target(&filtered, ctrl, s_before.tick);
-        let (a1, p1) = select_target(&filtered, ctrl, s_at.tick);
+        let (a0, p0) = select_target(filtered, ctrl, s_before.tick);
+        let (a1, p1) = select_target(filtered, ctrl, s_at.tick);
         let c0 = compute_camera(a0, p0, ctrl, &s_before);
         let c1 = compute_camera(a1, p1, ctrl, &s_at);
         assert!(

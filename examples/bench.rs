@@ -3,7 +3,7 @@ use cybercenter::{
     holo::kitty::{GpuCaps, GpuMode, cleanup_on_exit, flush_pending, set_runtime_caps},
     layout::DeskLayout,
     mesh::Mesh,
-    model::Mode,
+    model::{Mode, Point, Snapshot},
     opsec::OpsecMode,
     palette::ThemeId,
     plasma::PlasmaMode,
@@ -25,6 +25,7 @@ struct BenchConfig {
     theme: ThemeId,
     filter: Option<String>,
     frames_override: Option<u64>,
+    target_fps: u64,
 }
 
 struct Sample {
@@ -131,6 +132,25 @@ impl std::io::Write for BenchSink {
     }
 }
 
+fn env_integer(name: &str, max: u64) -> Option<u64> {
+    let raw = std::env::var(name).ok()?;
+    match raw.parse::<u64>() {
+        Ok(value) if (1..=max).contains(&value) => Some(value),
+        _ => {
+            eprintln!("{name} must be an integer from 1 to {max}; using the default");
+            None
+        }
+    }
+}
+
+fn percentile_ns(sorted: &[u64], percentage: usize) -> Option<u64> {
+    if sorted.is_empty() || !(1..=100).contains(&percentage) {
+        return None;
+    }
+    let rank = (sorted.len() * percentage).div_ceil(100);
+    sorted.get(rank - 1).copied()
+}
+
 fn parse_config() -> BenchConfig {
     let mode = match std::env::var("BENCH_MODE").ok().as_deref() {
         Some("shm") => GpuMode::KittyShm,
@@ -156,9 +176,8 @@ fn parse_config() -> BenchConfig {
         .and_then(|k| ThemeId::from_key(&k))
         .unwrap_or(ThemeId::PhosphorMint);
     let filter = std::env::var("BENCH_FILTER").ok().filter(|s| !s.is_empty());
-    let frames_override = std::env::var("BENCH_FRAMES")
-        .ok()
-        .and_then(|s| s.parse().ok());
+    let frames_override = env_integer("BENCH_FRAMES", 100_000);
+    let target_fps = env_integer("BENCH_TARGET_FPS", 1_000).unwrap_or(30);
     BenchConfig {
         mode,
         flush,
@@ -167,6 +186,7 @@ fn parse_config() -> BenchConfig {
         theme,
         filter,
         frames_override,
+        target_fps,
     }
 }
 
@@ -240,11 +260,38 @@ fn peak_rss_kib() -> Option<u64> {
 
 fn bench_state(name: &str, mut state: ViewState, cfg: &BenchConfig, frames: u64) -> Sample {
     let mut term = Terminal::new(TestBackend::new(cfg.width, cfg.height)).unwrap();
-    let empty = BTreeMap::new();
+    let sources = if matches!(
+        name,
+        "flights-live-4000" | "flights-default-4000" | "globe-mixed-4000"
+    ) {
+        let points = (0..4_000)
+            .map(|i| Point {
+                lat: 37.62 + f64::from(i % 67) * 0.024 - 0.8,
+                lon: -122.38 + f64::from(i / 67) * 0.025 - 0.75,
+                label: format!("DEMO{i:04}"),
+                value: f64::from(i % 12_000),
+                orbit: None,
+                aircraft: None,
+            })
+            .collect();
+        let key = format!("{}:flights", state.widget().id);
+        BTreeMap::from([(
+            key.clone(),
+            Snapshot {
+                id: key,
+                source: "Synthetic cached flight fixture".into(),
+                lines: vec!["4,000 synthetic flights".into()],
+                points,
+                ..Snapshot::default()
+            },
+        )])
+    } else {
+        BTreeMap::new()
+    };
     let mut warmup_sink = BenchSink::new(cfg.mode == GpuMode::KittyShm);
     for _ in 0..5 {
         state.tick += 1;
-        term.draw(|f| draw(f, &state, &empty)).unwrap();
+        term.draw(|f| draw(f, &state, &sources)).unwrap();
         if cfg.flush {
             let _ = flush_pending(&mut warmup_sink);
         }
@@ -252,13 +299,15 @@ fn bench_state(name: &str, mut state: ViewState, cfg: &BenchConfig, frames: u64)
     let mut draw_ns = 0u128;
     let mut flush_ns = 0u128;
     let mut sink = BenchSink::new(cfg.mode == GpuMode::KittyShm);
+    let mut frame_times = Vec::with_capacity(frames as usize);
     let cpu0 = cpu_ns();
     let start = Instant::now();
     for _ in 0..frames {
+        let frame_start = Instant::now();
         state.tick += 1;
         term.draw(|f| {
             let t0 = Instant::now();
-            draw(f, &state, &empty);
+            draw(f, &state, &sources);
             draw_ns += t0.elapsed().as_nanos();
         })
         .unwrap();
@@ -267,6 +316,7 @@ fn bench_state(name: &str, mut state: ViewState, cfg: &BenchConfig, frames: u64)
             let _ = flush_pending(&mut sink);
             flush_ns += f0.elapsed().as_nanos();
         }
+        frame_times.push(frame_start.elapsed().as_nanos() as u64);
     }
     let wall_us = start.elapsed().as_secs_f64() * 1e6 / frames as f64;
     let draw_us = draw_ns as f64 / 1e3 / frames as f64;
@@ -280,6 +330,22 @@ fn bench_state(name: &str, mut state: ViewState, cfg: &BenchConfig, frames: u64)
         "{name:<18} wall {wall_us:7.1} us ({:5.0} fps) | draw {draw_us:7.1} us | flush {flush_us:6.1} us | cpu {cpu_us:7.1} us | {:>7} B",
         1e6 / wall_us.max(1.0),
         bytes_per_frame,
+    );
+    let budget_ns = 1_000_000_000 / cfg.target_fps;
+    let over_budget = frame_times
+        .iter()
+        .filter(|&&value| value > budget_ns)
+        .count();
+    frame_times.sort_unstable();
+    let us_at = |pct| percentile_ns(&frame_times, pct).unwrap_or_default() as f64 / 1e3;
+    println!(
+        "  frame tails (us): p50 {:7.1} | p95 {:7.1} | p99 {:7.1} | max {:7.1} | over {:5.1} ms budget ({} fps): {over_budget}/{frames}",
+        us_at(50),
+        us_at(95),
+        us_at(99),
+        us_at(100),
+        budget_ns as f64 / 1e6,
+        cfg.target_fps,
     );
     Sample {
         name: name.to_string(),
@@ -316,6 +382,14 @@ fn build_cases(theme: ThemeId) -> Vec<(String, ViewState)> {
         ("stocks", Kind::Stocks),
         ("weather", Kind::Weather),
         ("solar", Kind::Solar),
+        ("coastal", Kind::Coastal),
+        ("grid-pulse", Kind::GridPulse),
+        ("river-gauge", Kind::RiverGauge),
+        ("air-quality", Kind::AirQuality),
+        ("status-deck", Kind::StatusDeck),
+        ("wave-watch", Kind::WaveWatch),
+        ("yield-curve", Kind::YieldCurve),
+        ("release-radar", Kind::ReleaseRadar),
         ("moon", Kind::Moon),
         ("scope", Kind::Scope),
         ("system", Kind::System),
@@ -342,6 +416,25 @@ fn build_cases(theme: ThemeId) -> Vec<(String, ViewState)> {
     let rid = radar3d.widget().id.clone();
     radar3d.radar_ctrls.entry(rid).or_default().view = RadarView::Global;
     add(&mut out, "radar-3d", radar3d);
+
+    let mut live = make_state(Some(Kind::Flights), theme, DeskLayout::ControlDesk);
+    live.mode = Mode::Live;
+    add(&mut out, "flights-live-4000", live);
+    let mut standard = make_state(Some(Kind::Flights), theme, DeskLayout::ControlDesk);
+    standard.mode = Mode::Default;
+    add(&mut out, "flights-default-4000", standard);
+
+    let mut mixed = make_state(Some(Kind::Globe), theme, DeskLayout::ControlDesk);
+    mixed.mode = Mode::Default;
+    add(&mut out, "globe-mixed-4000", mixed);
+
+    let mut picker = make_state(None, theme, DeskLayout::ControlDesk);
+    picker.mode = Mode::Live;
+    picker.screen = Screen::Picker {
+        query: "river".into(),
+        cursor: 0,
+    };
+    add(&mut out, "picker-river", picker);
 
     let mut seis_all = make_state(Some(Kind::Seismology), theme, DeskLayout::ControlDesk);
     let sid = seis_all.widget().id.clone();
@@ -467,5 +560,20 @@ fn main() {
             "Peak RSS (VmHWM): {:.1} MiB ({rss} KiB)",
             rss as f64 / 1024.0
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_percentiles_use_nearest_rank_for_sparse_samples() {
+        let vals = [1_000, 2_000, 3_000, 99_000];
+        assert_eq!(percentile_ns(&vals, 50), Some(2_000));
+        assert_eq!(percentile_ns(&vals, 95), Some(99_000));
+        assert_eq!(percentile_ns(&vals, 100), Some(99_000));
+        assert_eq!(percentile_ns(&[], 95), None);
+        assert_eq!(percentile_ns(&vals, 0), None);
     }
 }

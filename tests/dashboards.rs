@@ -191,3 +191,53 @@ fn opsec_is_only_a_channel_and_can_be_disabled() {
     restored.set_channel_disabled(kind, false);
     assert!(!restored.is_channel_disabled(kind));
 }
+
+#[test]
+fn research_wall_example_keeps_two_explicit_desks_and_unique_widgets() {
+    use cybercenter::scenes::Kind;
+    let config = Config::load(Some(&std::path::PathBuf::from(
+        "examples/research-wall.toml",
+    )))
+    .unwrap();
+    config.validate().unwrap();
+    assert!(!config.rotation.enabled);
+    assert_eq!(config.dashboards.len(), 2);
+    let bay = &config.dashboards[0];
+    let ops = &config.dashboards[1];
+    assert_eq!(bay.name, "Bay Area Field Desk");
+    assert_eq!(ops.name, "Operations Desk");
+    assert_eq!(bay.widgets.len(), 6);
+    assert_eq!(ops.widgets.len(), 6);
+    assert_eq!(bay.widgets[0].wave_station.as_deref(), Some("46026"));
+    assert_eq!(bay.widgets[1].kind, Kind::ReleaseRadar);
+    assert!(
+        ops.widgets
+            .iter()
+            .any(|widget| widget.kind == Kind::YieldCurve)
+    );
+    let widget_ids: std::collections::BTreeSet<_> = config
+        .dashboards
+        .iter()
+        .flat_map(|dashboard| dashboard.widgets.iter().map(|widget| &widget.id))
+        .collect();
+    assert_eq!(widget_ids.len(), 12);
+}
+
+#[test]
+fn explicit_one_widget_desk_round_trips_without_appending_default_feeds() {
+    let path = path();
+    let mut config = Config::default();
+    config.ensure_dashboards();
+    config.dashboards[0].widgets.truncate(1);
+    let id = config.dashboards[0].widgets[0].id.clone();
+    config.dashboards[0].widgets[0].kind = Kind::ReleaseRadar;
+    config.save(&path).unwrap();
+    let mut restored = Config::load(Some(&path)).unwrap();
+    restored.ensure_dashboards();
+    assert_eq!(restored.dashboards[0].widgets.len(), 1);
+    assert_eq!(restored.dashboards[0].widgets[0].id, id);
+    assert_eq!(restored.dashboards[0].widgets[0].kind, Kind::ReleaseRadar);
+    restored.dashboards[0].widgets.clear();
+    assert!(restored.validate().is_err());
+    std::fs::remove_file(path).unwrap();
+}

@@ -1,7 +1,16 @@
 //! Bounded background acquisition and normalized feed snapshots.
 
+mod air;
+mod coastal;
 mod flights;
+mod grid;
+mod releases;
+mod service_status;
+mod treasury;
+mod wave;
+pub(crate) use grid::PERIOD as GRID_PERIOD;
 mod radar;
+mod river;
 mod satellites;
 mod seismology;
 mod solar;
@@ -13,7 +22,7 @@ pub(crate) use flights::lookup_flight;
 
 use crate::config::{Config, Widget};
 use crate::credentials::Credentials;
-use crate::model::{Mode, Snapshot, now};
+use crate::model::{Mode, Point, Snapshot, now};
 use crate::scenes::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -50,6 +59,67 @@ struct Acquired {
     snapshot: Snapshot,
     satellite_json: Option<String>,
     min_delay: Option<u64>,
+    retry_after: Option<u64>,
+}
+
+impl Acquired {
+    fn respecting_retry_after(mut self, delay: Option<u64>) -> Self {
+        self.retry_after = delay;
+        self
+    }
+}
+
+/// Match an Open-Meteo batch to requested locations without relying on response order.
+fn indexed_locations<T>(
+    rows: Vec<T>,
+    count: usize,
+    index: impl Fn(&T) -> Option<usize>,
+) -> Result<Vec<Option<T>>, FeedError> {
+    let mut locations: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    for row in rows {
+        let slot = index(&row)
+            .and_then(|i| locations.get_mut(i))
+            .filter(|slot| slot.is_none())
+            .ok_or_else(|| FeedError::new("Unexpected Open-Meteo location index"))?;
+        *slot = Some(row);
+    }
+    Ok(locations)
+}
+
+struct FeedPair<L, R> {
+    left: Option<L>,
+    right: Option<R>,
+    retry_after: Option<u64>,
+}
+
+/// Fetch related products at one origin. Do not make the second request after throttling.
+fn fetch_pair<L, R>(
+    left: impl FnOnce() -> Result<L, FeedError>,
+    right: impl FnOnce() -> Result<R, FeedError>,
+) -> Result<FeedPair<L, R>, FeedError> {
+    let left = match left() {
+        Err(err) if err.retry_after.is_some() => return Err(err),
+        result => result,
+    };
+    match (left, right()) {
+        (Ok(left), Ok(right)) => Ok(FeedPair {
+            left: Some(left),
+            right: Some(right),
+            retry_after: None,
+        }),
+        (Ok(left), Err(err)) => Ok(FeedPair {
+            left: Some(left),
+            right: None,
+            retry_after: err.retry_after,
+        }),
+        (Err(_), Ok(right)) => Ok(FeedPair {
+            left: None,
+            right: Some(right),
+            retry_after: None,
+        }),
+        (Err(_), Err(err)) if err.retry_after.is_some() => Err(err),
+        (Err(err), Err(_)) => Err(err),
+    }
 }
 
 #[derive(Debug)]
@@ -71,6 +141,8 @@ impl FeedError {
 struct DiskEntry {
     snapshot: Option<Snapshot>,
     next_request: u64,
+    #[serde(default)]
+    timing: RefreshTiming,
     satellite_json: Option<String>,
     signature: String,
 }
@@ -80,6 +152,13 @@ struct Binding {
     instance: String,
     key: String,
     provider: &'static str,
+    interval: u64,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+struct RefreshTiming {
+    anchor: Option<u64>,
+    not_before: u64,
 }
 
 struct FeedEntry {
@@ -89,15 +168,64 @@ struct FeedEntry {
     signature: String,
     snapshot: Option<Snapshot>,
     next_request: u64,
+    timing: RefreshTiming,
+    interval: u64,
     pending: bool,
     pending_ticket: u64,
     failures: u32,
     satellite_json: Option<String>,
-    satellite_elements: Vec<sgp4::Elements>,
-    satellite_current: Vec<crate::model::Point>,
-    satellite_next: Vec<crate::model::Point>,
-    last_propagation: u64,
+    satellite_orbits: Vec<satellites::PreparedOrbit>,
+    satellite_window: SatelliteWindow,
     touched: u64,
+}
+
+impl FeedEntry {
+    fn recalculate_due(&mut self) {
+        if let Some(anchor) = self.timing.anchor {
+            self.next_request = anchor
+                .saturating_add(self.interval)
+                .max(self.timing.not_before);
+        }
+    }
+
+    fn set_timing(&mut self, anchor: u64, floor: u64) {
+        self.timing = RefreshTiming {
+            anchor: Some(anchor),
+            not_before: floor,
+        };
+        self.recalculate_due();
+    }
+
+    fn clear_timing(&mut self) {
+        self.timing = RefreshTiming::default();
+        self.next_request = 0;
+    }
+}
+
+#[derive(Default)]
+struct SatelliteWindow {
+    second: Option<u64>,
+    current: Vec<Point>,
+    next: Vec<Point>,
+}
+
+impl SatelliteWindow {
+    fn invalidate(&mut self) {
+        self.second = None;
+    }
+
+    fn advance(&mut self, second: u64, mut at: impl FnMut(u64) -> Vec<Point>) {
+        if self.second == Some(second) {
+            return;
+        }
+        if self.second.and_then(|t| t.checked_add(1)) == Some(second) {
+            self.current = std::mem::take(&mut self.next);
+        } else {
+            self.current = at(second);
+        }
+        self.next = at(second.saturating_add(1));
+        self.second = Some(second);
+    }
 }
 
 pub struct FeedManager {
@@ -106,10 +234,13 @@ pub struct FeedManager {
     rx: Option<Receiver<ResultItem>>,
     entries: HashMap<String, FeedEntry>,
     bindings: Vec<Binding>,
+    satellite_keys: Vec<String>,
     credentials: Credentials,
     credential_epoch: Arc<AtomicU64>,
     next_ticket: u64,
     provider_next: HashMap<&'static str, u64>,
+    publish_all: bool,
+    dirty_entries: HashSet<String>,
     cache_dir: Option<PathBuf>,
 }
 
@@ -137,22 +268,35 @@ impl FeedManager {
             rx,
             entries: HashMap::new(),
             bindings: Vec::new(),
+            satellite_keys: Vec::new(),
             credentials: Credentials::default(),
             credential_epoch: Arc::new(AtomicU64::new(0)),
             next_ticket: 0,
             provider_next: HashMap::new(),
+            publish_all: true,
+            dirty_entries: HashSet::new(),
             cache_dir,
         }
     }
 
     /// Configure only widgets on the currently visible dashboard.
     pub fn configure(&mut self, widgets: &[Widget], credentials: &Credentials) {
-        let bindings: Vec<_> = widgets.iter().flat_map(bindings_for).collect();
+        let bindings: Vec<_> = widgets
+            .iter()
+            .flat_map(|w| bindings_for(w, credentials))
+            .collect();
         let changed_credentials = self.credentials != *credentials;
         if self.bindings == bindings && !changed_credentials {
             return;
         }
         self.bindings = bindings;
+        self.satellite_keys.clear();
+        for b in self.bindings.iter().filter(|b| b.provider == "satellites") {
+            if !self.satellite_keys.contains(&b.key) {
+                self.satellite_keys.push(b.key.clone());
+            }
+        }
+        self.publish_all = true;
         if changed_credentials {
             self.change_credentials(credentials);
             self.delete_credential_caches();
@@ -209,26 +353,33 @@ impl FeedManager {
         let snapshot = snapshot.clone();
         let next_request = entry.next_request;
         for (key, entry) in &mut self.entries {
-            if key != source && entry.provider == "satellites" {
-                install_satellites(entry, &json, &snapshot, next_request);
+            if key != source
+                && entry.provider == "satellites"
+                && install_satellites(entry, &json, &snapshot, next_request)
+            {
+                self.dirty_entries.insert(key.clone());
             }
         }
     }
 
     fn ensure_entries(&mut self, widgets: &[Widget]) {
-        let needed: Vec<_> = self
-            .bindings
-            .iter()
-            .map(|b| (b.key.clone(), b.provider))
-            .collect();
-        for (key, provider) in needed {
-            if !self.entries.contains_key(&key) {
-                self.add_entry(&key, provider, widgets);
+        let mut needed: Vec<Binding> = Vec::new();
+        for binding in &self.bindings {
+            if let Some(shared) = needed.iter_mut().find(|b| b.key == binding.key) {
+                shared.interval = shared.interval.min(binding.interval);
+            } else {
+                needed.push(binding.clone());
             }
         }
-        for binding in &self.bindings {
+        let now = now();
+        for binding in needed {
+            if !self.entries.contains_key(&binding.key) {
+                self.add_entry(&binding, widgets);
+            }
             if let Some(entry) = self.entries.get_mut(&binding.key) {
-                entry.touched = now();
+                entry.interval = binding.interval;
+                entry.recalculate_due();
+                entry.touched = now;
             }
         }
     }
@@ -247,7 +398,7 @@ impl FeedManager {
         for entry in self.entries.values_mut() {
             if matches!(entry.provider, "stocks" | "flights") {
                 entry.snapshot = None;
-                entry.next_request = 0;
+                entry.clear_timing();
             }
         }
     }
@@ -273,10 +424,11 @@ impl FeedManager {
         }
     }
 
-    fn add_entry(&mut self, key: &str, provider: &'static str, widgets: &[Widget]) {
+    fn add_entry(&mut self, binding: &Binding, widgets: &[Widget]) {
+        let (key, provider) = (binding.key.as_str(), binding.provider);
         let widget = widgets
             .iter()
-            .find(|w| bindings_for(w).iter().any(|b| b.key == key))
+            .find(|w| w.id == binding.instance)
             .expect("active binding has widget");
         let config = widget.feed_config();
         let probe = widget.probe.clone();
@@ -288,14 +440,14 @@ impl FeedManager {
             signature,
             snapshot: None,
             next_request: 0,
+            timing: RefreshTiming::default(),
+            interval: binding.interval,
             pending: false,
             pending_ticket: 0,
             failures: 0,
             satellite_json: None,
-            satellite_elements: Vec::new(),
-            satellite_current: Vec::new(),
-            satellite_next: Vec::new(),
-            last_propagation: 0,
+            satellite_orbits: Vec::new(),
+            satellite_window: SatelliteWindow::default(),
             touched: now(),
         };
         self.load_cache(key, &mut entry);
@@ -305,17 +457,51 @@ impl FeedManager {
         }
     }
 
+    /// Return every active snapshot, e.g. after the caller clears its display.
     pub fn poll(&mut self) -> Vec<Snapshot> {
         if self.mode == Mode::Demo {
             return Vec::new();
         }
+        self.poll_tick();
+        self.publish_all = false;
+        self.dirty_entries.clear();
+        self.bound_snapshots(true, false)
+    }
+
+    /// Return only when a worker result or a changing satellite position needs publishing.
+    pub fn poll_updates(&mut self) -> Vec<Snapshot> {
+        if self.mode == Mode::Demo {
+            return Vec::new();
+        }
+        let satellites_moved = self.poll_tick();
+        let all = std::mem::take(&mut self.publish_all);
+        if !all && !satellites_moved && self.dirty_entries.is_empty() {
+            return Vec::new();
+        }
+        let updates = self.bound_snapshots(all, satellites_moved);
+        self.dirty_entries.clear();
+        updates
+    }
+
+    fn poll_tick(&mut self) -> bool {
         self.collect();
         self.schedule();
-        self.propagate_satellites();
+        self.propagate_satellites()
+    }
+
+    fn bound_snapshots(&self, all: bool, satellites_moved: bool) -> Vec<Snapshot> {
         self.bindings
             .iter()
             .filter_map(|binding| {
-                let mut snapshot = self.entries.get(&binding.key)?.snapshot.clone()?;
+                let broadcast = all || self.dirty_entries.contains(&binding.key);
+                if !broadcast && !(satellites_moved && binding.provider == "satellites") {
+                    return None;
+                }
+                let entry = self.entries.get(&binding.key)?;
+                if !broadcast && entry.satellite_orbits.is_empty() {
+                    return None;
+                }
+                let mut snapshot = entry.snapshot.clone()?;
                 snapshot.id = format!("{}:{}", binding.instance, binding.provider);
                 Some(snapshot)
             })
@@ -343,11 +529,12 @@ impl FeedManager {
         }
         entry.pending = false;
         let Some(outcome) = item.outcome else {
-            entry.next_request = 0;
+            entry.clear_timing();
             return;
         };
         let provider = entry.provider;
         let share_satellites = provider == "satellites" && outcome.is_ok();
+        let applied_at = now();
         match outcome {
             Ok(mut data) => {
                 let shared_delay = if provider == "flights" {
@@ -355,23 +542,42 @@ impl FeedManager {
                 } else {
                     0
                 }
+                .max(data.retry_after.unwrap_or(0))
                 .max(provider_cooldown(provider, &self.credentials));
-                let delay = data.min_delay.unwrap_or(0).max(interval(
-                    &entry.config,
-                    entry.probe.as_ref(),
+                let minimum_delay = data
+                    .min_delay
+                    .unwrap_or(0)
+                    .max(data.retry_after.unwrap_or(0));
+                entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
+                extend_provider_deadline(
+                    &mut self.provider_next,
                     provider,
-                    &self.credentials,
-                ));
-                entry.next_request = now().saturating_add(delay);
-                self.provider_next
-                    .insert(provider, now().saturating_add(shared_delay));
+                    applied_at.saturating_add(shared_delay),
+                );
                 entry.failures = 0;
                 if let Some(json) = data.satellite_json {
-                    entry.satellite_elements = satellites::elements(&json).unwrap_or_default();
+                    entry.satellite_orbits =
+                        satellites::prepare_json(&json, &entry.config.satellites)
+                            .unwrap_or_default();
                     entry.satellite_json = Some(json);
-                    entry.last_propagation = 0;
+                    entry.satellite_window.invalidate();
                 }
                 merge_history(entry, &mut data.snapshot);
+                if provider == "grid"
+                    && let Some(old) = &entry.snapshot
+                {
+                    grid::retain_partial(old, &mut data.snapshot);
+                }
+                if provider == "service-status"
+                    && let Some(old) = &entry.snapshot
+                {
+                    service_status::retain_partial(old, &mut data.snapshot);
+                }
+                if provider == "releases"
+                    && let Some(old) = &entry.snapshot
+                {
+                    releases::retain_partial(old, &mut data.snapshot);
+                }
                 entry.snapshot = Some(data.snapshot);
             }
             Err(err) => {
@@ -381,15 +587,13 @@ impl FeedManager {
                     .max(provider_cooldown(provider, &self.credentials));
                 entry.failures = entry.failures.saturating_add(1);
                 let backoff = (30u64.saturating_mul(1u64 << entry.failures.min(7))).min(3600);
-                let delay = backoff.max(err.retry_after.unwrap_or(0)).max(interval(
-                    &entry.config,
-                    entry.probe.as_ref(),
+                let minimum_delay = backoff.max(err.retry_after.unwrap_or(0));
+                entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
+                extend_provider_deadline(
+                    &mut self.provider_next,
                     provider,
-                    &self.credentials,
-                ));
-                entry.next_request = now().saturating_add(delay);
-                self.provider_next
-                    .insert(provider, now().saturating_add(shared_delay));
+                    applied_at.saturating_add(shared_delay),
+                );
                 let snapshot = entry.snapshot.get_or_insert_with(|| empty(provider));
                 snapshot.error = Some(crate::model::sanitize(&err.message));
             }
@@ -398,10 +602,22 @@ impl FeedManager {
             self.share_satellite_result(&item.key);
         }
         self.save_cache(&item.key);
+        self.dirty_entries.insert(item.key);
     }
 
     fn schedule(&mut self) {
+        if self.tx.is_none() {
+            return;
+        }
         let now = now();
+        // On an idle frame no requests are due; don't build or sort owned keys.
+        if !self.bindings.iter().any(|b| {
+            self.entries
+                .get(&b.key)
+                .is_some_and(|entry| self.is_due(entry, now))
+        }) {
+            return;
+        }
         let mut keys: Vec<_> = self
             .bindings
             .iter()
@@ -444,13 +660,7 @@ impl FeedManager {
                 self.next_ticket = self.next_ticket.wrapping_add(1);
                 entry.pending = true;
                 entry.pending_ticket = self.next_ticket;
-                let next = now.saturating_add(interval(
-                    &entry.config,
-                    entry.probe.as_ref(),
-                    entry.provider,
-                    &self.credentials,
-                ));
-                entry.next_request = next;
+                entry.set_timing(now, 0);
                 self.provider_next.insert(
                     entry.provider,
                     now.saturating_add(provider_cooldown(entry.provider, &self.credentials)),
@@ -460,43 +670,47 @@ impl FeedManager {
         }
     }
 
-    fn propagate_satellites(&mut self) {
+    fn is_due(&self, entry: &FeedEntry, now: u64) -> bool {
+        !entry.pending
+            && entry.next_request <= now
+            && self
+                .provider_next
+                .get(entry.provider)
+                .is_none_or(|&next| next <= now)
+    }
+
+    fn propagate_satellites(&mut self) -> bool {
+        if self.satellite_keys.is_empty() {
+            return false;
+        }
         let moment = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs_f64();
         let time = moment as u64;
-        let active: HashSet<_> = self.bindings.iter().map(|b| b.key.as_str()).collect();
-        for (key, entry) in &mut self.entries {
-            if entry.provider != "satellites"
-                || !active.contains(key.as_str())
-                || entry.satellite_elements.is_empty()
-            {
+        let mut moved = false;
+        for key in &self.satellite_keys {
+            let Some(entry) = self.entries.get_mut(key) else {
+                continue;
+            };
+            if entry.satellite_orbits.is_empty() {
                 continue;
             }
-            if entry.last_propagation != time {
-                entry.last_propagation = time;
-                entry.satellite_current = satellites::element_positions(
-                    &entry.satellite_elements,
-                    time,
-                    &entry.config.satellites,
-                )
-                .unwrap_or_default();
-                entry.satellite_next = satellites::element_positions(
-                    &entry.satellite_elements,
-                    time + 1,
-                    &entry.config.satellites,
-                )
-                .unwrap_or_default();
-            }
+            let orbits = &entry.satellite_orbits;
+            entry.satellite_window.advance(time, |second| {
+                satellites::prepared_positions(orbits, second).unwrap_or_default()
+            });
             if let Some(snapshot) = &mut entry.snapshot {
-                snapshot.points = interpolate(
-                    &entry.satellite_current,
-                    &entry.satellite_next,
+                moved = true;
+                interpolate_into(
+                    &mut snapshot.points,
+                    &entry.satellite_window.current,
+                    &entry.satellite_window.next,
                     moment.fract(),
                 );
             }
         }
+        moved
     }
 
     fn load_cache(&self, key: &str, entry: &mut FeedEntry) {
@@ -518,11 +732,13 @@ impl FeedManager {
         }
         entry.snapshot = cached.snapshot;
         entry.next_request = cached.next_request;
+        entry.timing = cached.timing;
+        entry.recalculate_due();
         if entry.provider == "satellites" {
-            entry.satellite_elements = cached
+            entry.satellite_orbits = cached
                 .satellite_json
                 .as_deref()
-                .and_then(|s| satellites::elements(s).ok())
+                .and_then(|s| satellites::prepare_json(s, &entry.config.satellites).ok())
                 .unwrap_or_default();
             entry.satellite_json = cached.satellite_json;
         }
@@ -535,6 +751,7 @@ impl FeedManager {
         let cached = DiskEntry {
             snapshot: entry.snapshot.clone(),
             next_request: entry.next_request,
+            timing: entry.timing,
             satellite_json: entry.satellite_json.clone(),
             signature: entry.signature.clone(),
         };
@@ -570,7 +787,7 @@ impl FeedManager {
     }
 }
 
-fn bindings_for(widget: &Widget) -> Vec<Binding> {
+fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
     let providers: &[&str] = match widget.kind {
         Kind::Globe => &["satellites", "flights", "threats"],
         Kind::Stocks => &["stocks"],
@@ -581,6 +798,14 @@ fn bindings_for(widget: &Widget) -> Vec<Binding> {
         Kind::Seismology => &["seismology"],
         Kind::WeatherRadar => &["radar"],
         Kind::Solar => &["solar"],
+        Kind::Coastal => &["coastal"],
+        Kind::GridPulse => &["grid"],
+        Kind::RiverGauge => &["river"],
+        Kind::AirQuality => &["air"],
+        Kind::StatusDeck => &["service-status"],
+        Kind::WaveWatch => &["wave"],
+        Kind::YieldCurve => &["treasury"],
+        Kind::ReleaseRadar => &["releases"],
         Kind::Probe => &["probe"],
         _ => &[],
     };
@@ -594,6 +819,7 @@ fn bindings_for(widget: &Widget) -> Vec<Binding> {
                 signature(&config, widget.probe.as_ref(), provider)
             ),
             provider,
+            interval: interval(&config, widget.probe.as_ref(), provider, credentials),
         })
         .collect()
 }
@@ -625,30 +851,33 @@ fn merge_history(entry: &FeedEntry, snapshot: &mut Snapshot) {
     }
 }
 
-fn install_satellites(entry: &mut FeedEntry, json: &str, source: &Snapshot, next_request: u64) {
-    let Ok(elements) = satellites::elements(json) else {
-        return;
+fn install_satellites(
+    entry: &mut FeedEntry,
+    json: &str,
+    source: &Snapshot,
+    next_request: u64,
+) -> bool {
+    let Ok(orbits) = satellites::prepare_json(json, &entry.config.satellites) else {
+        return false;
     };
-    let points = satellites::element_positions(&elements, now(), &entry.config.satellites)
-        .unwrap_or_default();
+    let points = satellites::prepared_positions(&orbits, now()).unwrap_or_default();
     let mut snapshot = source.clone();
     snapshot.points = points;
     snapshot.lines = vec![format!(
         "{:>4} OBJECTS / VISUAL ORBITS",
         snapshot.points.len()
     )];
-    let deadline = source
-        .fetched
-        .saturating_add(entry.config.refresh.satellites.max(21600));
-    entry.next_request = if source.error.is_some() {
-        deadline.max(next_request)
+    let floor = if source.error.is_some() {
+        next_request
     } else {
-        deadline
+        0
     };
+    entry.set_timing(source.fetched, floor);
     entry.snapshot = Some(snapshot);
     entry.satellite_json = Some(json.into());
-    entry.satellite_elements = elements;
-    entry.last_propagation = 0;
+    entry.satellite_orbits = orbits;
+    entry.satellite_window.invalidate();
+    true
 }
 
 fn spawn_worker(rx: Arc<Mutex<Receiver<Job>>>, tx: SyncSender<ResultItem>) {
@@ -696,6 +925,14 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
         "threats" => threats::fetch(agent),
         "seismology" => seismology::fetch(agent),
         "solar" => solar::fetch(agent),
+        "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
+        "grid" => grid::fetch(agent),
+        "river" => river::fetch(agent, river::station(&job.config)),
+        "air" => air::fetch(agent, &job.config.cities),
+        "service-status" => service_status::fetch(agent, &job.config),
+        "wave" => wave::fetch(agent, wave::station(&job.config)),
+        "treasury" => treasury::fetch(agent),
+        "releases" => releases::fetch(agent, &job.config),
         "probe" => {
             let spec = job.probe.clone().unwrap_or_default();
             crate::probe::fetch(agent, &spec)
@@ -723,13 +960,31 @@ fn interval(
                 .flights
                 .max(if authenticated { 120 } else { 900 })
         }
-        "weather" => config.refresh.weather.max(900),
+        "weather" | "air" => config.refresh.weather.max(900),
         "radar" => config.refresh.radar.max(600),
+        "coastal" => 360,
+        "grid" => 600,
+        "river" => 600,
+        "service-status" => 300,
+        "wave" => 1200,
+        "treasury" => 21600,
+        "releases" => 3600,
         "threats" => config.refresh.threats.max(900),
         "seismology" => config.refresh.seismology.max(300),
         "probe" => probe.map_or(60, crate::probe::ProbeSpec::effective_refresh),
         _ => config.refresh.solar.max(300),
     }
+}
+
+fn extend_provider_deadline(
+    deadlines: &mut HashMap<&'static str, u64>,
+    provider: &'static str,
+    until: u64,
+) {
+    deadlines
+        .entry(provider)
+        .and_modify(|old| *old = (*old).max(until))
+        .or_insert(until);
 }
 
 fn provider_cooldown(id: &str, credentials: &Credentials) -> u64 {
@@ -745,6 +1000,7 @@ fn provider_cooldown(id: &str, credentials: &Credentials) -> u64 {
             }
         }
         "satellites" => 21600,
+        "releases" => 300,
         _ => 1,
     }
 }
@@ -918,6 +1174,10 @@ fn http_error(error: ureq::Error, retry_after: Option<u64>) -> FeedError {
             message: "rate limit reached".into(),
             retry_after: Some(retry_after.unwrap_or(3600)),
         },
+        ureq::Error::StatusCode(503) => FeedError {
+            message: "HTTP status 503".into(),
+            retry_after,
+        },
         ureq::Error::StatusCode(401) => FeedError::new("authentication expired or rejected"),
         ureq::Error::StatusCode(code) => FeedError::new(format!("HTTP status {code}")),
         ureq::Error::Timeout(kind) => FeedError::new(format!("request timed out: {kind:?}")),
@@ -942,6 +1202,7 @@ fn acquired(snapshot: Snapshot) -> Acquired {
         snapshot,
         satellite_json: None,
         min_delay: None,
+        retry_after: None,
     }
 }
 
@@ -949,6 +1210,22 @@ fn signature(config: &Config, probe: Option<&crate::probe::ProbeSpec>, id: &str)
     match id {
         "stocks" => format!("{:?}", config.symbols),
         "weather" => format!("{:?}", config.cities),
+        "air" => format!(
+            "{:?}",
+            &config.cities[..config.cities.len().min(air::MAX_CITIES)]
+        ),
+        "coastal" => coastal::station(config).into(),
+        "river" => river::station(config).into(),
+        "wave" => wave::station(config).into(),
+        "releases" => crate::config::release_repositories(&config.release_repos).join(","),
+        "service-status" => {
+            let ids = crate::config::status_targets(&config.status_services);
+            if ids == crate::model::ServiceId::DEFAULT {
+                String::new() // Preserve the original key and cached default reports.
+            } else {
+                ids.iter().map(|id| id.key()).collect::<Vec<_>>().join(",")
+            }
+        }
         "satellites" => format!("{:?}", config.satellites),
         "probe" => {
             let mut identity = probe.cloned().unwrap_or_default();
@@ -959,6 +1236,41 @@ fn signature(config: &Config, probe: Option<&crate::probe::ProbeSpec>, id: &str)
     }
 }
 
+fn interpolate_into(
+    output: &mut Vec<crate::model::Point>,
+    current: &[crate::model::Point],
+    next: &[crate::model::Point],
+    fraction: f64,
+) {
+    output.truncate(current.len());
+    output.extend_from_slice(&current[output.len()..]);
+    for (i, (dest, point)) in output.iter_mut().zip(current).enumerate() {
+        if dest.label != point.label {
+            dest.label.clone_from(&point.label);
+        }
+        sync_arc(&mut dest.orbit, &point.orbit);
+        sync_arc(&mut dest.aircraft, &point.aircraft);
+        dest.lat = point.lat;
+        dest.lon = point.lon;
+        dest.value = point.value;
+        if let Some(later) = next.get(i).filter(|q| q.label == point.label) {
+            let delta_lon = (later.lon - point.lon + 180.0).rem_euclid(360.0) - 180.0;
+            dest.lat += (later.lat - point.lat) * fraction;
+            dest.lon = (point.lon + delta_lon * fraction + 180.0).rem_euclid(360.0) - 180.0;
+            dest.value += (later.value - point.value) * fraction;
+        }
+    }
+}
+
+fn sync_arc<T>(dest: &mut Option<std::sync::Arc<T>>, source: &Option<std::sync::Arc<T>>) {
+    match (dest.as_ref(), source.as_ref()) {
+        (None, None) => {}
+        (Some(a), Some(b)) if std::sync::Arc::ptr_eq(a, b) => {}
+        _ => dest.clone_from(source),
+    }
+}
+
+#[cfg(test)]
 fn interpolate(
     current: &[crate::model::Point],
     next: &[crate::model::Point],
@@ -983,12 +1295,220 @@ fn interpolate(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn status_decks_keep_default_cache_key_and_separate_custom_sets() {
+        let mut config = crate::config::Config::default();
+        assert_eq!(signature(&config, None, "service-status"), "");
+        config.status_services = vec!["GitHub".into(), "cloudflare".into(), "npm".into()];
+        assert_eq!(signature(&config, None, "service-status"), "");
+        config.status_services = vec!["openai".into(), "DOCKER".into(), "docker".into()];
+        assert_eq!(signature(&config, None, "service-status"), "openai,docker");
+    }
+
     use super::*;
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
     use std::time::Instant;
 
-    fn accept_deadline(server: TcpListener) -> Option<TcpStream> {
+    fn sample_point(label: &str, lon: f64) -> crate::model::Point {
+        crate::model::Point {
+            lat: 20.0,
+            lon,
+            label: label.into(),
+            value: 400.0,
+            orbit: Some(Arc::new(crate::model::Orbit {
+                norad: 90000,
+                normal: [0.0, 0.0, 1.0],
+                eccentricity: [0.0, 0.0, 0.0],
+                semilatus_km: 6800.0,
+                period_min: 96.0,
+            })),
+            aircraft: None,
+        }
+    }
+
+    #[test]
+    fn interpolation_reuses_storage_without_mixing_labels_or_metadata() {
+        let mut current = vec![sample_point("ALPHA", 179.8), sample_point("BETA", 45.0)];
+        let mut next = vec![sample_point("ALPHA", -179.8), sample_point("SWAPPED", 63.0)];
+        next[0].lat = 30.0;
+        next[0].value = 410.0;
+        let mut actual = Vec::new();
+        for fraction in [0.25, 0.5, 0.9] {
+            interpolate_into(&mut actual, &current, &next, fraction);
+            let original = interpolate(&current, &next, fraction);
+            assert_eq!(
+                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(&original).unwrap()
+            );
+        }
+        let buf = actual.as_ptr();
+        let label = actual[0].label.as_ptr();
+        interpolate_into(&mut actual, &current, &next, 0.75);
+        assert_eq!(buf, actual.as_ptr());
+        assert_eq!(label, actual[0].label.as_ptr());
+        assert!(actual[0].lon < -179.0);
+        assert_eq!(actual[1].lon, 45.0);
+
+        current.swap(0, 1);
+        current[1].orbit = None;
+        current[0].aircraft = Some(Arc::new(crate::model::Aircraft::default()));
+        next.truncate(1);
+        interpolate_into(&mut actual, &current, &next, 0.5);
+        assert!(actual[1].orbit.is_none());
+        assert!(Arc::ptr_eq(
+            actual[0].aircraft.as_ref().unwrap(),
+            current[0].aircraft.as_ref().unwrap()
+        ));
+        assert_eq!(
+            serde_json::to_vec(&actual).unwrap(),
+            serde_json::to_vec(&interpolate(&current, &next, 0.5)).unwrap()
+        );
+        interpolate_into(&mut actual, &current[..1], &[], 0.5);
+        assert_eq!(actual.len(), 1);
+        interpolate_into(&mut actual, &[], &[], 0.5);
+        assert!(actual.is_empty());
+    }
+
+    #[test]
+    #[ignore = "performance measurement"]
+    fn compare_fresh_and_reused_interpolation_buffers() {
+        let current: Vec<_> = (0..300)
+            .map(|i| sample_point(&format!("ORBIT-{i:04}"), 100.0 + i as f64 * 0.1))
+            .collect();
+        let mut next = current.clone();
+        for point in &mut next {
+            point.lon += 0.02;
+        }
+        let mut output = Vec::with_capacity(current.len());
+        let run = |reused: bool, output: &mut Vec<_>| {
+            let start = Instant::now();
+            for i in 0..5_000 {
+                let fraction = (i % 100) as f64 / 100.0;
+                if reused {
+                    interpolate_into(output, &current, &next, fraction);
+                    std::hint::black_box(&*output);
+                } else {
+                    std::hint::black_box(interpolate(&current, &next, fraction));
+                }
+            }
+            start.elapsed().as_nanos() / 5_000
+        };
+        interpolate_into(&mut output, &current, &next, 0.5);
+        for reused in [false, true, true, false, false, true] {
+            println!("reused={reused} {} ns/poll", run(reused, &mut output));
+        }
+    }
+
+    #[test]
+    fn worker_result_updates_only_its_entry_and_shares_with_identical_widgets() {
+        let config = Config::default();
+        let first = Widget::new(Kind::WaveWatch, &config);
+        let mut twin = first.clone();
+        twin.id = crate::config::new_id();
+        let mut other = Widget::new(Kind::WaveWatch, &config);
+        other.wave_station = Some("44013".into());
+        let flights = Widget::new(Kind::Flights, &config);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live;
+        let credentials = Credentials::default();
+        let expected = [format!("{}:wave", first.id), format!("{}:wave", twin.id)];
+        let wanted = [first, twin, other, flights];
+        feeds.configure(&wanted, &credentials);
+        assert_eq!(feeds.entries.len(), 3);
+        for entry in feeds.entries.values_mut() {
+            entry.snapshot = Some(snapshot(entry.provider, "cached", 10));
+        }
+        assert_eq!(feeds.poll_updates().len(), 4);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 91;
+        feeds.apply(ResultItem {
+            key: key.clone(),
+            ticket: 90,
+            outcome: Some(Err(FeedError::new("obsolete"))),
+        });
+        assert!(feeds.poll_updates().is_empty());
+        feeds.apply(ResultItem {
+            key: key.clone(),
+            ticket: 91,
+            outcome: Some(Ok(acquired(snapshot("wave", "fresh", 20)))),
+        });
+        let output = feeds.poll_updates();
+        assert_eq!(
+            output.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(output.iter().all(|s| s.observed == 20));
+        assert!(feeds.poll_updates().is_empty());
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 92;
+        feeds.apply(ResultItem {
+            key,
+            ticket: 92,
+            outcome: Some(Err(FeedError::new("offline"))),
+        });
+        let output = feeds.poll_updates();
+        assert_eq!(
+            output.iter().map(|p| p.id.clone()).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(
+            output
+                .iter()
+                .all(|s| s.observed == 20 && s.error.as_deref() == Some("offline"))
+        );
+        assert_eq!(feeds.poll().len(), 4);
+        assert!(feeds.poll_updates().is_empty());
+    }
+
+    #[test]
+    #[ignore = "manual measurement of worker-result publication"]
+    fn compare_full_and_changed_entry_publication() {
+        use std::hint::black_box;
+        let config = Config::default();
+        let widgets = [
+            Widget::new(Kind::Flights, &config),
+            Widget::new(Kind::Weather, &config),
+        ];
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&widgets, &Credentials::default());
+        for entry in feeds.entries.values_mut() {
+            let mut saved = snapshot(entry.provider, "synthetic", 42);
+            if entry.provider == "flights" {
+                saved.points = (0..4_000)
+                    .map(|i| Point {
+                        label: format!("FIXTURE-{i:04}"),
+                        value: f64::from(i),
+                        ..Point::default()
+                    })
+                    .collect();
+            }
+            entry.snapshot = Some(saved);
+        }
+        let key = feeds
+            .bindings
+            .iter()
+            .find(|b| b.provider == "weather")
+            .unwrap()
+            .key
+            .clone();
+        feeds.dirty_entries.insert(key);
+        for all in [true, false, false, true, true, false] {
+            let start = Instant::now();
+            for _ in 0..1_000 {
+                black_box(feeds.bound_snapshots(black_box(all), false));
+            }
+            println!(
+                "all={all} {} ns/publication",
+                start.elapsed().as_nanos() / 1_000
+            );
+        }
+    }
+
+    pub(super) fn accept_deadline(server: TcpListener) -> Option<TcpStream> {
         server.set_nonblocking(true).ok()?;
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
@@ -1005,6 +1525,62 @@ mod tests {
             }
         }
         None
+    }
+
+    fn limited(seconds: u64) -> FeedError {
+        FeedError {
+            message: "rate limit reached".into(),
+            retry_after: Some(seconds),
+        }
+    }
+
+    #[test]
+    fn paired_products_do_not_send_another_request_after_throttling() {
+        let err = fetch_pair::<(), ()>(
+            || Err(limited(125)),
+            || panic!("must not ask the same origin again"),
+        );
+        assert_eq!(err.err().unwrap().retry_after, Some(125));
+        let partial = fetch_pair(|| Ok(7), || Err::<(), _>(limited(250))).unwrap();
+        assert_eq!(partial.left, Some(7));
+        assert_eq!(partial.right, None);
+        assert_eq!(partial.retry_after, Some(250));
+        let err = fetch_pair::<(), ()>(|| Err(FeedError::new("bad payload")), || Err(limited(80)));
+        assert_eq!(err.err().unwrap().retry_after, Some(80));
+    }
+
+    #[test]
+    fn partial_success_preserves_data_and_defers_other_gauges_on_the_origin() {
+        let (config, first) = configured(Kind::RiverGauge);
+        let mut second = Widget::new(Kind::RiverGauge, &config);
+        second.river_station = Some("01491000".into());
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&[first, second], &Credentials::default());
+        let key = feeds.bindings[0].key.clone();
+        let later_key = feeds.bindings[1].key.clone();
+        for key in [&key, &later_key] {
+            feeds.entries.get_mut(key).unwrap().pending = true;
+        }
+        let start = now();
+        let acquired = acquired(snapshot("river", "test", 20)).respecting_retry_after(Some(2400));
+        feeds.apply(ResultItem {
+            key: key.clone(),
+            ticket: 0,
+            outcome: Some(Ok(acquired)),
+        });
+        let deadline = feeds.provider_next["river"];
+        assert!(deadline >= start + 2400);
+        assert!(feeds.entries[&key].next_request >= deadline);
+        let late = super::acquired(snapshot("river", "already in flight", 21));
+        feeds.apply(ResultItem {
+            key: later_key.clone(),
+            ticket: 0,
+            outcome: Some(Ok(late)),
+        });
+        assert_eq!(feeds.provider_next["river"], deadline);
+        let entry = &feeds.entries[&later_key];
+        assert!(!feeds.is_due(entry, deadline - 1));
+        assert_eq!(feeds.entries[&key].snapshot.as_ref().unwrap().observed, 20);
     }
 
     #[test]
@@ -1052,7 +1628,11 @@ mod tests {
 
     #[test]
     fn local_auth_and_rate_limit() {
-        for (status, expected) in [(401, "authentication"), (429, "rate limit")] {
+        for (status, expected) in [
+            (401, "authentication"),
+            (429, "rate limit"),
+            (503, "HTTP status 503"),
+        ] {
             let server = TcpListener::bind("127.0.0.1:0").unwrap();
             let addr = server.local_addr().unwrap();
             let handle = thread::spawn(move || {
@@ -1070,7 +1650,7 @@ mod tests {
             });
             let error = get(&ureq::agent(), &format!("http://{addr}"), 16).unwrap_err();
             assert!(error.message.contains(expected));
-            if status == 429 {
+            if matches!(status, 429 | 503) {
                 assert_eq!(error.retry_after, Some(17));
             }
             handle.join().unwrap();
@@ -1081,6 +1661,141 @@ mod tests {
         let config = Config::default();
         let widget = Widget::new(kind, &config);
         (config, widget)
+    }
+
+    #[test]
+    fn editing_only_refresh_retimes_the_same_live_snapshot() {
+        let (config, mut widget) = configured(Kind::Stocks);
+        widget.refresh.stocks = 150;
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        let credentials = Credentials::default();
+        feeds.configure(std::slice::from_ref(&widget), &credentials);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.snapshot = Some(snapshot("stocks", "fixture", 42));
+        entry.set_timing(1000, 0);
+        assert_eq!(entry.next_request, 1150);
+
+        widget.refresh.stocks = 1; // The provider minimum still applies.
+        feeds.configure(std::slice::from_ref(&widget), &credentials);
+        let entry = &feeds.entries[&key];
+        assert_eq!(feeds.entries.len(), 1);
+        assert_eq!(entry.interval, 30);
+        assert_eq!(entry.next_request, 1030);
+        assert_eq!(entry.snapshot.as_ref().unwrap().observed, 42);
+        assert!(!feeds.is_due(entry, 1029));
+        assert!(feeds.is_due(entry, 1030));
+
+        widget.refresh.stocks = 600;
+        feeds.configure(&[widget], &credentials);
+        assert_eq!(feeds.entries[&key].next_request, 1600);
+    }
+
+    #[test]
+    fn shared_feeds_follow_fastest_visible_interval_without_new_cache_keys() {
+        let (config, mut slow) = configured(Kind::Stocks);
+        slow.refresh.stocks = 200;
+        let mut fast = Widget::new(Kind::Stocks, &config);
+        fast.refresh.stocks = 45;
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        let credentials = Credentials::default();
+        feeds.configure(&[slow.clone(), fast], &credentials);
+        assert_eq!(feeds.entries.len(), 1);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        assert_eq!(entry.interval, 45);
+        entry.set_timing(1000, 0);
+        assert_eq!(entry.next_request, 1045);
+        feeds.configure(&[slow], &credentials);
+        let entry = &feeds.entries[&key];
+        assert_eq!(entry.interval, 200);
+        assert_eq!(entry.next_request, 1200);
+    }
+
+    #[test]
+    fn quicker_refresh_respects_entry_and_provider_retry_deadlines() {
+        let (config, mut widget) = configured(Kind::Stocks);
+        widget.refresh.stocks = 300;
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        let credentials = Credentials::default();
+        feeds.configure(std::slice::from_ref(&widget), &credentials);
+        let key = feeds.bindings[0].key.clone();
+        feeds.entries.get_mut(&key).unwrap().set_timing(1000, 1250);
+        feeds.provider_next.insert("stocks", 1300);
+
+        widget.refresh.stocks = 30;
+        feeds.configure(&[widget], &credentials);
+        let entry = &feeds.entries[&key];
+        assert_eq!(entry.next_request, 1250);
+        assert!(!feeds.is_due(entry, 1249));
+        assert!(!feeds.is_due(entry, 1299));
+        assert!(feeds.is_due(entry, 1300));
+    }
+
+    #[test]
+    fn finishing_probe_request_uses_cadence_changed_while_in_flight() {
+        let (config, mut widget) = configured(Kind::Probe);
+        let spec = widget.probe.get_or_insert_with(Default::default);
+        spec.url = "https://example.com/measurements".into();
+        spec.refresh_secs = 120;
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        let credentials = Credentials::default();
+        feeds.configure(std::slice::from_ref(&widget), &credentials);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 1;
+
+        widget.probe.as_mut().unwrap().refresh_secs = 25;
+        feeds.configure(&[widget], &credentials);
+        assert_eq!(feeds.bindings[0].key, key);
+        assert!(feeds.entries[&key].pending);
+        feeds.apply(ResultItem {
+            key: key.clone(),
+            ticket: 1,
+            outcome: Some(Ok(acquired(snapshot("probe", "fixture", 20)))),
+        });
+        let entry = &feeds.entries[&key];
+        assert_eq!(entry.interval, 25);
+        assert_eq!(entry.next_request, entry.timing.anchor.unwrap() + 25);
+    }
+
+    #[test]
+    fn old_disk_deadline_stays_intact_until_a_new_anchor_is_known() {
+        let legacy: DiskEntry = serde_json::from_str(
+            r#"{"snapshot":null,"next_request":1800,"satellite_json":null,"signature":""}"#,
+        )
+        .unwrap();
+        assert!(legacy.timing.anchor.is_none());
+        let (config, mut widget) = configured(Kind::Stocks);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        let credentials = Credentials::default();
+        feeds.configure(std::slice::from_ref(&widget), &credentials);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.next_request = legacy.next_request;
+        entry.timing = legacy.timing;
+        widget.refresh.stocks = 300;
+        feeds.configure(&[widget], &credentials);
+        assert_eq!(feeds.entries[&key].next_request, 1800);
+    }
+
+    #[test]
+    fn disk_timing_roundtrips_to_reapply_current_interval() {
+        let old: DiskEntry = serde_json::from_str(
+            r#"{"snapshot":null,"next_request":1800,"timing":{"anchor":1000,"not_before":1400},"satellite_json":null,"signature":""}"#,
+        ).unwrap();
+        let wire = serde_json::to_string(&old).unwrap();
+        let decoded: DiskEntry = serde_json::from_str(&wire).unwrap();
+        let (config, widget) = configured(Kind::Stocks);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&[widget], &Credentials::default());
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.next_request = decoded.next_request;
+        entry.timing = decoded.timing;
+        entry.recalculate_due();
+        assert_eq!(entry.next_request, 1400);
     }
 
     #[test]
@@ -1101,6 +1816,141 @@ mod tests {
     }
 
     #[test]
+    fn update_poll_publishes_static_feeds_once_and_forwards_worker_changes() {
+        let (config, first) = configured(Kind::Weather);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live; // Simulated feed results: no workers or disk cache.
+        feeds.configure(std::slice::from_ref(&first), &Credentials::default());
+        let key = feeds.bindings[0].key.clone();
+        feeds.entries.get_mut(&key).unwrap().snapshot = Some(snapshot("weather", "cache", 40));
+        let first_id = format!("{}:weather", first.id);
+        assert_eq!(feeds.poll_updates()[0].id, first_id);
+        assert!(feeds.poll_updates().is_empty());
+        assert_eq!(feeds.poll()[0].observed, 40); // Full recovery after a caller redraw/reset.
+
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 1;
+        feeds.apply(ResultItem {
+            key: key.clone(),
+            ticket: 1,
+            outcome: Some(Err(FeedError::new("offline"))),
+        });
+        let failed = feeds.poll_updates();
+        assert_eq!(failed[0].observed, 40);
+        assert_eq!(failed[0].error.as_deref(), Some("offline"));
+        assert!(feeds.poll_updates().is_empty());
+
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 2;
+        feeds.apply(ResultItem {
+            key,
+            ticket: 2,
+            outcome: Some(Ok(acquired(snapshot("weather", "live", 42)))),
+        });
+        let recovered = feeds.poll_updates();
+        assert_eq!(recovered[0].observed, 42);
+        assert_eq!(recovered[0].error, None);
+        assert!(feeds.poll_updates().is_empty());
+
+        let mut replacement = first;
+        replacement.id = crate::config::new_id();
+        let replacement_id = format!("{}:weather", replacement.id);
+        feeds.configure(&[replacement], &Credentials::default());
+        assert_eq!(feeds.poll_updates()[0].id, replacement_id);
+        assert!(feeds.poll_updates().is_empty());
+    }
+
+    #[test]
+    fn idle_publication_does_not_suppress_due_requests() {
+        let (config, widget) = configured(Kind::Coastal);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live;
+        let (tx, rx) = mpsc::sync_channel(2);
+        feeds.tx = Some(tx);
+        feeds.configure(&[widget], &Credentials::default());
+        let key = feeds.bindings[0].key.clone();
+        feeds.entries.get_mut(&key).unwrap().next_request = u64::MAX;
+        assert!(feeds.poll_updates().is_empty());
+        assert!(rx.try_recv().is_err());
+
+        feeds.entries.get_mut(&key).unwrap().next_request = 0;
+        assert!(feeds.poll_updates().is_empty());
+        let job = rx.try_recv().expect("due request");
+        assert_eq!(job.key, key);
+        assert_eq!(job.provider, "coastal");
+        assert!(feeds.poll_updates().is_empty());
+        assert!(rx.try_recv().is_err()); // The same pending job is not queued twice.
+    }
+
+    #[test]
+    fn update_poll_keeps_satellites_animating_without_republishing_weather() {
+        let (config, weather) = configured(Kind::Weather);
+        let sats = Widget::new(Kind::Satellites, &config);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live;
+        feeds.configure(&[weather, sats.clone()], &Credentials::default());
+        for entry in feeds.entries.values_mut() {
+            entry.snapshot = Some(snapshot(entry.provider, "fixture", 42));
+            if entry.provider == "satellites" {
+                entry.satellite_orbits =
+                    satellites::prepare_json(satellites::TEST_OMM, &[]).unwrap();
+                // Hold real fixture points stable for this clock second to avoid a moving epoch.
+                let p = crate::model::Point {
+                    lat: 10.0,
+                    label: "ISS".into(),
+                    ..Default::default()
+                };
+                entry.satellite_window.current = vec![p.clone()];
+                entry.satellite_window.next = vec![p];
+                entry.satellite_window.second = Some(now());
+            }
+        }
+        assert_eq!(feeds.poll().len(), 2);
+        let updates = feeds.poll_updates();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].id, format!("{}:satellites", sats.id));
+    }
+
+    #[test]
+    #[ignore = "manual offline steady-state feed publication microbenchmark"]
+    fn compare_full_and_incremental_feed_poll() {
+        use std::hint::black_box;
+        const N: usize = 20_000;
+        let config = Config::default();
+        let widgets: Vec<_> = [Kind::Weather, Kind::Solar, Kind::Coastal, Kind::Stocks]
+            .into_iter()
+            .cycle()
+            .take(16)
+            .map(|kind| Widget::new(kind, &config))
+            .collect();
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live;
+        let (tx, _rx) = mpsc::sync_channel(1);
+        feeds.tx = Some(tx);
+        feeds.configure(&widgets, &Credentials::default());
+        for entry in feeds.entries.values_mut() {
+            let mut fixture = snapshot(entry.provider, "benchmark", 42);
+            fixture.lines = vec!["live reading".into(); 8];
+            fixture.histories.insert("history".into(), vec![1.0; 240]);
+            entry.snapshot = Some(fixture);
+            entry.next_request = u64::MAX;
+        }
+        for poll in [FeedManager::poll, FeedManager::poll_updates] {
+            let start = Instant::now();
+            let mut count = 0;
+            for _ in 0..N {
+                count += black_box(poll(&mut feeds)).len();
+            }
+            println!(
+                "{count} snapshots / {N} ticks, {:.2} us/tick",
+                start.elapsed().as_secs_f64() * 1e6 / N as f64
+            );
+        }
+    }
+
+    #[test]
     fn changed_configuration_isolates_history() {
         let (config, first) = configured(Kind::Stocks);
         let mut second = first.clone();
@@ -1110,6 +1960,155 @@ mod tests {
         feeds.configure(&[first, second], &Credentials::default());
         assert_eq!(feeds.entries.len(), 2);
         assert_ne!(feeds.bindings[0].key, feeds.bindings[1].key);
+    }
+
+    #[test]
+    fn adjacent_seconds_reuse_only_the_precomputed_endpoint() {
+        let mut w = SatelliteWindow::default();
+        let mut calls = Vec::new();
+        let mut at = |t: u64| {
+            calls.push(t);
+            vec![Point {
+                lat: t as f64,
+                ..Point::default()
+            }]
+        };
+        w.advance(100, &mut at);
+        w.advance(100, &mut at);
+        w.advance(101, &mut at);
+        assert_eq!(w.current[0].lat, 101.0);
+        assert_eq!(w.next[0].lat, 102.0);
+        w.advance(103, &mut at); // Clock skipped the precomputed second.
+        w.advance(102, &mut at); // Clock rolled back.
+        w.invalidate(); // New elements arrived at the same wall-clock second.
+        w.advance(102, &mut at);
+        assert_eq!(calls, [100, 101, 102, 103, 104, 102, 103, 102, 103]);
+    }
+
+    #[test]
+    fn reused_live_positions_match_full_propagation_bit_for_bit() {
+        let elements = satellites::elements(satellites::TEST_OMM).unwrap();
+        let at = |t| satellites::element_positions(&elements, t, &[]).unwrap();
+        let mut w = SatelliteWindow::default();
+        let start = 1_594_516_747;
+        for t in [start, start, start + 1, start + 4, start + 2, start + 3] {
+            w.advance(t, at);
+            let expected = at(t);
+            let expected_next = at(t + 1);
+            assert!(!expected.is_empty());
+            for fraction in [0.0, 0.21, 0.93] {
+                assert_eq!(
+                    serde_json::to_vec(&interpolate(&w.current, &w.next, fraction)).unwrap(),
+                    serde_json::to_vec(&interpolate(&expected, &expected_next, fraction)).unwrap(),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn visible_satellite_keys_deduplicate_and_rebuild_on_configuration() {
+        let (config, one) = configured(Kind::Satellites);
+        let globe = Widget::new(Kind::Globe, &config);
+        let mut filtered = Widget::new(Kind::Satellites, &config);
+        filtered.satellites = vec!["ISS".into()];
+        let weather = Widget::new(Kind::Weather, &config);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&[one, globe, filtered], &Credentials::default());
+        assert_eq!(feeds.satellite_keys.len(), 2);
+        assert_ne!(feeds.satellite_keys[0], feeds.satellite_keys[1]);
+        feeds.configure(&[weather], &Credentials::default());
+        assert!(feeds.satellite_keys.is_empty());
+    }
+
+    #[test]
+    #[ignore = "manual SGP4 refresh benchmark, no network or terminal"]
+    fn compare_full_and_rolling_satellite_propagation() {
+        use std::hint::black_box;
+        let one = satellites::elements(satellites::TEST_OMM)
+            .unwrap()
+            .remove(0);
+        let elements: Vec<_> = (0..128)
+            .map(|i| {
+                let mut element = one.clone();
+                element.norad_id += i;
+                element
+            })
+            .collect();
+        let at = |t| satellites::element_positions(&elements, t, &[]).unwrap();
+        const TICKS: u64 = 180;
+        let start = 1_594_516_747;
+        for round in 0..6 {
+            let order = if round % 2 == 0 {
+                [false, true]
+            } else {
+                [true, false]
+            };
+            for reuse in order {
+                let mut w = SatelliteWindow::default();
+                w.advance(start, at);
+                let began = Instant::now();
+                let mut updates = 0;
+                for t in start + 1..=start + TICKS {
+                    if !reuse {
+                        w.invalidate();
+                    }
+                    w.advance(t, |second| {
+                        updates += 1;
+                        black_box(at(second))
+                    });
+                    black_box((&w.current, &w.next));
+                }
+                println!(
+                    "{} {} propagations / {TICKS} ticks: {:.2} us/tick",
+                    if reuse { "rolling" } else { "full" },
+                    updates,
+                    began.elapsed().as_secs_f64() * 1e6 / TICKS as f64
+                );
+                assert_eq!(updates, if reuse { TICKS } else { 2 * TICKS });
+            }
+        }
+    }
+
+    #[test]
+    fn satellite_result_also_publishes_an_empty_sibling_selection() {
+        let (config, first) = configured(Kind::Satellites);
+        let mut empty = Widget::new(Kind::Satellites, &config);
+        empty.satellites = vec!["NO_MATCH_IN_TEST_OMM".into()];
+        let weather = Widget::new(Kind::Weather, &config);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.mode = Mode::Live;
+        let first_id = format!("{}:satellites", first.id);
+        let empty_id = format!("{}:satellites", empty.id);
+        feeds.configure(&[first, empty, weather], &Credentials::default());
+        for entry in feeds.entries.values_mut() {
+            entry.snapshot = Some(snapshot(entry.provider, "prior", 10));
+        }
+        assert_eq!(feeds.poll().len(), 3);
+        let key = feeds.bindings[0].key.clone();
+        let entry = feeds.entries.get_mut(&key).unwrap();
+        entry.pending = true;
+        entry.pending_ticket = 7;
+        let mut data = acquired(snapshot("satellites", "new", 20));
+        data.satellite_json = Some(satellites::TEST_OMM.into());
+        feeds.apply(ResultItem {
+            key,
+            ticket: 7,
+            outcome: Some(Ok(data)),
+        });
+        let published = feeds.poll_updates();
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[0].id, first_id);
+        assert_eq!(published[1].id, empty_id);
+        assert!(published[1].points.is_empty());
+        assert_eq!(published[1].observed, 20);
+        assert_eq!(
+            feeds
+                .poll_updates()
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            [first_id.as_str()]
+        );
     }
 
     #[test]

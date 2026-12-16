@@ -1,0 +1,171 @@
+# Optional offline-previewable R&D wall; pass this path with --config.
+# A wider terminal shows the whole grid. Use [ / ] to change desks.
+version = 2
+theme = "phosphor_mint"
+fps = 24
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "bay-field"
+name = "Bay Area Field Desk"
+layout = "command_grid"
+
+[[dashboards.widgets]]
+id = "bay-field-wave"
+kind = "wave_watch"
+title = ""
+accent = "cyan"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+wave_station = "46026"
+
+[[dashboards.widgets]]
+id = "bay-field-releases"
+kind = "release_radar"
+title = ""
+accent = "green"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+release_repos = ["ratatui/ratatui", "starship/starship", "npm:typescript", "pypi:rich"]
+
+[[dashboards.widgets]]
+id = "bay-field-air"
+kind = "air_quality"
+title = ""
+accent = "yellow"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "San Francisco", lat = 37.77, lon = -122.42 }, { name = "Oakland", lat = 37.80, lon = -122.27 }, { name = "San Jose", lat = 37.34, lon = -121.89 }]
+
+[[dashboards.widgets]]
+id = "bay-field-tide"
+kind = "coastal"
+title = ""
+accent = "cyan"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+coastal_station = "9414290"
+
+[[dashboards.widgets]]
+id = "bay-field-river"
+kind = "river_gauge"
+title = ""
+accent = "green"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+river_station = "11179000"
+
+[[dashboards.widgets]]
+id = "bay-field-weather"
+kind = "weather"
+title = ""
+accent = "blue"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "San Francisco", lat = 37.77, lon = -122.42 }, { name = "Oakland", lat = 37.80, lon = -122.27 }, { name = "San Jose", lat = 37.34, lon = -121.89 }]
+
+[[dashboards]]
+id = "ops-desk"
+name = "Operations Desk"
+layout = "command_grid"
+
+[[dashboards.widgets]]
+id = "ops-desk-status"
+kind = "status_deck"
+title = ""
+accent = "cyan"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+
+[[dashboards.widgets]]
+id = "ops-desk-yield"
+kind = "yield_curve"
+title = ""
+accent = "green"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+
+[[dashboards.widgets]]
+id = "ops-desk-grid"
+kind = "grid_pulse"
+title = ""
+accent = "yellow"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+
+[[dashboards.widgets]]
+id = "ops-desk-system"
+kind = "system"
+title = ""
+accent = "blue"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+
+[[dashboards.widgets]]
+id = "ops-desk-pulse"
+kind = "pulse_log"
+title = ""
+accent = "cyan"
+animation = false
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+
+[[dashboards.widgets]]
+id = "ops-desk-mesh"
+kind = "wireframe"
+title = ""
+accent = "magenta"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
+mesh = "trefoil"

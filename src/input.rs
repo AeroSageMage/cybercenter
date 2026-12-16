@@ -201,11 +201,24 @@ impl OrbitCamera {
         self.zoom = (self.zoom + f32::from(delta) * 0.1).clamp(MIN_ZOOM, MAX_ZOOM);
     }
 
-    pub fn step_damping(&mut self) {
+    pub(crate) fn moving(&self) -> bool {
+        self.yaw_vel != 0.0 || self.pitch_vel != 0.0
+    }
+
+    pub fn step_damping(&mut self) -> bool {
+        const STILL: f32 = 0.0005;
+        let (yaw, pitch) = (self.yaw_off, self.pitch_off);
         self.yaw_off += self.yaw_vel;
         self.pitch_off = (self.pitch_off + self.pitch_vel).clamp(MIN_PITCH, MAX_PITCH);
         self.yaw_vel *= ORBIT_DAMPING;
         self.pitch_vel *= ORBIT_DAMPING;
+        if self.yaw_vel.abs() < STILL {
+            self.yaw_vel = 0.0;
+        }
+        if self.pitch_vel.abs() < STILL {
+            self.pitch_vel = 0.0;
+        }
+        (yaw, pitch) != (self.yaw_off, self.pitch_off)
     }
 
     pub fn reset(&mut self) {
