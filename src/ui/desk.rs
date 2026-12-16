@@ -138,12 +138,12 @@ fn pane_focus(state: &ViewState, index: usize, rail_focused: bool) -> PaneFocus 
     }
 }
 
-fn directory(
+fn directory<'a>(
     frame: &mut Frame,
     rect: Rect,
     state: &ViewState,
     plan: &LayoutPlan,
-    data: &SnapshotCache<'_>,
+    data: &SnapshotCache<'a>,
     hits: &mut HitMap,
 ) {
     let start = plan.page_start;
@@ -288,53 +288,38 @@ fn inset_left(r: Rect, n: u16) -> Rect {
 }
 
 fn summary(widget: &Widget, sources: &dyn SnapshotLookup) -> String {
-    let kind = widget.kind;
-    if kind == Kind::Wireframe {
-        return widget.mesh.name().into();
+    if let Some(text) = structural_summary(widget, sources) {
+        return text;
     }
-    if kind == Kind::Globe {
-        let mut count = 0;
-        sources.visit(&mut |_, snap| count += snap.points.len());
-        return format!("{count} map points");
-    }
-    let Some(key) = kind.source_key() else {
-        return kind.description().into();
+    let Some(key) = widget.kind.source_key() else {
+        return widget.kind.description().into();
     };
     let Some(s) = sources.get(key) else {
         return "AWAITING SOURCE".into();
     };
-    let detail = match kind {
+    finish_summary(s, kind_summary(widget.kind, s))
+}
+
+fn structural_summary(widget: &Widget, sources: &dyn SnapshotLookup) -> Option<String> {
+    match widget.kind {
+        Kind::Wireframe => Some(widget.mesh.name().into()),
+        Kind::Globe => {
+            let mut count = 0;
+            sources.visit(&mut |_, snap| count += snap.points.len());
+            Some(format!("{count} map points"))
+        }
+        _ => None,
+    }
+}
+
+fn kind_summary(kind: Kind, s: &Snapshot) -> String {
+    match kind {
         _ if !s.has_observations() && s.error.is_some() => "SOURCE ERROR".into(),
         _ if !s.has_observations() => "AWAITING SOURCE".into(),
         Kind::Satellites => format!("{} objects", s.points.len()),
-        Kind::Threats => s
-            .threats
-            .as_ref()
-            .and_then(|r| r.sources.as_ref())
-            .map(|r| format!("{} reported sources", r.len()))
-            .unwrap_or_else(|| format!("{} map points", s.points.len())),
-        Kind::GlobalThreats => s
-            .threats
-            .as_ref()
-            .and_then(|r| r.indicators.as_ref())
-            .map(|i| format!("{} IPs · {} CC", i.total, i.countries.len()))
-            .unwrap_or_else(|| "World threat grid".into()),
-        Kind::Weather => s
-            .lines
-            .first()
-            .map(|line| {
-                let fields: Vec<_> = line
-                    .split_whitespace()
-                    .take_while(|field| !field.contains("°C"))
-                    .collect();
-                let city = fields.join(" ");
-                let temp = line
-                    .split_whitespace()
-                    .find(|field| field.contains("°C"))
-                    .unwrap_or("");
-                format!("{city} {temp}")
-            })
-            .unwrap_or_default(),
+        Kind::Threats => threat_summary(s),
+        Kind::GlobalThreats => global_threat_summary(s),
+        Kind::Weather => weather_summary(s),
         Kind::Seismology => s
             .seismic
             .as_ref()
@@ -347,20 +332,64 @@ fn summary(widget: &Widget, sources: &dyn SnapshotLookup) -> String {
             .unwrap_or_default(),
         Kind::Flights => format!("{} aircraft", s.points.len()),
         Kind::System => system_summary(s),
-        Kind::GridPulse => s.grid.as_ref().map_or_else(
-            || "AWAITING SOURCE".into(),
-            |g| match (&g.mix, g.periods.len()) {
-                (Some(mix), n) if n > 0 => format!("{} fuels · {n} periods", mix.fuels.len()),
-                (Some(mix), _) => format!("{} fuel shares", mix.fuels.len()),
-                (None, n) => format!("{n} periods"),
-            },
-        ),
-        _ => s
-            .lines
-            .first()
-            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-            .unwrap_or_else(|| "AWAITING SOURCE".into()),
-    };
+        Kind::GridPulse => grid_summary(s),
+        _ => generic_line_summary(s),
+    }
+}
+
+fn threat_summary(s: &Snapshot) -> String {
+    s.threats
+        .as_ref()
+        .and_then(|r| r.sources.as_ref())
+        .map(|r| format!("{} reported sources", r.len()))
+        .unwrap_or_else(|| format!("{} map points", s.points.len()))
+}
+
+fn global_threat_summary(s: &Snapshot) -> String {
+    s.threats
+        .as_ref()
+        .and_then(|r| r.indicators.as_ref())
+        .map(|i| format!("{} IPs · {} CC", i.total, i.countries.len()))
+        .unwrap_or_else(|| "World threat grid".into())
+}
+
+fn weather_summary(s: &Snapshot) -> String {
+    s.lines
+        .first()
+        .map(|line| {
+            let fields: Vec<_> = line
+                .split_whitespace()
+                .take_while(|field| !field.contains("°C"))
+                .collect();
+            let city = fields.join(" ");
+            let temp = line
+                .split_whitespace()
+                .find(|field| field.contains("°C"))
+                .unwrap_or("");
+            format!("{city} {temp}")
+        })
+        .unwrap_or_default()
+}
+
+fn grid_summary(s: &Snapshot) -> String {
+    s.grid.as_ref().map_or_else(
+        || "AWAITING SOURCE".into(),
+        |g| match (&g.mix, g.periods.len()) {
+            (Some(mix), n) if n > 0 => format!("{} fuels · {n} periods", mix.fuels.len()),
+            (Some(mix), _) => format!("{} fuel shares", mix.fuels.len()),
+            (None, n) => format!("{n} periods"),
+        },
+    )
+}
+
+fn generic_line_summary(s: &Snapshot) -> String {
+    s.lines
+        .first()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_else(|| "AWAITING SOURCE".into())
+}
+
+fn finish_summary(s: &Snapshot, detail: String) -> String {
     if s.error.is_some() && s.has_observations() && !s.source.starts_with("LOCAL DISPLAY DATA") {
         format!("CACHED · {detail}")
     } else {
@@ -378,24 +407,29 @@ fn system_summary(s: &Snapshot) -> String {
 }
 
 pub(super) fn origin(kind: Kind, data: &dyn SnapshotLookup, mode: Mode) -> &'static str {
-    if kind == Kind::PulseLog {
-        return "BUS";
-    }
-    if kind == Kind::Scope {
-        return if mode == Mode::Demo { "SIM" } else { "AUDIO" };
-    }
-    if kind == Kind::Globe {
-        return "COMPOSITE";
-    }
-    if kind == Kind::Opsec {
-        return "OPSEC";
+    if let Some(label) = fixed_origin(kind, mode) {
+        return label;
     }
     let Some(key) = kind.source_key() else {
         return "SYNTH";
     };
-    let Some(s) = data.get(key) else {
-        return "WAIT";
-    };
+    data.get(key)
+        .map(|s| snapshot_origin(kind, s))
+        .unwrap_or("WAIT")
+}
+
+fn fixed_origin(kind: Kind, mode: Mode) -> Option<&'static str> {
+    match kind {
+        Kind::PulseLog => Some("BUS"),
+        Kind::Scope if mode == Mode::Demo => Some("SIM"),
+        Kind::Scope => Some("AUDIO"),
+        Kind::Globe => Some("COMPOSITE"),
+        Kind::Opsec => Some("OPSEC"),
+        _ => None,
+    }
+}
+
+fn snapshot_origin(kind: Kind, s: &Snapshot) -> &'static str {
     if s.source.starts_with("LOCAL DISPLAY DATA") {
         return "SIM";
     }

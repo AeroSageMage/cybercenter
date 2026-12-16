@@ -520,89 +520,54 @@ impl FeedManager {
         }
     }
 
-    fn apply(&mut self, item: ResultItem) {
-        let Some(entry) = self.entries.get_mut(&item.key) else {
+    fn apply(&mut self, mut item: ResultItem) {
+        let Some(provider) = self.prepare_entry(&mut item) else {
             return;
         };
-        if !entry.pending || entry.pending_ticket != item.ticket {
-            return;
-        }
-        entry.pending = false;
-        let Some(outcome) = item.outcome else {
-            entry.clear_timing();
+        let Some(outcome) = item.outcome.take() else {
             return;
         };
-        let provider = entry.provider;
-        let share_satellites = provider == "satellites" && outcome.is_ok();
+        let share_satellites = should_share_satellites(provider, outcome.is_ok());
         let applied_at = now();
-        match outcome {
-            Ok(mut data) => {
-                let shared_delay = if provider == "flights" {
-                    data.min_delay.unwrap_or(0)
-                } else {
-                    0
-                }
-                .max(data.retry_after.unwrap_or(0))
-                .max(provider_cooldown(provider, &self.credentials));
-                let minimum_delay = data
-                    .min_delay
-                    .unwrap_or(0)
-                    .max(data.retry_after.unwrap_or(0));
-                entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
-                extend_provider_deadline(
-                    &mut self.provider_next,
-                    provider,
-                    applied_at.saturating_add(shared_delay),
-                );
-                entry.failures = 0;
-                if let Some(json) = data.satellite_json {
-                    entry.satellite_orbits =
-                        satellites::prepare_json(&json, &entry.config.satellites)
-                            .unwrap_or_default();
-                    entry.satellite_json = Some(json);
-                    entry.satellite_window.invalidate();
-                }
-                merge_history(entry, &mut data.snapshot);
-                if provider == "grid"
-                    && let Some(old) = &entry.snapshot
-                {
-                    grid::retain_partial(old, &mut data.snapshot);
-                }
-                if provider == "service-status"
-                    && let Some(old) = &entry.snapshot
-                {
-                    service_status::retain_partial(old, &mut data.snapshot);
-                }
-                if provider == "releases"
-                    && let Some(old) = &entry.snapshot
-                {
-                    releases::retain_partial(old, &mut data.snapshot);
-                }
-                entry.snapshot = Some(data.snapshot);
-            }
-            Err(err) => {
-                let shared_delay = err
-                    .retry_after
-                    .unwrap_or(0)
-                    .max(provider_cooldown(provider, &self.credentials));
-                entry.failures = entry.failures.saturating_add(1);
-                let backoff = (30u64.saturating_mul(1u64 << entry.failures.min(7))).min(3600);
-                let minimum_delay = backoff.max(err.retry_after.unwrap_or(0));
-                entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
-                extend_provider_deadline(
-                    &mut self.provider_next,
-                    provider,
-                    applied_at.saturating_add(shared_delay),
-                );
-                let snapshot = entry.snapshot.get_or_insert_with(|| empty(provider));
-                snapshot.error = Some(crate::model::sanitize(&err.message));
-            }
-        }
+        let cooldown = provider_cooldown(provider, &self.credentials);
+        let shared_delay = self.record_on_entry(&item.key, provider, outcome, applied_at, cooldown);
+        extend_provider_deadline(
+            &mut self.provider_next,
+            provider,
+            applied_at.saturating_add(shared_delay),
+        );
         if share_satellites {
             self.share_satellite_result(&item.key);
         }
         self.save_cache(&item.key);
         self.dirty_entries.insert(item.key);
+    }
+
+    fn prepare_entry(&mut self, item: &mut ResultItem) -> Option<&'static str> {
+        let entry = self.entries.get_mut(&item.key)?;
+        if !result_is_current(entry, item.ticket) {
+            return None;
+        }
+        entry.pending = false;
+        if item.outcome.is_none() {
+            entry.clear_timing();
+            return None;
+        }
+        Some(entry.provider)
+    }
+
+    fn record_on_entry(
+        &mut self,
+        key: &str,
+        provider: &'static str,
+        outcome: Result<Acquired, FeedError>,
+        applied_at: u64,
+        cooldown: u64,
+    ) -> u64 {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return 0;
+        };
+        record_outcome(entry, provider, outcome, applied_at, cooldown)
     }
 
     fn schedule(&mut self) {
@@ -785,6 +750,106 @@ impl FeedManager {
             self.entries.remove(&key);
         }
     }
+}
+
+fn result_is_current(entry: &FeedEntry, ticket: u64) -> bool {
+    entry.pending && entry.pending_ticket == ticket
+}
+
+fn should_share_satellites(provider: &str, succeeded: bool) -> bool {
+    provider == "satellites" && succeeded
+}
+
+fn record_outcome(
+    entry: &mut FeedEntry,
+    provider: &'static str,
+    outcome: Result<Acquired, FeedError>,
+    applied_at: u64,
+    cooldown: u64,
+) -> u64 {
+    match outcome {
+        Ok(data) => store_success(entry, provider, data, applied_at, cooldown),
+        Err(err) => store_failure(entry, provider, err, applied_at, cooldown),
+    }
+}
+
+fn store_success(
+    entry: &mut FeedEntry,
+    provider: &'static str,
+    mut data: Acquired,
+    applied_at: u64,
+    cooldown: u64,
+) -> u64 {
+    let shared_delay = success_shared_delay(provider, &data, cooldown);
+    let minimum_delay = data
+        .min_delay
+        .unwrap_or(0)
+        .max(data.retry_after.unwrap_or(0));
+    entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
+    entry.failures = 0;
+    store_satellite_json(entry, data.satellite_json.take());
+    merge_history(entry, &mut data.snapshot);
+    retain_provider_partial(provider, entry.snapshot.as_ref(), &mut data.snapshot);
+    entry.snapshot = Some(data.snapshot);
+    shared_delay
+}
+
+fn success_shared_delay(provider: &str, data: &Acquired, cooldown: u64) -> u64 {
+    let flight_delay = if provider == "flights" {
+        data.min_delay.unwrap_or(0)
+    } else {
+        0
+    };
+    flight_delay
+        .max(data.retry_after.unwrap_or(0))
+        .max(cooldown)
+}
+
+fn store_satellite_json(entry: &mut FeedEntry, json: Option<String>) {
+    let Some(json) = json else {
+        return;
+    };
+    entry.satellite_orbits =
+        satellites::prepare_json(&json, &entry.config.satellites).unwrap_or_default();
+    entry.satellite_json = Some(json);
+    entry.satellite_window.invalidate();
+}
+
+fn retain_provider_partial(provider: &str, previous: Option<&Snapshot>, snap: &mut Snapshot) {
+    let Some(previous) = previous else {
+        return;
+    };
+    if provider == "grid" {
+        grid::retain_partial(previous, snap);
+        return;
+    }
+    if provider == "service-status" {
+        service_status::retain_partial(previous, snap);
+        return;
+    }
+    if provider == "releases" {
+        releases::retain_partial(previous, snap);
+    }
+}
+
+fn store_failure(
+    entry: &mut FeedEntry,
+    provider: &'static str,
+    err: FeedError,
+    applied_at: u64,
+    cooldown: u64,
+) -> u64 {
+    let shared_delay = err.retry_after.unwrap_or(0).max(cooldown);
+    entry.failures = entry.failures.saturating_add(1);
+    let minimum_delay = failure_backoff(entry.failures).max(err.retry_after.unwrap_or(0));
+    entry.set_timing(applied_at, applied_at.saturating_add(minimum_delay));
+    let snapshot = entry.snapshot.get_or_insert_with(|| empty(provider));
+    snapshot.error = Some(crate::model::sanitize(&err.message));
+    shared_delay
+}
+
+fn failure_backoff(failures: u32) -> u64 {
+    (30u64.saturating_mul(1u64 << failures.min(7))).min(3600)
 }
 
 fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {

@@ -1058,16 +1058,7 @@ fn finish_cells(
     if ascii && buf.area == area {
         // Normal terminal frames have a contiguous viewport. Combine the
         // two accessibility transforms when both are enabled.
-        if monochrome {
-            for cell in &mut buf.content {
-                monochrome_cell(cell, pal);
-                ascii_cell(cell);
-            }
-        } else {
-            for cell in &mut buf.content {
-                ascii_cell(cell);
-            }
-        }
+        finish_full_viewport(buf, monochrome, pal);
         return;
     }
     if monochrome {
@@ -1077,11 +1068,32 @@ fn finish_cells(
     }
     if ascii {
         // Preserve the draw rectangle when it is smaller than the buffer.
-        for y in area.y..area.y + area.height {
-            for x in area.x..area.x + area.width {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    ascii_cell(cell);
-                }
+        ascii_viewport(buf, area);
+    }
+}
+
+fn finish_full_viewport(
+    buf: &mut ratatui::buffer::Buffer,
+    monochrome: bool,
+    pal: crate::palette::Palette,
+) {
+    if monochrome {
+        for cell in &mut buf.content {
+            monochrome_cell(cell, pal);
+            ascii_cell(cell);
+        }
+        return;
+    }
+    for cell in &mut buf.content {
+        ascii_cell(cell);
+    }
+}
+
+fn ascii_viewport(buf: &mut ratatui::buffer::Buffer, area: Rect) {
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                ascii_cell(cell);
             }
         }
     }

@@ -5,7 +5,7 @@ use crate::{
     scenes::SceneState,
     theme::{self, AMBER, BAR, GRID, MUTED, TEAL, TEXT, bold, fg, row, write},
 };
-use ratatui::{buffer::Buffer, layout::Rect};
+use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 
 pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot) {
     if r.is_empty() {
@@ -195,40 +195,70 @@ fn kp_timeline(buf: &mut Buffer, r: Rect, periods: &[KpPeriod], now: u64) {
         );
         return;
     }
-    if r.width >= 28 && r.height >= 4 {
-        let footer = r.y + r.height - 1;
-        write(buf, Rect::new(r.x + 2, footer, 4, 1), "-48h", fg(MUTED));
-        write(
-            buf,
-            Rect::new(r.right() - 4, footer, 4, 1),
-            "+48h",
-            fg(MUTED),
-        );
-    }
+    kp_footer(buf, r);
     let width = usize::from(r.width - 2);
     for (offset, start, end) in kp_display_columns(width) {
-        let x = r.x + 2 + offset as u16;
-        if start <= KP_PAST && KP_PAST < end && r.height >= 4 {
-            let label = Rect::new(x, r.y + r.height - 1, r.right().saturating_sub(x), 1);
-            write(buf, label, "^ NOW", fg(MUTED));
-        }
-        let peak = bins[start..end]
-            .iter()
-            .flatten()
-            .max_by(|a, b| a.index.total_cmp(&b.index).then(a.phase.cmp(&b.phase)));
-        let Some(peak) = peak else { continue };
-        let (sym, color) = match peak.phase {
-            KpPhase::Observed => ("o", TEAL),
-            KpPhase::Estimated => ("e", TEXT),
-            KpPhase::Predicted => ("p", MUTED),
-        };
-        let style = fg(if peak.index >= 5.0 { AMBER } else { color });
-        let height =
-            ((peak.index * f64::from(plot_height) / 9.0).ceil() as u16).clamp(1, plot_height);
-        for y in r.y + plot_height + 1 - height..=r.y + plot_height {
-            if let Some(cell) = buf.cell_mut((x, y)) {
-                cell.set_symbol(sym).set_style(style);
-            }
+        draw_kp_column(buf, r, &bins, plot_height, offset, start, end);
+    }
+}
+
+fn kp_footer(buf: &mut Buffer, r: Rect) {
+    if r.width < 28 || r.height < 4 {
+        return;
+    }
+    let footer = r.y + r.height - 1;
+    write(buf, Rect::new(r.x + 2, footer, 4, 1), "-48h", fg(MUTED));
+    write(
+        buf,
+        Rect::new(r.right() - 4, footer, 4, 1),
+        "+48h",
+        fg(MUTED),
+    );
+}
+
+fn kp_peak(bins: &[Option<KpPeriod>], start: usize, end: usize) -> Option<&KpPeriod> {
+    bins[start..end]
+        .iter()
+        .flatten()
+        .max_by(|a, b| a.index.total_cmp(&b.index).then(a.phase.cmp(&b.phase)))
+}
+
+fn kp_glyph(peak: &KpPeriod) -> (&str, Color) {
+    match peak.phase {
+        KpPhase::Observed => ("o", TEAL),
+        KpPhase::Estimated => ("e", TEXT),
+        KpPhase::Predicted => ("p", MUTED),
+    }
+}
+
+fn draw_kp_now(buf: &mut Buffer, r: Rect, x: u16, start: usize, end: usize) {
+    if !(start..end).contains(&KP_PAST) || r.height < 4 {
+        return;
+    }
+    let label = Rect::new(x, r.y + r.height - 1, r.right().saturating_sub(x), 1);
+    write(buf, label, "^ NOW", fg(MUTED));
+}
+
+fn draw_kp_column(
+    buf: &mut Buffer,
+    r: Rect,
+    bins: &[Option<KpPeriod>],
+    plot_height: u16,
+    offset: usize,
+    start: usize,
+    end: usize,
+) {
+    let x = r.x + 2 + offset as u16;
+    draw_kp_now(buf, r, x, start, end);
+    let Some(peak) = kp_peak(bins, start, end) else {
+        return;
+    };
+    let (sym, color) = kp_glyph(peak);
+    let style = fg(if peak.index >= 5.0 { AMBER } else { color });
+    let height = ((peak.index * f64::from(plot_height) / 9.0).ceil() as u16).clamp(1, plot_height);
+    for y in r.y + plot_height + 1 - height..=r.y + plot_height {
+        if let Some(cell) = buf.cell_mut((x, y)) {
+            cell.set_symbol(sym).set_style(style);
         }
     }
 }
@@ -239,13 +269,8 @@ fn chart(buf: &mut Buffer, r: Rect, s: &Snapshot, key: &str, ascii: bool, reduce
         kp_timeline(buf, r, periods, crate::model::now());
         return;
     }
-    let title = if flux {
-        "GOES X-RAY  /  6h"
-    } else {
-        "PLANETARY Kp  /  3h bins"
-    };
     theme::fill(buf, row(r, 0), BAR);
-    write(buf, row(r, 0), title, bold(if flux { AMBER } else { TEAL }));
+    write(buf, row(r, 0), chart_title(flux), bold(chart_color(flux)));
     let Some(data) = s.histories.get(key).filter(|v| !v.is_empty()) else {
         write(buf, row(r, 1), "History unavailable", fg(MUTED));
         return;
@@ -256,38 +281,65 @@ fn chart(buf: &mut Buffer, r: Rect, s: &Snapshot, key: &str, ascii: bool, reduce
     }
     let x = r.width.min(3);
     let area = Rect::new(r.x + x, r.y + 1, r.width - x, h);
+    chart_axes(buf, r, h, flux);
+    if flux {
+        draw_xray(buf, area, data, s.fetched, ascii, reduced_color);
+    } else {
+        draw_kp_bars(buf, area, data, s.fetched, ascii, reduced_color);
+    }
+}
+
+fn chart_title(flux: bool) -> &'static str {
+    if flux {
+        "GOES X-RAY  /  6h"
+    } else {
+        "PLANETARY Kp  /  3h bins"
+    }
+}
+
+fn chart_color(flux: bool) -> Color {
+    if flux { AMBER } else { TEAL }
+}
+
+fn chart_axes(buf: &mut Buffer, r: Rect, h: u16, flux: bool) {
     write(buf, row(r, 1), if flux { "X" } else { "9" }, fg(MUTED));
     if h > 1 {
         write(buf, row(r, h), if flux { "A" } else { "0" }, fg(MUTED));
     }
-    if flux {
-        draw_xray(buf, area, data, s.fetched, ascii, reduced_color);
+}
+
+fn draw_kp_bars(
+    buf: &mut Buffer,
+    area: Rect,
+    data: &[f64],
+    fetched: u64,
+    ascii: bool,
+    reduced_color: bool,
+) {
+    let sig = holo::sig_hash(&[
+        601,
+        fetched,
+        data.len() as u64,
+        data.first().copied().unwrap_or(0.0).to_bits(),
+        data.last().copied().unwrap_or(0.0).to_bits(),
+        data[data.len() / 2].to_bits(),
+        holo::palette_hash(theme::pal()) as u64,
+    ]);
+    let gpu_drawn = kitty::render_panel(area, sig, |pix| {
+        let levels: Vec<f32> = data
+            .iter()
+            .map(|&v| (v / 9.0).clamp(0.0, 1.0) as f32)
+            .collect();
+        fb::draw_bars_gpu(pix, &levels, None);
+    });
+    if gpu_drawn {
+        holo::register_rect(area);
     } else {
-        let sig = holo::sig_hash(&[
-            601,
-            s.fetched,
-            data.len() as u64,
-            data.first().copied().unwrap_or(0.0).to_bits(),
-            data.last().copied().unwrap_or(0.0).to_bits(),
-            data[data.len() / 2].to_bits(),
-            holo::palette_hash(theme::pal()) as u64,
-        ]);
-        let gpu_drawn = kitty::render_panel(area, sig, |pix| {
-            let levels: Vec<f32> = data
-                .iter()
-                .map(|&v| (v / 9.0).clamp(0.0, 1.0) as f32)
-                .collect();
-            fb::draw_bars_gpu(pix, &levels, None);
-        });
-        if gpu_drawn {
-            holo::register_rect(area);
-        } else {
-            let levels: Vec<f32> = data
-                .iter()
-                .map(|&v| (v / 9.0).clamp(0.0, 1.0) as f32)
-                .collect();
-            encode::draw_bars(buf, area, &levels, None, ascii, reduced_color);
-        }
+        let levels: Vec<f32> = data
+            .iter()
+            .map(|&v| (v / 9.0).clamp(0.0, 1.0) as f32)
+            .collect();
+        encode::draw_bars(buf, area, &levels, None, ascii, reduced_color);
     }
 }
 

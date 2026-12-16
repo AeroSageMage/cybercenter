@@ -485,18 +485,29 @@ fn emit_slot(out: &mut impl Write, st: &mut KittyState, i: usize) -> io::Result<
         write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
     }
     write!(out, "\x1b[{};{}H", slot.area.y + 1, slot.area.x + 1)?;
-    if st.caps.mode != GpuMode::KittyShm || !emit_slot_shm(out, st, i, id)? {
-        let slot = &st.slots[i];
-        if st.caps.mode != GpuMode::KittyDirect
-            || !st.compress_direct
-            || !try_emit_slot_direct_zlib(out, slot, id)?
-        {
-            emit_slot_direct(out, slot, id)?;
-        }
-    }
+    emit_slot_payload(out, st, i, id)?;
     st.slots[i].dirty = false;
     st.slots[i].moved = false;
     Ok(())
+}
+
+fn emit_slot_payload(
+    out: &mut impl Write,
+    st: &mut KittyState,
+    i: usize,
+    id: u32,
+) -> io::Result<()> {
+    if st.caps.mode == GpuMode::KittyShm && emit_slot_shm(out, st, i, id)? {
+        return Ok(());
+    }
+    let slot = &st.slots[i];
+    if st.caps.mode == GpuMode::KittyDirect
+        && st.compress_direct
+        && try_emit_slot_direct_zlib(out, slot, id)?
+    {
+        return Ok(());
+    }
+    emit_slot_direct(out, slot, id)
 }
 
 fn emit_slot_shm(out: &mut impl Write, st: &mut KittyState, i: usize, id: u32) -> io::Result<bool> {
@@ -528,6 +539,17 @@ fn try_emit_slot_direct_zlib(out: &mut impl Write, slot: &SlotState, id: u32) ->
     if len < 4 * CHUNK {
         return Ok(false);
     }
+    let compressed = compress_slot_direct_rgb(slot, len)?;
+    let wire_len = compressed.len().div_ceil(3) * 4;
+    if wire_len >= len {
+        return Ok(false);
+    }
+    emit_slot_direct_zlib_chunks(out, slot, id, &compressed)?;
+    Ok(true)
+}
+
+fn compress_slot_direct_rgb(slot: &SlotState, len: usize) -> io::Result<Vec<u8>> {
+    const CHUNK: usize = 4096;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
     let mut rgba = [0u8; CHUNK];
     let mut rgb = [0u8; 3 * CHUNK / 4];
@@ -545,13 +567,19 @@ fn try_emit_slot_direct_zlib(out: &mut impl Write, slot: &SlotState, id: u32) ->
         }
         encoder.write_all(&rgb[..used])?;
     }
-    let compressed = encoder.finish()?;
+    encoder.finish()
+}
+
+fn emit_slot_direct_zlib_chunks(
+    out: &mut impl Write,
+    slot: &SlotState,
+    id: u32,
+    compressed: &[u8],
+) -> io::Result<()> {
+    const CHUNK: usize = 4096;
     let wire_len = compressed.len().div_ceil(3) * 4;
-    if wire_len >= len {
-        return Ok(false);
-    }
     let mut encoded = String::with_capacity(wire_len);
-    encode_base64(&compressed, &mut encoded);
+    encode_base64(compressed, &mut encoded);
     let (area, w, h) = (slot.area, slot.w, slot.h);
     let chunks = encoded.as_bytes().chunks(CHUNK);
     let count = chunks.len();
@@ -569,7 +597,7 @@ fn try_emit_slot_direct_zlib(out: &mut impl Write, slot: &SlotState, id: u32) ->
         out.write_all(chunk)?;
         out.write_all(b"\x1b\\")?;
     }
-    Ok(true)
+    Ok(())
 }
 
 fn emit_slot_direct(out: &mut impl Write, slot: &SlotState, id: u32) -> io::Result<()> {

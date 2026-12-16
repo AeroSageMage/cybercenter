@@ -68,36 +68,63 @@ fn ingest(snap: &mut Snapshot, key: &str, raw: &str) -> Result<(), FeedError> {
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_else(|| std::slice::from_ref(&json));
-    let mut readings = Vec::new();
-    for row in rows {
-        if key == "flare" {
-            if let Some(class) = row["max_class"]
-                .as_str()
-                .or_else(|| row["current_class"].as_str())
-            {
-                snap.lines.push(format!("FLARE  {}", sanitize(class)));
-                snap.observed = snap.observed.max(timestamp(&row["time_tag"]));
-            }
-        } else if let Some(value) = reading(key, row) {
-            readings.push(value);
-            let time = if row.is_array() {
-                &row[0]
-            } else {
-                &row["time_tag"]
-            };
-            snap.observed = snap.observed.max(timestamp(time));
-        }
-    }
+    let readings = ingest_rows(snap, key, rows);
     if let Some(last) = readings.last() {
-        let line = match key {
-            "xray" => format!("X-RAY  {last:.2e} W/m²"),
-            "wind" => format!("WIND   {last:.0} km/s"),
-            _ => format!("Kp     {last:.2}"),
-        };
-        snap.lines.push(line);
+        snap.lines.push(measurement_line(key, *last));
         snap.histories.insert(key.into(), readings);
     }
     Ok(())
+}
+
+fn ingest_rows(snap: &mut Snapshot, key: &str, rows: &[Value]) -> Vec<f64> {
+    let mut readings = Vec::new();
+    for row in rows {
+        ingest_row(snap, key, row, &mut readings);
+    }
+    readings
+}
+
+fn ingest_row(snap: &mut Snapshot, key: &str, row: &Value, readings: &mut Vec<f64>) {
+    if key == "flare" {
+        record_flare(snap, row);
+        return;
+    }
+    if let Some(value) = reading(key, row) {
+        readings.push(value);
+        snap.observed = snap.observed.max(timestamp(row_time(row)));
+    }
+}
+
+fn record_flare(snap: &mut Snapshot, row: &Value) {
+    let Some(class) = flare_class(row) else {
+        return;
+    };
+    snap.lines.push(format!("FLARE  {}", sanitize(class)));
+    snap.observed = snap.observed.max(timestamp(&row["time_tag"]));
+}
+
+fn flare_class(row: &Value) -> Option<&str> {
+    row["max_class"]
+        .as_str()
+        .or_else(|| row["current_class"].as_str())
+}
+
+fn row_time(row: &Value) -> &Value {
+    if row.is_array() {
+        &row[0]
+    } else {
+        &row["time_tag"]
+    }
+}
+
+fn measurement_line(key: &str, last: f64) -> String {
+    if key == "xray" {
+        return format!("X-RAY  {last:.2e} W/m²");
+    }
+    if key == "wind" {
+        return format!("WIND   {last:.0} km/s");
+    }
+    format!("Kp     {last:.2}")
 }
 
 fn ingest_kp_outlook(snap: &mut Snapshot, json: &Value) -> Result<(), FeedError> {

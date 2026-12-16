@@ -1,10 +1,11 @@
 //! River Gauge: independent time-aligned flow and height traces.
 use crate::{
+    coastal_view::plot,
     config::RIVER_DEFAULT_STATION,
-    holo::braille::with_braille,
+    holo::{self, braille::with_braille, color_rgb, fb::PixelFb, kitty},
     model::{RiverReport, RiverSample, Snapshot},
     scenes::SceneState,
-    theme::{AMBER, BAR, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, right, row, write},
+    theme::{self, AMBER, BAR, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, right, row, write},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use std::sync::Arc;
@@ -15,7 +16,7 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, ctx: &SceneState) {
         let note = source
             .and_then(|s| s.error.as_deref())
             .unwrap_or("Waiting for USGS gauge");
-        write(buf, row(area, 0), note, fg(MUTED));
+        write(buf, row(area, 0), &plot::source(note, ctx.ascii), fg(MUTED));
         return;
     };
     let name = if report.site.strip_prefix("USGS-") == Some(RIVER_DEFAULT_STATION) {
@@ -24,7 +25,12 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, ctx: &SceneState) {
         &report.site
     };
     let title = format!("{name} / {}", if ctx.demo { "DEMO" } else { "USGS" });
-    write(buf, row(area, 0), &title, bold(TEAL));
+    write(
+        buf,
+        row(area, 0),
+        &plot::source(&title, ctx.ascii),
+        bold(TEAL),
+    );
     readout(buf, row(area, 1), &report.flow, ctx, ("FLOW", "cfs"));
     readout(buf, row(area, 2), &report.height, ctx, ("HEIGHT", "ft"));
     let note = if ctx.demo {
@@ -78,51 +84,113 @@ fn readout(
     );
 }
 
+#[derive(Clone, Copy)]
+enum Channel {
+    Flow,
+    Height,
+}
+
+impl Channel {
+    fn series(self, report: &RiverReport) -> &[RiverSample] {
+        match self {
+            Self::Flow => &report.flow,
+            Self::Height => &report.height,
+        }
+    }
+
+    fn label(self) -> (&'static str, Color) {
+        match self {
+            Self::Flow => ("STREAMFLOW (cfs)", MINT),
+            Self::Height => ("GAUGE HEIGHT (ft)", TEAL),
+        }
+    }
+
+    fn signature(self, report: &RiverReport) -> u64 {
+        let mut data = holo::Signature::new();
+        for s in self.series(report) {
+            data.push(s.time);
+            data.push(s.value.to_bits());
+            data.push(u64::from(s.provisional));
+        }
+        let domain = match self {
+            Self::Flow => 814,
+            Self::Height => 815,
+        };
+        holo::sig_hash(&[
+            domain,
+            report.start,
+            report.end,
+            data.finish(),
+            holo::palette_hash(theme::pal()) as u64,
+        ])
+    }
+}
+
 fn charts(buf: &mut Buffer, r: Rect, ctx: &SceneState, report: &RiverReport) {
-    let flow = (&report.flow[..], "STREAMFLOW (cfs)", MINT);
-    let height = (&report.height[..], "GAUGE HEIGHT (ft)", TEAL);
-    if flow.0.is_empty() || height.0.is_empty() {
-        chart(
-            buf,
-            r,
-            ctx,
-            report,
-            if flow.0.is_empty() { height } else { flow },
-        );
-    } else if r.width >= 70 {
+    let wide = r.width >= 70;
+    let mut draw = |area, channel| chart(buf, area, ctx, report, channel, wide);
+    if report.flow.is_empty() {
+        draw(r, Channel::Height);
+    } else if report.height.is_empty() {
+        draw(r, Channel::Flow);
+    } else if wide {
         let w = r.width / 2;
-        chart(buf, Rect { width: w - 1, ..r }, ctx, report, flow);
-        chart(
-            buf,
+        draw(Rect { width: w - 1, ..r }, Channel::Flow);
+        draw(
             Rect::new(r.x + w, r.y, r.width - w, r.height),
-            ctx,
-            report,
-            height,
+            Channel::Height,
         );
     } else if r.height >= 10 {
         let h = r.height / 2;
-        chart(buf, Rect { height: h, ..r }, ctx, report, flow);
-        chart(
-            buf,
+        draw(Rect { height: h, ..r }, Channel::Flow);
+        draw(
             Rect::new(r.x, r.y + h, r.width, r.height - h),
-            ctx,
-            report,
-            height,
+            Channel::Height,
         );
     } else {
-        chart(buf, r, ctx, report, flow);
+        draw(r, Channel::Flow);
     }
+}
+
+fn stats_header(
+    buf: &mut Buffer,
+    r: Rect,
+    title: &str,
+    series: &[RiverSample],
+    min: f64,
+    max: f64,
+) -> u16 {
+    let avg = series.iter().map(|s| s.value).sum::<f64>() / series.len() as f64;
+    let width = usize::from(r.width);
+    let mut stats = format!("MIN {min:.2}  AVG {avg:.2}  PEAK {max:.2}");
+    if title.len() + stats.len() >= width {
+        stats = format!("MIN {min:.0} AVG {avg:.0} PEAK {max:.0}");
+    }
+    if stats.len() > width {
+        stats = format!("MIN {min:.1e} AVG {avg:.1e} PEAK {max:.1e}");
+    }
+    if stats.len() > width {
+        return 0;
+    }
+    let extra = u16::from(title.len() + stats.len() >= width);
+    if extra > 0 {
+        theme::fill(buf, row(r, 1), BAR);
+    }
+    right(buf, row(r, extra), &stats, fg(TEXT));
+    extra
 }
 
 fn chart(
     buf: &mut Buffer,
-    r: Rect,
+    mut r: Rect,
     ctx: &SceneState,
     report: &RiverReport,
-    channel: (&[RiverSample], &str, Color),
+    channel: Channel,
+    wide: bool,
 ) {
-    let (series, title, color) = channel;
-    crate::theme::fill(buf, row(r, 0), BAR);
+    let series = channel.series(report);
+    let (title, color) = channel.label();
+    theme::fill(buf, row(r, 0), BAR);
     write(buf, row(r, 0), title, bold(color));
     if series.is_empty() || r.height < 4 {
         return;
@@ -132,8 +200,18 @@ fn chart(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| {
             (a.min(s.value), b.max(s.value))
         });
+    if wide {
+        let extra = stats_header(buf, r, title, series, min, max);
+        r.y += extra;
+        r.height -= extra;
+    }
     let scale = (max - min).max(0.05);
-    let span = report.end.saturating_sub(report.start).max(1) as f64;
+    let axes = plot::Axes {
+        start: report.start,
+        end: report.end,
+        min,
+        scale,
+    };
     let labels = 8;
     write(
         buf,
@@ -144,45 +222,66 @@ fn chart(
         &format!("{:.1}", min + scale),
         fg(MUTED),
     );
-    write(
-        buf,
-        Rect {
-            width: labels,
-            ..row(r, r.height - 2)
-        },
-        &format!("{min:.1}"),
-        fg(MUTED),
-    );
+    if r.height >= 4 {
+        write(
+            buf,
+            Rect {
+                width: labels,
+                ..row(r, r.height - 2)
+            },
+            &format!("{min:.1}"),
+            fg(MUTED),
+        );
+    }
     write(buf, row(r, r.height - 1), "24h back", fg(MUTED));
     right(buf, row(r, r.height - 1), "Window end", fg(MUTED));
     let plot = Rect::new(r.x + labels, r.y + 1, r.width - labels, r.height - 2);
-    let gap_limit = series
+    if !ctx.ascii
+        && !ctx.reduced_color
+        && kitty::is_active()
+        && kitty::render_panel_raw(plot, channel.signature(report), |pix| {
+            hydrograph(pix, axes, channel, series, max);
+        })
+    {
+        holo::register_rect(plot);
+        return;
+    }
+    with_braille(plot, buf, ctx.ascii, ctx.reduced_color, |g| {
+        g.grid_hline((g.height() - 1.0) / 2.0, GRID, 4);
+        axes.braille(g, readings(series), gap_limit(series), color);
+    });
+}
+
+fn readings(series: &[RiverSample]) -> impl Iterator<Item = (u64, f64)> + '_ {
+    series.iter().map(|s| (s.time, s.value))
+}
+
+fn gap_limit(series: &[RiverSample]) -> u64 {
+    series
         .windows(2)
         .map(|pair| pair[1].time.saturating_sub(pair[0].time))
         .filter(|&gap| gap > 0)
         .min()
         .unwrap_or(900)
         .saturating_mul(3)
-        .clamp(900, 7200);
-    with_braille(plot, buf, ctx.ascii, ctx.reduced_color, |g| {
-        let (w, h) = (g.width() - 1.0, g.height() - 1.0);
-        g.grid_hline(h / 2.0, GRID, 4);
-        let mut previous = None;
-        for s in series {
-            let xy = (
-                s.time.saturating_sub(report.start) as f64 / span * w,
-                (1.0 - (s.value - min) / scale) * h,
-            );
-            if let Some((time, prev)) = previous
-                && s.time.saturating_sub(time) <= gap_limit
-            {
-                g.line(prev, xy, color, 4);
-            } else {
-                g.dot(xy.0, xy.1, color, 4);
-            }
-            previous = Some((s.time, xy));
-        }
+        .clamp(900, 7200)
+}
+
+fn hydrograph(
+    pix: &mut PixelFb,
+    axes: plot::Axes,
+    channel: Channel,
+    series: &[RiverSample],
+    peak: f64,
+) {
+    let pal = theme::pal();
+    let ink = color_rgb(match channel {
+        Channel::Flow => pal.primary,
+        Channel::Height => pal.secondary,
     });
+    let grid = axes.backdrop(pix);
+    grid.peak(pix, peak);
+    grid.trace(pix, readings(series), gap_limit(series), ink, false);
 }
 
 pub(crate) fn demo(snap: &mut Snapshot) {
@@ -212,4 +311,46 @@ pub(crate) fn demo(snap: &mut Snapshot) {
         flow: stream(6400.0, 9600.0),
         height: stream(2.2, 4.1),
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coastal_view::tests::{check_modes, pixels};
+
+    #[test]
+    fn both_channels_draw_and_cache_independently() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap);
+        let r = Arc::make_mut(snap.river.as_mut().unwrap());
+        let chart = |channel: Channel| {
+            let series = channel.series(r);
+            let min = series.iter().map(|s| s.value).fold(f64::INFINITY, f64::min);
+            let peak = series
+                .iter()
+                .map(|s| s.value)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let axes = plot::Axes {
+                start: r.start,
+                end: r.end,
+                min,
+                scale: peak - min,
+            };
+            assert_eq!(gap_limit(series), 900);
+            pixels(|pix| hydrograph(pix, axes, channel, series, peak))
+        };
+        assert!(chart(Channel::Flow) != chart(Channel::Height));
+        let flow = Channel::Flow.signature(r);
+        let height = Channel::Height.signature(r);
+        r.flow[46].value += 1.0;
+        assert_ne!(flow, Channel::Flow.signature(r));
+        assert_eq!(height, Channel::Height.signature(r));
+    }
+
+    #[test]
+    fn river_ascii_tiny_and_gpu() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap);
+        check_modes("river", snap, render, 2, "PEAK");
+    }
 }

@@ -36,32 +36,47 @@ fn fetch_from(agent: &ureq::Agent, endpoint: &str, config: &Config) -> Result<Ac
 fn parse_batch(raw: &str, cities: &[City]) -> Result<Snapshot, FeedError> {
     let json: Value = serde_json::from_str(raw)
         .map_err(|_| FeedError::new("Invalid Open-Meteo forecast response"))?;
-    let rows = match json {
-        Value::Array(rows) => rows,
-        Value::Object(_) if cities.len() == 1 => vec![json],
-        _ => return Err(FeedError::new("Open-Meteo did not return a forecast batch")),
-    };
-    let indexed = indexed_locations(rows, cities.len(), |row| {
-        let fields = row.as_object()?;
-        match fields.get("location_id") {
-            None => Some(0),
-            Some(id) => usize::try_from(id.as_u64()?).ok(),
-        }
-    })?;
+    let rows = forecast_rows(json, cities.len())?;
+    let indexed = indexed_locations(rows, cities.len(), location_index)?;
     let mut snap = snapshot("weather", "Open-Meteo", 0);
-    for (city, row) in cities.iter().zip(indexed) {
-        if let Some(row) = row
-            && let Ok((weather, observed)) = parse(&row, &city.name)
-        {
-            add_city(&mut snap, city, weather, observed);
-        }
-    }
+    add_forecast_cities(&mut snap, cities, indexed);
     if snap.weather.is_empty() {
         return Err(FeedError::new(
             "No requested city had a usable weather forecast",
         ));
     }
     Ok(snap)
+}
+
+fn forecast_rows(json: Value, city_count: usize) -> Result<Vec<Value>, FeedError> {
+    match json {
+        Value::Array(rows) => Ok(rows),
+        Value::Object(_) if city_count == 1 => Ok(vec![json]),
+        _ => Err(FeedError::new("Open-Meteo did not return a forecast batch")),
+    }
+}
+
+fn location_index(row: &Value) -> Option<usize> {
+    let fields = row.as_object()?;
+    match fields.get("location_id") {
+        None => Some(0),
+        Some(id) => usize::try_from(id.as_u64()?).ok(),
+    }
+}
+
+fn add_forecast_cities(snap: &mut Snapshot, cities: &[City], indexed: Vec<Option<Value>>) {
+    for (city, row) in cities.iter().zip(indexed) {
+        add_forecast_city(snap, city, row);
+    }
+}
+
+fn add_forecast_city(snap: &mut Snapshot, city: &City, row: Option<Value>) {
+    let Some(row) = row else {
+        return;
+    };
+    if let Ok((weather, observed)) = parse(&row, &city.name) {
+        add_city(snap, city, weather, observed);
+    }
 }
 
 fn add_city(snap: &mut Snapshot, city: &City, weather: CityWeather, observed: u64) {

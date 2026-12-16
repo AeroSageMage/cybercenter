@@ -375,18 +375,7 @@ fn empty_status(report: Option<&SeismicReport>, view: SeismicView) -> &'static s
     let Some(report) = report else {
         return "NO SOURCE SNAPSHOT";
     };
-    if let Some(c) = report.coverage {
-        match view {
-            SeismicView::Quakes | SeismicView::Plates if !c.quake_week && !c.quake_day => {
-                return "QUAKE FEEDS UNAVAILABLE";
-            }
-            SeismicView::Volcanoes if !c.eonet && !c.hans && !c.gdacs => {
-                return "VOLCANO FEEDS UNAVAILABLE";
-            }
-            _ => {}
-        }
-    }
-    "NO MATCHES IN SNAPSHOT"
+    coverage_status(report.coverage.as_ref(), view)
 }
 
 fn select_target<'a>(
@@ -411,6 +400,38 @@ fn select_target<'a>(
     let cur_idx = (slot + ctrl.cursor) % len;
     let prev_idx = (slot.saturating_add(len - 1) + ctrl.cursor) % len;
     (Some(events.at(cur_idx)), Some(events.at(prev_idx)))
+}
+
+fn coverage_status(
+    coverage: Option<&crate::model::SeismicCoverage>,
+    view: SeismicView,
+) -> &'static str {
+    let Some(c) = coverage else {
+        return "NO MATCHES IN SNAPSHOT";
+    };
+    if view == SeismicView::Volcanoes {
+        return volcano_feed_status(c);
+    }
+    if view == SeismicView::Quakes || view == SeismicView::Plates {
+        return quake_feed_status(c);
+    }
+    "NO MATCHES IN SNAPSHOT"
+}
+
+fn quake_feed_status(c: &crate::model::SeismicCoverage) -> &'static str {
+    if c.quake_week || c.quake_day {
+        "NO MATCHES IN SNAPSHOT"
+    } else {
+        "QUAKE FEEDS UNAVAILABLE"
+    }
+}
+
+fn volcano_feed_status(c: &crate::model::SeismicCoverage) -> &'static str {
+    if c.eonet || c.hans || c.gdacs {
+        "NO MATCHES IN SNAPSHOT"
+    } else {
+        "VOLCANO FEEDS UNAVAILABLE"
+    }
 }
 
 fn wrap_lon(deg: f64) -> f64 {

@@ -632,6 +632,7 @@ impl App {
                     | KeyCode::PageDown
                     | KeyCode::Home
                     | KeyCode::End
+                    | KeyCode::Char('w' | 'W' | 's' | 'S')
             )
         {
             let (max, page) =
@@ -639,8 +640,8 @@ impl App {
             let scroll = scroll.min(max);
             self.view.screen = Screen::Inspector {
                 scroll: match key.code {
-                    KeyCode::Up => scroll.saturating_sub(1),
-                    KeyCode::Down => (scroll + 1).min(max),
+                    KeyCode::Up | KeyCode::Char('w' | 'W') => scroll.saturating_sub(1),
+                    KeyCode::Down | KeyCode::Char('s' | 'S') => (scroll + 1).min(max),
                     KeyCode::PageUp => scroll.saturating_sub(page),
                     KeyCode::PageDown => (scroll + page).min(max),
                     KeyCode::Home => 0,
@@ -2620,6 +2621,25 @@ mod tests {
         a.open_overlay(Screen::Inspector { scroll: 0 });
         assert!(matches!(a.view.screen, Screen::Inspector { scroll: 0 }));
     }
+
+    #[test]
+    fn inspector_wasd_scrolls_one_line() {
+        let mut a = app();
+        a.resize(36, 12);
+        a.view.config.dashboards[0].widgets[a.view.selected].kind = Kind::Scope;
+        a.open_overlay(Screen::Inspector { scroll: 0 });
+        a.control(KeyCode::Char('s'));
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 1 }));
+        a.control(KeyCode::Char('S'));
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 2 }));
+        a.control(KeyCode::Char('w'));
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 1 }));
+        a.control(KeyCode::Char('W'));
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 0 }));
+        a.control(KeyCode::Char('W'));
+        assert!(matches!(a.view.screen, Screen::Inspector { scroll: 0 }));
+    }
+
     #[test]
     fn mesh_models_roundtrip_without_changing_other_widgets() {
         use crate::mesh::Mesh;

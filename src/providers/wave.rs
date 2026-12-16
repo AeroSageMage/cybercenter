@@ -5,7 +5,7 @@ use crate::{
     model::{WaveReport, WaveSample, now},
 };
 use sgp4::chrono::NaiveDate;
-use std::sync::Arc;
+use std::{str::SplitAsciiWhitespace, sync::Arc};
 
 const URL: &str = "https://www.ndbc.noaa.gov/data/5day2";
 
@@ -44,6 +44,13 @@ fn fetch_from(
     Ok(acquired(snap))
 }
 
+#[derive(Clone, Copy)]
+struct WaveColumns {
+    height: usize,
+    period: Option<usize>,
+    direction: Option<usize>,
+}
+
 fn parse(body: &str, station: &str, clock: u64) -> Result<WaveReport, FeedError> {
     let mut lines = body.lines();
     let header: Vec<_> = lines
@@ -54,67 +61,11 @@ fn parse(body: &str, station: &str, clock: u64) -> Result<WaveReport, FeedError>
     if header.get(..5) != Some(&["#YY", "MM", "DD", "hh", "mm"]) {
         return Err(FeedError::new("Unexpected NOAA buoy header"));
     }
-    let get_col = |name| header.iter().position(|v| *v == name);
-    let height = get_col("WVHT").ok_or_else(|| FeedError::new("Buoy has no wave-height column"))?;
-    let period = get_col("DPD");
-    let direction = get_col("MWD");
+    let columns = wave_columns(&header)?;
     let first_hour = (clock / 3600).saturating_sub(23);
     let mut hours: [Option<WaveSample>; 24] = [None; 24];
     for line in lines.take(1800) {
-        let mut fields = line.split_ascii_whitespace();
-        let date = (|| {
-            let y = fields.next()?.parse().ok()?;
-            let m = fields.next()?.parse().ok()?;
-            let d = fields.next()?.parse().ok()?;
-            let h = fields.next()?.parse().ok()?;
-            let min = fields.next()?.parse().ok()?;
-            let stamp = NaiveDate::from_ymd_opt(y, m, d)?
-                .and_hms_opt(h, min, 0)?
-                .and_utc()
-                .timestamp();
-            u64::try_from(stamp).ok()
-        })();
-        let Some(time) = date.filter(|&t| t <= clock) else {
-            continue;
-        };
-        let Some(slot) = (time / 3600)
-            .checked_sub(first_hour)
-            .and_then(|idx| hours.get_mut(idx as usize))
-        else {
-            continue;
-        };
-        if slot.is_some_and(|s| s.time >= time) {
-            continue;
-        }
-        let mut value = None;
-        let mut dom_period = None;
-        let mut from_deg = None;
-        for (i, field) in fields.enumerate() {
-            let col = i + 5;
-            if col == height {
-                value = field
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|x| (0.0..=80.0).contains(x));
-            }
-            if Some(col) == period {
-                dom_period = field
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|x| (0.1..=100.0).contains(x));
-            }
-            if Some(col) == direction {
-                from_deg = field.parse::<u16>().ok().filter(|x| *x <= 360);
-            }
-        }
-        if let Some(meters) = value {
-            *slot = Some(WaveSample {
-                time,
-                meters,
-                dom_period,
-                from_deg,
-            });
-        }
+        accept_wave_line(&mut hours, line, clock, first_hour, columns);
     }
     if hours.iter().all(Option::is_none) {
         return Err(FeedError::new(
@@ -125,6 +76,121 @@ fn parse(body: &str, station: &str, clock: u64) -> Result<WaveReport, FeedError>
         station: station.into(),
         hours,
     })
+}
+
+fn wave_columns(header: &[&str]) -> Result<WaveColumns, FeedError> {
+    let column = |name| header.iter().position(|value| *value == name);
+    let height = column("WVHT").ok_or_else(|| FeedError::new("Buoy has no wave-height column"))?;
+    Ok(WaveColumns {
+        height,
+        period: column("DPD"),
+        direction: column("MWD"),
+    })
+}
+
+fn accept_wave_line(
+    hours: &mut [Option<WaveSample>; 24],
+    line: &str,
+    clock: u64,
+    first_hour: u64,
+    columns: WaveColumns,
+) {
+    let mut fields = line.split_ascii_whitespace();
+    let Some(time) = wave_timestamp(&mut fields).filter(|&time| time <= clock) else {
+        return;
+    };
+    let Some(slot) = hour_slot(hours, time, first_hour) else {
+        return;
+    };
+    if slot.is_some_and(|sample| sample.time >= time) {
+        return;
+    }
+    if let Some(sample) = wave_sample(fields, time, columns) {
+        *slot = Some(sample);
+    }
+}
+
+fn hour_slot(
+    hours: &mut [Option<WaveSample>; 24],
+    time: u64,
+    first_hour: u64,
+) -> Option<&mut Option<WaveSample>> {
+    let idx = (time / 3600).checked_sub(first_hour)?;
+    hours.get_mut(idx as usize)
+}
+
+fn wave_timestamp(fields: &mut SplitAsciiWhitespace<'_>) -> Option<u64> {
+    let (year, month, day) = wave_ymd(fields)?;
+    let (hour, minute) = wave_hm(fields)?;
+    let stamp = NaiveDate::from_ymd_opt(year, month, day)?
+        .and_hms_opt(hour, minute, 0)?
+        .and_utc()
+        .timestamp();
+    u64::try_from(stamp).ok()
+}
+
+fn wave_ymd(fields: &mut SplitAsciiWhitespace<'_>) -> Option<(i32, u32, u32)> {
+    let year = fields.next()?.parse().ok()?;
+    let month = fields.next()?.parse().ok()?;
+    let day = fields.next()?.parse().ok()?;
+    Some((year, month, day))
+}
+
+fn wave_hm(fields: &mut SplitAsciiWhitespace<'_>) -> Option<(u32, u32)> {
+    let hour = fields.next()?.parse().ok()?;
+    let minute = fields.next()?.parse().ok()?;
+    Some((hour, minute))
+}
+
+fn wave_sample(
+    fields: SplitAsciiWhitespace<'_>,
+    time: u64,
+    columns: WaveColumns,
+) -> Option<WaveSample> {
+    let mut meters = None;
+    let mut dom_period = None;
+    let mut from_deg = None;
+    for (index, field) in fields.enumerate() {
+        assign_wave_field(
+            index + 5,
+            field,
+            columns,
+            &mut meters,
+            &mut dom_period,
+            &mut from_deg,
+        );
+    }
+    meters.map(|meters| WaveSample {
+        time,
+        meters,
+        dom_period,
+        from_deg,
+    })
+}
+
+fn assign_wave_field(
+    column: usize,
+    field: &str,
+    columns: WaveColumns,
+    meters: &mut Option<f32>,
+    dom_period: &mut Option<f32>,
+    from_deg: &mut Option<u16>,
+) {
+    if column == columns.height {
+        *meters = field
+            .parse::<f32>()
+            .ok()
+            .filter(|value| (0.0..=80.0).contains(value));
+    }
+    if columns.period == Some(column) {
+        *dom_period = field
+            .parse::<f32>()
+            .ok()
+            .filter(|value| (0.1..=100.0).contains(value));
+    }
+    if columns.direction == Some(column) {
+        *from_deg = field.parse::<u16>().ok().filter(|value| *value <= 360);
+    }
 }
 
 #[cfg(test)]

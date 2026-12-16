@@ -3,7 +3,7 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds (USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 41 live &amp; procedural channels — packed into one native Rust binary.<br>
+Kitty GPU pixel graphics, keyless live global feeds (USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 39 live &amp; procedural channels — packed into one native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -59,7 +59,7 @@ try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
   - Press **`E` / `Enter`** (or click a pane) to **Engage** a widget in place — activating a solid heavy border, inverted `◆ TITLE` badge, `[ESC]` tag, and a dynamic widget-specific footer so `WASD`/arrows control that widget's tabs, items, rows, or 3D camera. Press **`E` / `Enter`** again for Fullscreen, and **`Esc`** steps cleanly back one level (`Fullscreen → Widget → Mainframe`; passive display-only channels jump directly between Mainframe and Fullscreen).
 - **Config Overhaul — 2-Pane Arrow Traversal & Visible Widgets Replacement:**
   - Browse **`~` → Configurations** (or **`G`** on any widget) with natural 2-pane arrow/`WASD` navigation (`↑`/`↓` or `W`/`S` traverses items, `→`/`D`/`Enter` enters fields, `←`/`A`/`Esc` backs out to sections, `Esc` in inline editing discards drafts cleanly).
-  - New **`Visible Widgets`** section (and Row 0 `Widget type` on every widget section) marks `●` visible, `○` off-page, and `⊘` `[OFF]` slots, opens a searchable 31-widget **`REPLACE WIDGET`** chooser (`Enter`/`R`, auto-enabling `[OFF]` channels while preserving slot IDs), and supports `Shift+↑`/`Shift+↓` slot & Top Bar module reordering.
+  - New **`Visible Widgets`** section (and Row 0 `Widget type` on every widget section) marks `●` visible, `○` off-page, and `⊘` `[OFF]` slots, opens a description-searchable 39-channel **`REPLACE WIDGET`** chooser (`Enter`/`R`, auto-enabling `[OFF]` channels while preserving slot IDs), provides explicit **Add widget** / **Delete** slot controls, and supports `Shift+↑`/`Shift+↓` slot & Top Bar module reordering.
 - **Streamlined WASD-Clustered Keymap & Context-Aware 3-Column Help (`Z` / `?`):**
   - Unified all interactive controls into one consistent left-hand `WASD` cluster backed by a single declarative keymap table (`A`/`D` horizontal tabs/views/yaw · `W`/`S` vertical items/rows/pitch · `V` layout or widget alt-view/mesh/sort · `T` auto-rotate or tour/reset/shuffle · `F` search/strike/inspect · `+/-` zoom/window · `R` replace · `G` config · `C` theme · `X` source · `QQ` / `Ctrl+Q` safe quit), moving rare global toggles (CRT, Usage HUD, Audio-reactive, ASCII, Reduced colors) cleanly into `~` Commands & Config.
 - **HOLOCORE Engine Performance Overhaul (2.5–8.9× Faster GPU Rendering, Bit-Exact VFX):**
@@ -85,9 +85,12 @@ try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
   - Upgraded right-hand **Flight Telemetry Dossier** displaying callsign, ICAO24 hex, squawk (with `7500`/`7600`/`7700` emergency highlight), aircraft type/registration, operator/country, barometric altitude + vertical climb/descent rate (`fpm`), speed, heading, coordinates, and observer range/bearing.
 - **Unified `~` Commands & Configurations Deck + Visible Widgets & Two-Stage Focus:**
   - Press `~` (or `` ` `` / `Ctrl+K`) and press `Tab` to switch seamlessly between **`COMMANDS`** and **`CONFIGURATIONS`** (`Home`, **`Visible Widgets`**, **`Channels`**, `Display`, `Feeds & Refresh`, `Dashboards`, `Rotation`, `Finnhub`, `OpenSky`, **`Top Bar`**, and per-channel settings).
-  - Traverse Config naturally with **2-pane arrow / `WASD` navigation** (`↑`/`↓` or `W`/`S` traverses items; `→`/`D`/`Enter` opens fields or the 31-widget **Replace Widget** chooser; `←`/`A`/`Esc` steps back; `Shift+↑`/`Shift+↓` reorders slots or top-bar modules).
+  - Traverse Config naturally with **2-pane arrow / `WASD` navigation** (`↑`/`↓` or `W`/`S` traverses items; `→`/`D`/`Enter` opens fields or the 39-channel **Replace Widget** chooser; `←`/`A`/`Esc` steps back; `Shift+↑`/`Shift+↓` reorders slots or top-bar modules).
   - Two-stage desk focus keeps multi-widget navigation predictable: in **Mainframe** mode, `WASD` and arrow keys traverse visible panes spatially; press **`E` / `Enter`** to **Engage** a widget (solid border + dynamic widget footer) so `WASD` / arrows control its tabs, items, or 3D camera, press **`E` / `Enter`** again for **Fullscreen**, and press **`Esc`** to drop back one level at a time.
-  - Disable or re-enable any of the 31 built-in channels in **Configurations → Channels** (`Space`/`Enter`) — disabled channels are hidden from the desk and navigation and consume zero rendering or network polling.
+  - Disable or re-enable any of the 39 built-in channels in **Configurations → Channels** (`Space`/`Enter`) — disabled channels are hidden from the desk and navigation and consume zero rendering or network polling.
+- **Tier 1 Control-Wall Workflow & Tier 2 Live Channel Expansion:**
+  - Tier 1 highlights: **lean 1-16 widget dashboards** keep exactly the panes you configure; Config provides **Add/Delete slots**; the **description-searchable Widget Picker** matches titles, config keys, and feed descriptions; `X` opens a **scrollable wrapped Source Inspector**; Solar Activity plots the **NOAA 3h Kp timeline** in observed/estimated/predicted 3-hour bins; and opt-in `CYBERCENTER_KITTY_ZLIB=1` compresses Kitty graphics on slow SSH links.
+  - Eight opt-in **HOLOCORE GPU Tier 2 live channels** — **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar** — are available from the Widget Picker and demonstrated together in [`examples/research-wall.toml`](examples/research-wall.toml).
 - **16-Channel Control Wall, Channel-Only OPSEC Mainframe & Polish Fixes:**
   - Default Control Wall expanded to 16 channels (adding **Weather Radar** and **Seismology**; **OPSEC Mainframe** is now strictly a standard channel with no special CLI flags or errant shortcuts).
   - Includes the `09 NETWORK THREATS` / `10 GLOBAL THREATS` 3-section NetAPI Command Deck (3D World Threat Grid, 2.5D Geo-Relief across 177 Natural Earth borders, IP Analysis Stream), holographic `Breach` / `0-Day` / 4-topology `Onion` views, and left-hand `WASD` + `~` controls.
@@ -122,42 +125,22 @@ Most terminal dashboards choose between **theatrical eye candy** (fake shell loo
 
 ---
 
-### Dev Signal Desk
+### HOLOCORE GPU Tier 2 Research Wall
 
-Preview the four-pane developer dashboard without fetching live feeds:
-
-```sh
-cargo run --release -- --demo --config examples/dev-signal-desk.toml
-```
-
-The desk combines HN Front Page, Release Radar (GitHub, npm, and PyPI),
-Status Deck, and System Telemetry. Switch `--demo` to `--live` for real
-data. Use PgUp/PgDn on compact terminals to see more panes.
-
-### Sun & Moon Desk
-
-See daylight and civil twilight for a configured city beside the Moon's
-phase and illuminated disc. Both are calculated locally:
+Preview all eight opt-in live data channels in an animated two-desk,
+12-widget wall without fetching live feeds:
 
 ```sh
-cargo run --release -- --demo --config examples/sun-moon-desk.toml
+cargo run --release -- --demo --config examples/research-wall.toml
 ```
 
-Switch to `--live` for the current sky, and change the Daylight Desk city
-in Widget Settings. On narrow terminals, use PgUp/PgDn to switch panes.
-
-### Space Signal Desk
-
-Preview NASA's public Deep Space Network totals beside Solar Activity:
-
-```sh
-cargo run --release -- --demo --config examples/space-signals.toml
-```
-
-Use `]` for the second desk, with lunar phase and NASA Dispatch. On
-narrow terminals, PgUp/PgDn switches panes. Use `--live` for public feeds.
-Space weather and station activity are separate signals; neither
-dashboard infers network health from them.
+**Bay Area Field Desk** combines Wave Watch, Release Radar, Air Quality,
+Coastal Signal, River Gauge, and Weather for configurable Bay Area
+stations and cities. **Operations Desk** combines Status Deck, Yield
+Curve, Grid Pulse, System Telemetry, World Pulse, and a 3D Wireframe.
+Use `[` / `]` to switch desks and `E` / `Enter` to engage or fullscreen a
+pane. Replace `--demo` with `--live` to request the public feeds. On
+narrow terminals, PgUp/PgDn switches panes.
 
 ## Live Motion Tour
 
@@ -174,16 +157,14 @@ dashboard infers network health from them.
 - **Network Threats (Live Packet Ingress Telemetry):** Aspect-locked global threat radar plotting glowing curved incoming packet trajectories from live NetAPI compromised IP clusters and SANS ISC top attackers onto your configured observer location, paired with real per-country `PROTO` (`TCP/445`, `TCP/22`, `UDP/500`, `TCP/3389`, etc.), flow pipeline stage (`SYN` / `TRANSIT` / `INSPECT` / `DROP!`), and a live `PCAP ▸` packet capture readout (source IP, ASN, L4 TCP/UDP flags, payload size, vector, and sensor count).
 - **Global Threats (`10 GLOBAL THREATS` — 3-Section NetAPI Command Deck):** Directly below Network Threats, combining a **continuously rotating 3D World Threat Grid**, **2.5D Geo-Relief Cartography** (177 embedded Natural Earth country borders + 3D regional threat spike pylons), and a **flowing IP Analysis Stream + Periodic Random Deep Inspector** (engage with `E`/`Enter`, then `A`/`D` or `←`/`→` switch section, `W`/`S` or `↑`/`↓` step country, `T` lock/unlock tour, `F` inspect IP).
 - **Seismology (`11 SEISMOLOGY` — Tectonic & Seismic Observatory):** Rotating 3D holographic Earth with embedded PB2002 subduction trenches, mid-ocean spreading ridges, and transform faults, categorized across `ALL`, `QUAKES`, `VOLCANO`, `SUBSEA`, and `PLATES` with P/S-wave shockwaves, 3D volcanic cones, abyssal ROV sonar vents, and category-specific Orbital PIP visualizers.
-- **Release Radar:** Tracks up to four public targets. Use `owner/repo` for GitHub stable releases, `npm:typescript` for npm’s latest tag, or `pypi:rich` for the newest upload reported by PyPI RSS. npm shows the check date, not a publication date. No credentials or package downloads.
-- **Daylight Desk:** See estimated geometric rise/set times and a 24-hour day/twilight band for the first configured city. It runs locally, shows UTC, and does not fetch a feed.
-- **Fire Activity:** Browse approximate NASA EONET catalog records, including prescribed fires, with source dates and reported acreage where available. Optional, not a warning feed.
-- **DSN Activity:** See NASA’s public ground-station activity totals across Goldstone, Madrid, and Canberra. Shows sample age and clearly distinguishes missing data from zero active flags.
-- **HN Front Page:** Ranked [Hacker News headlines](https://news.ycombinator.com/rss) with submission times. Press X for official discussion links. The pane never fetches linked article bodies.
-- **NASA Dispatch:** Recent [official NASA RSS headlines](https://www.nasa.gov/rss-feeds/) with publication times in UTC. Press X for story links. The pane does not request linked articles or images.
-- **Yield Curve:** Compare the two latest published [U.S. Treasury par yield curves](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed), from 3 months to 30 years. Shows the 10-year minus 2-year spread in basis points and each curve's reference date. Daily reference data, not intraday quotes.
+- **Coastal Signal:** Compare UTC-aligned observed and predicted water levels from a selectable seven-digit [NOAA CO-OPS tide station](https://tidesandcurrents.noaa.gov/). The 24-hour history and 12-hour forecast use MLLW metres, expose sample age and quality flags, and leave gaps rather than inventing measurements.
+- **Grid Pulse:** Track Great Britain's half-hourly national carbon-intensity actuals and 48-hour forecast beside the live generation mix from the [NESO Carbon Intensity API](https://api.carbonintensity.org.uk/). Actual, forecast, cached, and missing data remain visually distinct.
 - **Wave Watch:** Actual offshore wave height, dominant period, and incoming direction from a selectable [NOAA buoy](https://www.ndbc.noaa.gov/faq/measdes.shtml). The 24-hour trace leaves gaps where the buoy didn't report a wave measurement. Not a forecast or navigation product.
+- **River Gauge:** Plot the last 24 hours of continuous USGS discharge (`ft³/s`) and gauge height (`ft`) for a configurable [USGS Water Data](https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items) station, marking provisional observations and gaps.
+- **Yield Curve:** Compare the two latest published [U.S. Treasury par yield curves](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed), from 3 months to 30 years. Shows the 10-year minus 2-year spread in basis points and each curve's reference date. Daily reference data, not intraday quotes.
+- **Air Quality:** Compare modeled current and 48-hour US AQI, PM2.5, and PM10 for up to three configured cities from [Open-Meteo / CAMS ENSEMBLE](https://open-meteo.com/en/docs/air-quality-api). This is model output, not a regulatory monitor reading.
 - **Status Deck:** GitHub, Cloudflare, and npm by default, with Docker and OpenAI available in Widget Settings. Shows what the providers report, when each source was checked, and whether a result is cached or expired. It does not test your connection.
-- **METAR Deck:** Batch airport weather observations from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/). Compare reported wind, visibility, and temperature for up to six ICAO airports, with age and cached status visible. Set airport IDs in Widget Settings; the default list is KSFO, KJFK, and KLAX. Not for flight planning.
+- **Release Radar:** Tracks up to four public targets. Use `owner/repo` for GitHub stable releases, `npm:typescript` for npm’s latest tag, or `pypi:rich` for the newest upload reported by PyPI RSS. npm shows the check date, not a publication date. No credentials or package downloads.
 - **Weather Radar (`03 WEATHER RADAR` — 2D 6-Projection & 3D Fresnel Globe):** Full-bleed edge-to-edge **2D multi-projection** radar (`Mercator`, `Equirect`, `Ortho 3D`, `Azimuth`, `Mollweide`, `Sinusoid`) and mouse-orbitable **3D holographic Fresnel globe** with scanline landmasses, 177 country borders, decluttered coastal/city/country landmarks, live RainViewer precipitation, Coriolis spiral rainbands, historical tracks, 72h forecast cones, and an Orbital Hurricane Telemetry PIP.
 
 ---
@@ -242,13 +223,14 @@ Controls inside OPSEC Mainframe (after engaging with `E` / `Enter`): `A` / `D` o
 
 ---
 
-## All 31 Built-In Channels
+## All 39 Built-In Channels
 
-Press `R` on any tile to replace it with any available Cybercenter channel, disable/enable channels anytime in `~` → **Configurations → Channels** (16 live by default on the Control Wall: **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Audio Analyzer**, **Wireframe**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **System Telemetry**, **Matrix**, **Starfield**, **Plasma**, and **OPSEC Mainframe**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
+Cybercenter ships **39 live & procedural channels**. Press `R` on any tile to replace it with any of the 39 built-in Cybercenter channels, disable/enable channels anytime in `~` → **Configurations → Channels** (16 live by default on the Control Wall: **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Audio Analyzer**, **Wireframe**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **System Telemetry**, **Matrix**, **Starfield**, **Plasma**, and **OPSEC Mainframe**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`). The eight **HOLOCORE GPU Tier 2 live channels** are opt-in: assign them to any slot through the Widget Picker or load [`examples/research-wall.toml`](examples/research-wall.toml).
 
 | Category | Channels | Highlights |
 | --- | --- | --- |
-| **Live Global Feeds** *(11)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection searchable airspace + Flight Dossier, live packet ingress threat radar, 3-section NetAPI World Threat Grid + 2.5D Geo-Relief + IP Stream, 5-category USGS/EONET/HANS/GDACS/PB2002 Seismology & Tectonics, Yahoo Finance OHLC candlesticks, 7-day GPU weather cards, 2D 6-projection & 3D Fresnel Globe RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar with landmarks, GOES X-ray + Kp + HDR Sun, local SunCalc lunar phase. |
+| **Live Global Feeds** *(11)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection searchable airspace + Flight Dossier, live packet ingress threat radar, 3-section NetAPI World Threat Grid + 2.5D Geo-Relief + IP Stream, 5-category USGS/EONET/HANS/GDACS/PB2002 Seismology & Tectonics, Yahoo Finance OHLC candlesticks, 7-day GPU weather cards, 2D 6-projection & 3D Fresnel Globe RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar with landmarks, GOES X-ray + NOAA 3-hour Kp timeline + HDR Sun, local SunCalc lunar phase. |
+| **HOLOCORE GPU Tier 2 Live Channels** *(8, opt-in)* | **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, **Release Radar** | NOAA CO-OPS observed/predicted tides, NESO Great Britain carbon intensity + generation mix, NOAA buoy wave traces, USGS river flow/height, U.S. Treasury curve spreads, CAMS/Open-Meteo AQI, official provider status pages, and GitHub/npm/PyPI release tracking. |
 | **Live Local Ops & Probes** *(6)* | **System Telemetry**, **Audio Analyzer**, **World Pulse**, **Custom Probe**, **Process Tree**, **Event Stream** | 6-page hardware monitor, 7-mode PipeWire/PulseAudio/Core Audio/WASAPI DSP, cross-channel anomaly pulse bus & live top ticker, user-defined HTTP/JSON/RTT latency probe with secret redaction, live OS process tree, live local event stream. |
 | **Host Indices & Telemetry** *(3)* | **File Index**, **Transfers**, **Manual** | Live filesystem index, active host transfer rates, built-in interactive reference manual. |
 | **Generative, Holographic & OPSEC** *(11)* | **OPSEC Mainframe**, **Wireframe**, **Plasma**, **Starfield**, **Matrix**, **Code Rain**, **Hex Dump**, **Cipher Stream**, **Randomart**, **Banners**, **ASCII Art** | 6-view interactive cyber-defense engine, 12 3D/4D meshes, 8 HD fluid shaders, 6 starfields, 6 Matrix modes, procedural code/hex/cipher streams, randomart, kinetic banners, and animated ASCII spacecraft. |
@@ -324,14 +306,17 @@ cybercenter --config /path/to/config.toml    # Custom configuration file
 ```
 
 To try the R&D panes together without changing the default wall, run
-`cybercenter --demo --config examples/research-wall.toml`. Use `[` / `]`
-to switch between **Bay Area Field Desk** and **Operations Desk**. Replace
-`--demo` with `--live` to request the public feeds. The grids have their
-most room at 132×34 or larger; focus a pane with `E` for a full-size chart.
-An explicit dashboard in the config file may contain 1–16 panes; Cybercenter
-keeps exactly the panes you configured.
-Use Configurations → Visible Widgets to add a pane, or press Delete on a
-selected slot to stage removal. Save with Ctrl+S. The last pane cannot be removed.
+`cybercenter --demo --config examples/research-wall.toml`. Its two desks
+contain 12 animated widgets, including all eight opt-in HOLOCORE GPU Tier 2
+live channels, with dashboard transitions enabled. Use `[` / `]` to switch
+between **Bay Area Field Desk** and **Operations Desk**. Replace `--demo`
+with `--live` to request the public feeds. The grids have their most room at
+132×34 or larger; focus a pane with `E` for a full-size chart. An explicit
+dashboard in the config file may contain a lean **1–16 widget** set;
+Cybercenter keeps exactly the panes you configured. Use **Configurations →
+Visible Widgets → Add widget** to add a pane, or press **Delete** on a
+selected slot to stage removal. Save with **Ctrl+S**. The last pane cannot
+be removed.
 
 > [!TIP]
 > **HiDPI GPU Graphics** activate automatically in **Ghostty 1.4+, Kitty, WezTerm, and Konsole**. Set `CYBERCENTER_GPU=0` to force Unicode Braille/half-block mode, or pass `--ascii` for pure 7-bit ASCII.
@@ -349,8 +334,8 @@ Cybercenter uses a unified **left-hand `WASD` + mirrored arrow cluster** with **
 | **Mainframe Navigation** | `WASD` / `↑↓←→` · `Shift+Arrows` | Traverse panes spatially (and Channels rail in Control Desk) · Reorder widget slots |
 | **Active Widget / Fullscreen** | `A`/`D` (`←`/`→`) · `W`/`S` (`↑`/`↓`) · `V` · `T` · `F` · `+`/`-` | Tabs / views / projections · Items / rows / targets (`WASD` orbits 3D Wireframe) · Alt view / mesh / sort · Lock/Tour / reset / shuffle · Search / strike / inspect · Zoom / window |
 | **Desk & Channels** | `R` · `G` · `V` · `T` · `Tab` / `Shift+Tab` · `PgUp`/`PgDn` · `1`–`0` | Replace widget · Widget config · Cycle layout (Mainframe) · Toggle auto-rotate (Mainframe) · Next/prev channel · Flip page · Jump to channel 1–10 |
-| **Commands, Config & Global** | `~` / `` ` `` / `Ctrl+K` · `C` · `X` · `Z` / `?` · `Space` · `[` / `]` · `F1`–`F12` | Commands / Config deck (`Tab` flips tabs; `~` hosts CRT, Usage HUD, Audio-reactive, ASCII & Reduced Color toggles) · Cycle theme · Source inspector · Context-aware Help · Pause · Switch dashboards |
-| **Config Navigation** | `↑`/`↓` (`W`/`S`) · `→`/`D`/`Enter` · `←`/`A`/`Esc` · `R` · `Shift+↑`/`↓` · `Ctrl+S` | Traverse sections/fields · Enter fields or open **Replace Widget** chooser · Back to sections / discard inline edit / close · Replace slot · Reorder Visible Widgets or Top Bar modules · Save |
+| **Commands, Config & Global** | `~` / `` ` `` / `Ctrl+K` · `C` · `X` · `Z` / `?` · `Space` · `[` / `]` · `F1`–`F12` | Commands / Config deck (`Tab` flips tabs; `~` hosts CRT, Usage HUD, Audio-reactive, ASCII & Reduced Color toggles) · Cycle theme · Scrollable wrapped Source Inspector (`↑`/`↓`, `PgUp`/`PgDn`, `Home`/`End`) · Context-aware Help · Pause · Switch dashboards |
+| **Config Navigation** | `↑`/`↓` (`W`/`S`) · `→`/`D`/`Enter` · `←`/`A`/`Esc` · `R` · `Delete` · `Shift+↑`/`↓` · `Ctrl+S` | Traverse sections/fields · Enter **Add widget**, fields, or the description-searchable **Replace Widget** chooser · Back to sections / discard inline edit / close · Replace a slot · Stage slot removal · Reorder Visible Widgets or Top Bar modules · Save |
 | **Safe Quit** | `Q` `Q` *(1.5s)* · `Ctrl+Q` / `Ctrl+C` | Double-tap `Q` (prevents accidental exits next to `WASD`) or instant quit |
 | **Mouse** | Click · Double-Click · Scroll · Drag | First click engages pane; clicks inside active pane hit tabs/targets/pills · Double-click toggles Fullscreen · Scroll zooms/steps active pane · Drag orbits 3D camera |
 
@@ -380,7 +365,15 @@ Cybercenter works live **with zero API keys** and degrades gracefully if any ups
 | **[NOAA National Hurricane Center](https://www.nhc.noaa.gov/)** (`nhc.noaa.gov/CurrentStorms.json`) | **Weather Radar** | Official active Atlantic & Eastern Pacific hurricanes/tropical storms (central pressure `mb`, intensity `kt`, movement heading/speed, classification). | None required | `10m` |
 | **[RainViewer](https://www.rainviewer.com/)** (`api.rainviewer.com/public/weather-maps.json` + radar PNG tiles) | **Weather Radar** | Live global Doppler weather radar precipitation reflectivity tiles decoded in pure Rust (`flate2`) for both global sweep and storm-centered scopes. | None required | `10m` |
 | **[Open-Meteo](https://open-meteo.com/)** (`api.open-meteo.com/v1/forecast`) | **Weather**, **Weather Radar** | Current temperature, humidity, feels-like, wind speed/direction, WMO condition codes, 7-day forecasts, and storm-eye sea-level pressure/gust/precip enrichment. | None required | `15m` / `10m` |
-| **[NOAA SWPC](https://www.swpc.noaa.gov/)** (`services.swpc.noaa.gov`) | **Solar Activity** | GOES primary 6-hour X-ray flux, latest X-ray flares, planetary K-index (`Kp`), and real-time solar wind speed. | None required | `5m` |
+| **[NOAA SWPC](https://www.swpc.noaa.gov/)** (`services.swpc.noaa.gov`) | **Solar Activity** | GOES primary 6-hour X-ray flux, latest X-ray flares, planetary K-index (`Kp`) in observed/estimated/predicted 3-hour bins, and real-time solar wind speed. | None required | `5m` |
+| **[NOAA CO-OPS](https://tidesandcurrents.noaa.gov/)** (`api.tidesandcurrents.noaa.gov/api/prod/datagetter`) | **Coastal Signal** | Six-minute UTC water-level observations and tide predictions in MLLW metres for a configurable seven-digit station, including 24h history + 12h forecast. | None required | `6m` |
+| **[NESO Carbon Intensity](https://api.carbonintensity.org.uk/)** (`api.carbonintensity.org.uk/intensity/.../fw48h`, `/generation`) | **Grid Pulse** | Great Britain half-hourly actual/forecast carbon intensity and live generation fuel mix. | None required | `10m` |
+| **[USGS Water Data](https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items)** | **River Gauge** | Past-24h continuous discharge (`00060`) and gauge height (`00065`) for a configurable USGS monitoring location. | None required | `10m` |
+| **[Open-Meteo Air Quality / CAMS ENSEMBLE](https://open-meteo.com/en/docs/air-quality-api)** (`air-quality-api.open-meteo.com/v1/air-quality`) | **Air Quality** | Modelled current + 48h US AQI, PM2.5, and PM10 for up to three configured cities. | None required | `15m` |
+| **Official Provider Status Pages** (`www.githubstatus.com`, `www.cloudflarestatus.com`, `status.npmjs.org`, `www.dockerstatus.com`, `status.openai.com` + `/api/v2/status.json`) | **Status Deck** | Provider-declared operational/degraded/maintenance/major-impact state, check time, and cached/expired visibility. No active uptime probing. | None required | `5m` |
+| **[NOAA National Data Buoy Center](https://www.ndbc.noaa.gov/)** (`www.ndbc.noaa.gov/data/5day2/{station}_5day.txt`) | **Wave Watch** | Buoy-reported wave height, dominant period, and wave direction over the most recent 24 hourly slots. | None required | `20m` |
+| **[U.S. Treasury Daily Par Yield Curve](https://home.treasury.gov/treasury-daily-interest-rate-xml-feed)** (`home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml`) | **Yield Curve** | Latest and prior daily par yield curve reference observations from 3 months to 30 years. | None required | `6h` |
+| **GitHub / npm / PyPI Release Metadata** (`api.github.com/repos/{owner}/{repo}/releases/latest`, `registry.npmjs.org`, `pypi.org/rss/project`) | **Release Radar** | Stable GitHub release tags, npm latest tags/check dates, and recent PyPI upload times for up to four configured targets. | None required | `1h` |
 | **Custom HTTP Probe** *(user-defined URL)* | **Custom Probe** | User-configured HTTP/HTTPS JSON dot-path metric extractor, threshold evaluator & RTT latency monitor (query/userinfo secrets auto-redacted). | Per-widget in `G` Config | `15s`–`24h` *(default `60s`)* |
 
 ### Embedded Offline Datasets & Local Host Sources (Zero Network)

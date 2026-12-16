@@ -36,58 +36,93 @@ fn fetch_from(
     let mut floor = None;
     let mut first_failure = None;
     for repo in &repos {
-        let result = if let Some(package) = npm_release_name(repo) {
-            npm_latest(agent, NPM_URL, repo, package, clock)
-        } else if let Some(package) = pypi_release_name(repo) {
-            pypi_latest_upload(agent, PYPI_URL, repo, package, clock)
-        } else {
-            one(agent, base, repo, clock)
-        };
-        match result {
-            Ok((item, minimum)) => {
-                releases.push(item);
-                floor = minimum;
-            }
-            Err(error) => {
-                floor = error.retry_after;
-                if first_failure.is_none() {
-                    let service = if npm_release_name(repo).is_some() {
-                        "npm"
-                    } else if pypi_release_name(repo).is_some() {
-                        "PyPI"
-                    } else {
-                        "GitHub"
-                    };
-                    first_failure = Some(format!("{service}: {}", error.message));
-                }
-            }
-        }
+        note_release_result(
+            &mut releases,
+            &mut floor,
+            &mut first_failure,
+            repo,
+            fetch_repo(agent, base, repo, clock),
+        );
         if floor.is_some() {
             break;
         }
     }
+    assemble_releases(repos, releases, floor, first_failure)
+}
+
+fn fetch_repo(
+    agent: &ureq::Agent,
+    base: &str,
+    repo: &str,
+    clock: u64,
+) -> Result<(ReleaseReading, Option<u64>), FeedError> {
+    if let Some(package) = npm_release_name(repo) {
+        return npm_latest(agent, NPM_URL, repo, package, clock);
+    }
+    if let Some(package) = pypi_release_name(repo) {
+        return pypi_latest_upload(agent, PYPI_URL, repo, package, clock);
+    }
+    one(agent, base, repo, clock)
+}
+
+fn note_release_result(
+    releases: &mut Vec<ReleaseReading>,
+    floor: &mut Option<u64>,
+    first_failure: &mut Option<String>,
+    repo: &str,
+    result: Result<(ReleaseReading, Option<u64>), FeedError>,
+) {
+    match result {
+        Ok((item, minimum)) => {
+            releases.push(item);
+            *floor = minimum;
+        }
+        Err(error) => record_release_failure(floor, first_failure, repo, error),
+    }
+}
+
+fn record_release_failure(
+    floor: &mut Option<u64>,
+    first_failure: &mut Option<String>,
+    repo: &str,
+    error: FeedError,
+) {
+    *floor = error.retry_after;
+    if first_failure.is_none() {
+        let service = release_service(repo);
+        let message = error.message;
+        *first_failure = Some(format!("{service}: {message}"));
+    }
+}
+
+fn release_service(repo: &str) -> &'static str {
+    if npm_release_name(repo).is_some() {
+        return "npm";
+    }
+    if pypi_release_name(repo).is_some() {
+        return "PyPI";
+    }
+    "GitHub"
+}
+
+fn assemble_releases(
+    repos: Vec<String>,
+    releases: Vec<ReleaseReading>,
+    floor: Option<u64>,
+    first_failure: Option<String>,
+) -> Result<Acquired, FeedError> {
     if releases.is_empty() {
         return Err(FeedError {
             message: first_failure.unwrap_or_else(|| "No public release metadata received".into()),
             retry_after: floor,
         });
     }
-    let observed = releases.iter().map(|r| r.published).max().unwrap_or(0);
-    let mut snap = snapshot(
-        "releases",
-        if repos.iter().all(|r| pypi_release_name(r).is_some()) {
-            "PyPI project release feeds"
-        } else if repos.iter().any(|r| pypi_release_name(r).is_some()) {
-            "Public GitHub, npm and PyPI release metadata"
-        } else if repos.iter().all(|r| npm_release_name(r).is_some()) {
-            "npm public registry latest tags"
-        } else if repos.iter().any(|r| npm_release_name(r).is_some()) {
-            "Public GitHub and npm release metadata"
-        } else {
-            "GitHub public stable release metadata"
-        },
-        observed,
-    );
+    let observed = releases
+        .iter()
+        .map(|reading| reading.published)
+        .max()
+        .unwrap_or(0);
+    let mut snap = snapshot("releases", release_source_label(&repos), observed);
     snap.lines.push(format!(
         "{}/{} public releases checked",
         releases.len(),
@@ -95,6 +130,26 @@ fn fetch_from(
     ));
     snap.release_radar = Some(Arc::new(ReleaseRadar { repos, releases }));
     Ok(acquired(snap).respecting_retry_after(floor))
+}
+
+fn release_source_label(repos: &[String]) -> &'static str {
+    if repos.iter().all(|repo| pypi_release_name(repo).is_some()) {
+        return "PyPI project release feeds";
+    }
+    if repos.iter().any(|repo| pypi_release_name(repo).is_some()) {
+        return "Public GitHub, npm and PyPI release metadata";
+    }
+    npm_or_github_label(repos)
+}
+
+fn npm_or_github_label(repos: &[String]) -> &'static str {
+    if repos.iter().all(|repo| npm_release_name(repo).is_some()) {
+        return "npm public registry latest tags";
+    }
+    if repos.iter().any(|repo| npm_release_name(repo).is_some()) {
+        return "Public GitHub and npm release metadata";
+    }
+    "GitHub public stable release metadata"
 }
 
 fn one(
@@ -205,54 +260,74 @@ fn normalize_pypi(target: &str, name: &str, body: &str, clock: u64) -> Option<Re
     if !rss.has_tag_name("rss") {
         return None;
     }
-    let channel = rss.children().find(|n| n.has_tag_name("channel"))?;
+    let channel = rss.children().find(|node| node.has_tag_name("channel"))?;
     let mut latest: Option<ReleaseReading> = None;
     for item in channel
         .children()
-        .filter(|n| n.has_tag_name("item"))
+        .filter(|node| node.has_tag_name("item"))
         .take(80)
     {
-        let tag = |key: &str| {
-            item.children()
-                .find(|n| n.has_tag_name(key))
-                .and_then(|n| n.text())
-                .map(str::trim)
-        };
-        let Some(version) = tag("title").filter(|v| {
-            !v.is_empty()
-                && v.len() <= 80
-                && v.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'!' | b'+' | b'-' | b'_')
-                })
-        }) else {
-            continue;
-        };
-        let link = format!("https://pypi.org/project/{name}/{version}/");
-        if tag("link") != Some(link.as_str()) {
-            continue;
-        }
-        let Some(published) = tag("pubDate")
-            .and_then(|d| DateTime::parse_from_rfc2822(d).ok())
-            .and_then(|d| u64::try_from(d.timestamp()).ok())
-            .filter(|&t| t > 0 && t <= clock.saturating_add(300))
-        else {
+        let Some(reading) = pypi_item(target, name, item, clock) else {
             continue;
         };
         if latest
             .as_ref()
-            .is_none_or(|item| published > item.published)
+            .is_none_or(|prior| reading.published > prior.published)
         {
-            latest = Some(ReleaseReading {
-                repo: target.into(),
-                tag: version.into(),
-                link,
-                published,
-                checked: clock,
-                cached: false,
-            });
+            latest = Some(reading);
         }
     }
     latest
+}
+
+fn pypi_item(
+    target: &str,
+    name: &str,
+    item: roxmltree::Node<'_, '_>,
+    clock: u64,
+) -> Option<ReleaseReading> {
+    let version = pypi_version(item)?;
+    let link = format!("https://pypi.org/project/{name}/{version}/");
+    if pypi_text(item, "link") != Some(link.as_str()) {
+        return None;
+    }
+    Some(ReleaseReading {
+        repo: target.into(),
+        tag: version,
+        link,
+        published: pypi_published(item, clock)?,
+        checked: clock,
+        cached: false,
+    })
+}
+
+fn pypi_text<'a>(item: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {
+    item.children()
+        .find(|node| node.has_tag_name(key))
+        .and_then(|node| node.text())
+        .map(str::trim)
+}
+
+fn pypi_version(item: roxmltree::Node<'_, '_>) -> Option<String> {
+    let version = pypi_text(item, "title")?;
+    valid_pypi_version(version).then(|| version.into())
+}
+
+fn valid_pypi_version(version: &str) -> bool {
+    !version.is_empty() && version.len() <= 80 && pypi_version_chars(version)
+}
+
+fn pypi_version_chars(version: &str) -> bool {
+    version.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'!' | b'+' | b'-' | b'_')
+    })
+}
+
+fn pypi_published(item: roxmltree::Node<'_, '_>, clock: u64) -> Option<u64> {
+    let published = pypi_text(item, "pubDate")
+        .and_then(|date| DateTime::parse_from_rfc2822(date).ok())
+        .and_then(|date| u64::try_from(date.timestamp()).ok())?;
+    (published > 0 && published <= clock.saturating_add(300)).then_some(published)
 }
 
 fn refresh_floor(
@@ -288,29 +363,10 @@ fn normalize(repo: &str, body: &str, clock: u64) -> Option<ReleaseReading> {
     if raw.draft || raw.prerelease {
         return None;
     }
-    let prefix = format!("https://github.com/{repo}/releases/tag/");
-    if raw.html_url.len() > 240
-        || !raw
-            .html_url
-            .get(..prefix.len())
-            .is_some_and(|s| s.eq_ignore_ascii_case(&prefix))
-        || raw.html_url.len() == prefix.len()
-        || raw
-            .html_url
-            .bytes()
-            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-    {
+    if !valid_release_url(repo, &raw.html_url) {
         return None;
     }
-    let published = u64::try_from(
-        DateTime::parse_from_rfc3339(&raw.published_at)
-            .ok()?
-            .timestamp(),
-    )
-    .ok()?;
-    if published == 0 || published > clock.saturating_add(300) {
-        return None;
-    }
+    let published = release_published(&raw.published_at, clock)?;
     let tag = sanitize(&raw.tag_name).chars().take(80).collect::<String>();
     if tag.trim().is_empty() {
         return None;
@@ -323,6 +379,35 @@ fn normalize(repo: &str, body: &str, clock: u64) -> Option<ReleaseReading> {
         checked: clock,
         cached: false,
     })
+}
+
+fn valid_release_url(repo: &str, html_url: &str) -> bool {
+    let prefix = format!("https://github.com/{repo}/releases/tag/");
+    html_url.len() <= 240
+        && release_prefix_matches(&prefix, html_url)
+        && html_url.len() != prefix.len()
+        && !release_url_has_bad_bytes(html_url)
+}
+
+fn release_prefix_matches(prefix: &str, html_url: &str) -> bool {
+    html_url
+        .get(..prefix.len())
+        .is_some_and(|value| value.eq_ignore_ascii_case(prefix))
+}
+
+fn release_url_has_bad_bytes(html_url: &str) -> bool {
+    html_url
+        .bytes()
+        .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+}
+
+fn release_published(published_at: &str, clock: u64) -> Option<u64> {
+    let published =
+        u64::try_from(DateTime::parse_from_rfc3339(published_at).ok()?.timestamp()).ok()?;
+    if published == 0 || published > clock.saturating_add(300) {
+        return None;
+    }
+    Some(published)
 }
 
 pub(super) fn retain_partial(previous: &Snapshot, fresh: &mut Snapshot) {

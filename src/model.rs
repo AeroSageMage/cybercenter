@@ -523,24 +523,43 @@ impl SnapshotLookup for std::collections::BTreeMap<String, Snapshot> {
 
 impl Snapshot {
     pub(crate) fn has_observations(&self) -> bool {
+        self.has_surface_observations()
+            || self.has_report_observations()
+            || self.has_system_series()
+    }
+
+    fn has_surface_observations(&self) -> bool {
         !self.lines.is_empty()
             || !self.points.is_empty()
             || self.host.is_some()
             || !self.weather.is_empty()
-            || self.threats.is_some()
+            || !self.histories.is_empty()
+    }
+
+    fn has_report_observations(&self) -> bool {
+        self.has_geo_reports() || self.has_infra_reports()
+    }
+
+    fn has_geo_reports(&self) -> bool {
+        self.threats.is_some()
             || self.seismic.is_some()
             || self.radar.is_some()
             || self.coastal.is_some()
             || self.grid.is_some()
             || self.river.is_some()
-            || self.air.is_some()
+    }
+
+    fn has_infra_reports(&self) -> bool {
+        self.air.is_some()
             || self.service_status.is_some()
             || self.wave.is_some()
             || self.treasury.is_some()
             || self.release_radar.is_some()
             || self.solar_kp.is_some()
-            || !self.histories.is_empty()
-            || (self.id == "system" && !self.values.is_empty())
+    }
+
+    fn has_system_series(&self) -> bool {
+        self.id == "system" && !self.values.is_empty()
     }
 }
 

@@ -286,54 +286,87 @@ fn wrap_inspector_lines(lines: Vec<String>, width: u16) -> Vec<String> {
     if width == 0 {
         return Vec::new();
     }
-    use ratatui::{style::Style, text::Span};
     let width = usize::from(width);
-    let mut rows = Vec::new();
-    for line in lines {
-        if Span::raw(line.as_str()).width() <= width {
-            rows.push(line);
-            continue;
-        }
-        let mut row = String::new();
-        let mut cells = 0;
-        let mut break_at = None;
-        let mut continuation = false;
-        for grapheme in Line::raw(line.as_str()).styled_graphemes(Style::default()) {
-            let symbol = grapheme.symbol;
-            let blank = symbol.chars().all(char::is_whitespace);
-            let n = Span::raw(symbol).width();
-            if n > width {
-                continue;
-            }
-            if cells + n > width {
-                if !blank && let Some(at) = break_at {
-                    let tail = row.split_off(at);
-                    rows.push(row.trim_end().to_owned());
-                    row = tail.trim_start().to_owned();
-                    cells = Span::raw(row.as_str()).width();
-                }
-                if cells + n > width {
-                    rows.push(row.trim_end().to_owned());
-                    row.clear();
-                    cells = 0;
-                }
-                break_at = None;
-                continuation = true;
-            }
-            if blank && continuation && row.is_empty() {
-                continue;
-            }
-            if blank && !row.trim().is_empty() {
-                break_at = Some(row.len());
-            }
-            row.push_str(symbol);
-            cells += n;
-        }
-        if !row.is_empty() {
-            rows.push(row.trim_end().to_owned());
-        }
+    lines
+        .into_iter()
+        .flat_map(|line| wrap_inspector_line(line, width))
+        .collect()
+}
+
+fn wrap_inspector_line(line: String, width: usize) -> Vec<String> {
+    use ratatui::{style::Style, text::Span};
+    if Span::raw(line.as_str()).width() <= width {
+        return vec![line];
     }
-    rows
+    let mut wrap = InspectorWrap::default();
+    for grapheme in Line::raw(line.as_str()).styled_graphemes(Style::default()) {
+        wrap.push_grapheme(grapheme.symbol, width);
+    }
+    wrap.finish()
+}
+
+#[derive(Default)]
+struct InspectorWrap {
+    rows: Vec<String>,
+    row: String,
+    cells: usize,
+    break_at: Option<usize>,
+    continuation: bool,
+}
+
+impl InspectorWrap {
+    fn push_grapheme(&mut self, symbol: &str, width: usize) {
+        use ratatui::text::Span;
+        let blank = symbol.chars().all(char::is_whitespace);
+        let n = Span::raw(symbol).width();
+        if n > width {
+            return;
+        }
+        if self.cells + n > width {
+            self.wrap_overflow(blank, n, width);
+        }
+        if blank && self.continuation && self.row.is_empty() {
+            return;
+        }
+        if blank && !self.row.trim().is_empty() {
+            self.break_at = Some(self.row.len());
+        }
+        self.row.push_str(symbol);
+        self.cells += n;
+    }
+
+    fn wrap_overflow(&mut self, blank: bool, n: usize, width: usize) {
+        if !blank && self.break_at.is_some() {
+            self.split_at_break();
+        }
+        if self.cells + n > width {
+            self.flush_row();
+        }
+        self.break_at = None;
+        self.continuation = true;
+    }
+
+    fn split_at_break(&mut self) {
+        use ratatui::text::Span;
+        let at = self.break_at.expect("wrap break position");
+        let tail = self.row.split_off(at);
+        self.rows.push(self.row.trim_end().to_owned());
+        self.row = tail.trim_start().to_owned();
+        self.cells = Span::raw(self.row.as_str()).width();
+    }
+
+    fn flush_row(&mut self) {
+        self.rows.push(self.row.trim_end().to_owned());
+        self.row.clear();
+        self.cells = 0;
+    }
+
+    fn finish(mut self) -> Vec<String> {
+        if !self.row.is_empty() {
+            self.flush_row();
+        }
+        self.rows
+    }
 }
 
 pub(super) fn inspector_rows(

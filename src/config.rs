@@ -444,23 +444,52 @@ impl Config {
     }
     pub fn validate(&self) -> Result<(), String> {
         self.validate_dashboards()?;
+        self.validate_collection_sizes()?;
+        self.validate_places()?;
+        self.validate_stations()?;
+        self.validate_feeds()?;
+        validate_refresh(&self.refresh)?;
+        self.top_bar.validate()?;
+        Ok(())
+    }
+
+    fn validate_collection_sizes(&self) -> Result<(), String> {
         if self.symbols.len() > 8 {
             return Err("at most eight symbols are supported".into());
         }
         if self.cities.len() > 16 {
             return Err("at most sixteen cities are supported".into());
         }
+        Ok(())
+    }
+
+    fn validate_places(&self) -> Result<(), String> {
         for city in &self.cities {
             validate_city(city)?;
         }
         for symbol in &self.symbols {
             validate_symbol(symbol)?;
         }
+        Ok(())
+    }
+
+    fn validate_stations(&self) -> Result<(), String> {
+        self.validate_coastal_station()?;
+        self.validate_river_station()?;
+        self.validate_wave_station()?;
+        Ok(())
+    }
+
+    fn validate_coastal_station(&self) -> Result<(), String> {
         if let Some(id) = &self.coastal_station
-            && (id.len() != 7 || !id.bytes().all(|b| b.is_ascii_digit()))
+            && !valid_coastal_station(id)
         {
             return Err("coastal_station must be a seven-digit NOAA tide station ID".into());
         }
+        Ok(())
+    }
+
+    fn validate_river_station(&self) -> Result<(), String> {
         if self
             .river_station
             .as_deref()
@@ -468,6 +497,10 @@ impl Config {
         {
             return Err("river_station must be an 8–15 digit USGS station ID".into());
         }
+        Ok(())
+    }
+
+    fn validate_wave_station(&self) -> Result<(), String> {
         if self
             .wave_station
             .as_deref()
@@ -475,31 +508,46 @@ impl Config {
         {
             return Err("wave_station must be a five-digit NOAA buoy ID".into());
         }
-        if self.release_repos.len() > 4
-            || self
-                .release_repos
-                .iter()
-                .any(|repo| !valid_release_target(repo))
-        {
+        Ok(())
+    }
+
+    fn validate_feeds(&self) -> Result<(), String> {
+        self.validate_release_repos()?;
+        self.validate_status_services()?;
+        Ok(())
+    }
+
+    fn validate_release_repos(&self) -> Result<(), String> {
+        if self.release_repos.len() > 4 || invalid_release_repos(&self.release_repos) {
             return Err(
                 "release_repos accepts up to four public owner/repo, npm:package or pypi:package entries".into(),
             );
         }
-        if self.status_services.len() > 5
-            || self
-                .status_services
-                .iter()
-                .any(|key| crate::model::ServiceId::parse(key).is_none())
-        {
+        Ok(())
+    }
+
+    fn validate_status_services(&self) -> Result<(), String> {
+        if self.status_services.len() > 5 || invalid_status_services(&self.status_services) {
             return Err(
                 "status_services accepts up to five names: github, cloudflare, npm, docker, openai"
                     .into(),
             );
         }
-        validate_refresh(&self.refresh)?;
-        self.top_bar.validate()?;
         Ok(())
     }
+}
+
+fn valid_coastal_station(id: &str) -> bool {
+    id.len() == 7 && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn invalid_release_repos(repos: &[String]) -> bool {
+    repos.iter().any(|repo| !valid_release_target(repo))
+}
+
+fn invalid_status_services(keys: &[String]) -> bool {
+    keys.iter()
+        .any(|key| crate::model::ServiceId::parse(key).is_none())
 }
 fn validate_refresh(r: &Refresh) -> Result<(), String> {
     for (name, value) in [
