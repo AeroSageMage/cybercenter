@@ -16,7 +16,6 @@ pub enum MouseAction {
     ToggleFullscreen(usize),
     CycleLayout,
     CycleTheme,
-    OpenOpsec,
     SelectScopeTab(u8),
     SelectTelemetryTab(u8),
     SelectPlasmaTab(u8),
@@ -28,7 +27,10 @@ pub enum MouseAction {
     SelectGlobalThreatTab(u8),
     SelectSeismicTab(u8),
     SelectRadarTab(u8),
+    SelectRadarProjTab(u8),
     OpenFlightSearch,
+    ToggleTour,
+    SelectTrackItem(usize),
     ScrollChannel(i8),
     ScrollPane { index: usize, delta: i8 },
     DragPane { index: usize, dx: i16, dy: i16 },
@@ -125,7 +127,6 @@ fn click_action(target: HitTarget) -> MouseAction {
         HitTarget::Pane(index) | HitTarget::RailSlot(index) => MouseAction::FocusPane(index),
         HitTarget::LayoutPill => MouseAction::CycleLayout,
         HitTarget::ThemePill => MouseAction::CycleTheme,
-        HitTarget::OpsecPill => MouseAction::OpenOpsec,
         HitTarget::ScopeTab(tab) => MouseAction::SelectScopeTab(tab),
         HitTarget::TelemetryTab(tab) => MouseAction::SelectTelemetryTab(tab),
         HitTarget::PlasmaTab(tab) => MouseAction::SelectPlasmaTab(tab),
@@ -137,7 +138,10 @@ fn click_action(target: HitTarget) -> MouseAction {
         HitTarget::GlobalThreatTab(tab) => MouseAction::SelectGlobalThreatTab(tab),
         HitTarget::SeismicTab(tab) => MouseAction::SelectSeismicTab(tab),
         HitTarget::RadarTab(tab) => MouseAction::SelectRadarTab(tab),
+        HitTarget::RadarProjTab(tab) => MouseAction::SelectRadarProjTab(tab),
         HitTarget::FlightSearch => MouseAction::OpenFlightSearch,
+        HitTarget::ToggleTour => MouseAction::ToggleTour,
+        HitTarget::SelectTrackItem(idx) => MouseAction::SelectTrackItem(usize::from(idx)),
     }
 }
 

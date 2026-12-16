@@ -1,3 +1,4 @@
+pub mod ai_usage;
 pub mod app;
 pub mod astro;
 pub mod config;

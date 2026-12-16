@@ -2,7 +2,15 @@
 //! geographic layers and their great-circle traffic rotate with the camera.
 use super::{Dot, Pixel, Target, ThreatPane, atlas, borders, pixel};
 use crate::{
-    holo::{braille::BrailleGrid, color_rgb, fb::PixelFb, palette_hash, pip::PipId, sig_hash},
+    holo::{
+        braille::BrailleGrid,
+        cache::{self, BackdropKey},
+        color_rgb,
+        fb::PixelFb,
+        palette_hash,
+        pip::PipId,
+        pool, sig_hash,
+    },
     maps::{Globe, coasts_lod, country_position, globe_graticule_rings, gpu},
     model::Indicators,
     orbit::{Vec3, add, cross, direction, dot, norm, scale},
@@ -10,10 +18,7 @@ use crate::{
     theme::{self, AMBER, BAR, CORAL, EDGE, MINT, bold, row},
 };
 use ratatui::{buffer::Buffer, layout::Rect};
-use std::{
-    cell::RefCell,
-    f64::consts::{PI, TAU},
-};
+use std::f64::consts::{PI, TAU};
 
 const WINDOW: u64 = 150;
 const MAX_LIFT: f64 = 0.11;
@@ -45,7 +50,7 @@ fn front(tick: u64) -> Vec3 {
     direction(lat, lon)
 }
 
-fn sphere(w: f64, h: f64, tick: u64) -> Globe {
+pub(super) fn sphere(w: f64, h: f64, tick: u64) -> Globe {
     let (lat, lon) = camera(tick);
     let mut globe = Globe::centered(w, h, lat, lon, 1.0);
     let extent = w.min(h);
@@ -123,6 +128,7 @@ pub(super) fn render_world_threat_grid(
         ind,
         tick,
         selection,
+        ranked: ranked_countries(ind),
     };
     pane.render(buf, state, |fb, w| grid.gpu(fb, w), |g| grid.braille(g));
 }
@@ -131,6 +137,7 @@ struct World<'a> {
     ind: &'a Indicators,
     tick: u64,
     selection: Option<(&'a str, Vec3)>,
+    ranked: [(&'a str, usize); 20],
 }
 
 impl World<'_> {
@@ -221,7 +228,7 @@ impl World<'_> {
         let Some((_, dst)) = self.selection else {
             return;
         };
-        for (i, (cc, _)) in ranked_countries(self.ind).into_iter().take(10).enumerate() {
+        for (i, (cc, _)) in self.ranked.into_iter().take(10).enumerate() {
             let Some(src) = position(cc) else { continue };
             if let Some(arc) = ArcPath::new(src, dst) {
                 let phase = ((self.tick % 500) as f64 * 0.022 + i as f64 * 0.23).fract();
@@ -275,32 +282,23 @@ impl ArcPath {
     }
 }
 
-fn backdrop_key(fb: &PixelFb, g: &Globe) -> u64 {
-    sig_hash(&[
-        fb.w as u64,
-        fb.h as u64,
-        g.center.0.to_bits(),
-        g.center.1.to_bits(),
-        g.radius.to_bits(),
-        u64::from(palette_hash(theme::pal())),
-    ])
+fn backdrop_key(fb: &PixelFb, g: &Globe) -> BackdropKey {
+    BackdropKey {
+        tag: 507,
+        w: fb.w as u16,
+        h: fb.h as u16,
+        pal_hash: palette_hash(theme::pal()),
+        params: sig_hash(&[
+            g.center.0.to_bits(),
+            g.center.1.to_bits(),
+            g.radius.to_bits(),
+        ]),
+    }
 }
 
 fn backdrop(fb: &mut PixelFb, g: &Globe) {
-    thread_local! {
-        static CACHE: RefCell<(u64,Vec<u8>)> = const { RefCell::new((0,Vec::new())) };
-    }
-    let key = backdrop_key(fb, g);
-    let bytes = fb.w * fb.h * 4;
-    CACHE.with_borrow_mut(|(cached, rgba)| {
-        if *cached == key && rgba.len() == bytes {
-            fb.rgba[..bytes].copy_from_slice(rgba);
-            return;
-        }
+    cache::get_or_render(fb, backdrop_key(fb, g), false, |fb| {
         shade_sphere(fb, g);
-        rgba.clear();
-        rgba.extend_from_slice(&fb.rgba[..bytes]);
-        *cached = key;
     });
 }
 
@@ -311,18 +309,44 @@ fn shade_sphere(fb: &mut PixelFb, g: &Globe) {
     let core = color_rgb(pal.night_bg);
     let rim = color_rgb(pal.secondary);
     let inv = 1.0 / r.max(1.0);
-    for j in (y - r) as usize..((y + r).ceil() as usize).min(fb.h) {
-        let dy = (j as f32 + 0.5 - y) * inv;
-        let half = r * (1.0 - dy * dy).max(0.0).sqrt();
-        for i in (x - half) as usize..(x + half) as usize {
-            let dx = (i as f32 + 0.5 - x) * inv;
-            let d = dx * dx + dy * dy;
-            let light = 0.05 + 0.37 * d.powi(5) + 0.055 * (1.0 - dy);
-            let [red, green, blue] = std::array::from_fn(|k| {
-                (f32::from(core[k]) * (1.0 - light) + f32::from(rim[k]) * light) as u8
-            });
-            fb.set_px(i, j, red, green, blue, 255);
-        }
+    let y0 = (y - r) as usize;
+    let y1 = ((y + r).ceil() as usize).min(fb.h);
+    let stride = fb.w * 4;
+    let width = fb.w;
+    if y0 < y1 {
+        pool::par_rows_mut(
+            &mut fb.rgba[y0 * stride..y1 * stride],
+            stride,
+            1,
+            24,
+            |stripe_y0, stripe| {
+                for (local_y, row) in stripe.chunks_mut(stride).enumerate() {
+                    let j = y0 + stripe_y0 + local_y;
+                    let dy = (j as f32 + 0.5 - y) * inv;
+                    let half = r * (1.0 - dy * dy).max(0.0).sqrt();
+                    let x0 = (x - half) as usize;
+                    let x1 = ((x + half) as usize).min(width);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    for (xi, px) in row[x0 * 4..x1 * 4]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let i = x0 + xi;
+                        let dx = (i as f32 + 0.5 - x) * inv;
+                        let d = dx * dx + dy * dy;
+                        let light = 0.05 + 0.37 * d.powi(5) + 0.055 * (1.0 - dy);
+                        let [red, green, blue] = std::array::from_fn(|k| {
+                            (f32::from(core[k]) * (1.0 - light) + f32::from(rim[k]) * light) as u8
+                        });
+                        *px = [red, green, blue, 255];
+                    }
+                }
+            },
+        );
     }
     fb.ring_aa(x, y, r, rim, 0.65, 1.5, 0.9, false);
     fb.ring_aa(x, y, r * 1.07, color_rgb(pal.edge), 0.5, 0.0, 0.65, false);
@@ -480,6 +504,7 @@ mod tests {
                 ind: &ind,
                 tick,
                 selection: lock(&ind, tick),
+                ranked: ranked_countries(&ind),
             };
             let point = sphere(320., 210., tick)
                 .project(position("US").unwrap())

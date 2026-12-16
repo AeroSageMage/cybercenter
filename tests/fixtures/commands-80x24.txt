@@ -1,26 +1,26 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
+┌ [1] COMMANDS | [2] CONFIGURATIONS ─────────────────────────────── 20 matches ┐
+│                                                                              │
+│  ~ channel▏                                                                  │
+│                                                                              │
+│   Inspect channel source                                                  A  │
+│   Channel settings                                                        S  │
+│   Next channel page                                                    PgDn  │
+│ ▸ Previous channel page                                                PgUp  │
+│   Channel 01  MARKET TAPE                                              Jump  │
+│   Channel 02  WEATHER                                                  Jump  │
+│   Channel 03  WEATHER RADAR                                            Jump  │
+│   Channel 04  SOLAR ACTIVITY                                           Jump  │
+│   Channel 05  AUDIO ANALYZER                                           Jump  │
+│   Channel 06  WIREFRAME                                                Jump  │
+│   Channel 07  ORBITAL OBJECTS                                          Jump  │
+│   Channel 08  AIR TRAFFIC                                              Jump  │
+│   Channel 09  NETWORK THREATS                                          Jump  │
+│   Channel 10  GLOBAL THREATS                                           Jump  │
+│   Channel 11  SEISMOLOGY                                               Jump  │
+│   Channel 12  SYSTEM TELEMETRY                                         Jump  │
+│   Channel 13  MATRIX                                                   Jump  │
+│                                                                              │
+│ ↑↓ Select   Enter Run   Tab Configurations   Esc Close                       │
+└──────────────────────────────────────────────────────────────────────────────┘
 
- ┌ CHANNELS ────────────┐ ┏━━ ▸ 05 WIREFRAME ────────────────────── [SYNTH] ━━┓
- │    ┌ COMMAND LINE ──────────────────────────────────────── 18 matches ┐11° ┃
- │ 01 │                                                                  │  · │
- │    │  ~ channel▏                                                      │    │
- │ 02 │                                                                  │    │
- │    │   Inspect channel source                                      A  │    │
- │ 03 │   Channel settings                                            S  │  · │
- │    │   Next channel page                                        PgDn  │    │
- │ 04 │ ▸ Previous channel page                                    PgUp  │    │
- │    │   Channel 01  MARKET TAPE                                  Jump  │    │
- │▸05 │   Channel 02  WEATHER                                      Jump  │  + │
- │    │   Channel 03  SOLAR ACTIVITY                               Jump  │    │
- │ 06 │   Channel 04  AUDIO ANALYZER                               Jump  │    │
- │    │   Channel 05  WIREFRAME                                    Jump  │    │
- │    │   Channel 06  ORBITAL OBJECTS                              Jump  │  · │
- │    │   Channel 07  AIR TRAFFIC                                  Jump  │    │
- │    │                                                                  │    │
- │    │ ↑↓ Select   Enter Run   Esc Close                                │    │
- │ PgU└──────────────────────────────────────────────────────────────────┘ 14 ┃
- └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
-────────────────────────────────────────────────────────────────────────────────
- ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace       ▸ RUN
-
-Styled buffer FNV: 2a70c4fcbb6bd7ca
+Styled buffer FNV: 72b09bfacb0f5a75

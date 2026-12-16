@@ -81,6 +81,7 @@ impl GlobalThreatView {
 pub struct GlobalThreatCtrl {
     pub view: GlobalThreatView,
     pub country_offset: usize,
+    pub pinned_cc: Option<[u8; 2]>,
     pub locked: bool,
     pub inspect_salt: u64,
 }
@@ -92,6 +93,7 @@ impl GlobalThreatCtrl {
 
     pub fn step_country(&mut self, forward: bool) {
         self.locked = true;
+        self.pinned_cc = None;
         self.country_offset = if forward {
             self.country_offset.wrapping_add(1)
         } else {
@@ -99,13 +101,113 @@ impl GlobalThreatCtrl {
         };
     }
 
+    pub fn pin_country(&mut self, cc: &str, offset: usize) {
+        let bytes = cc.as_bytes();
+        self.pinned_cc = (bytes.len() == 2).then(|| [bytes[0], bytes[1]]);
+        self.country_offset = offset;
+        self.locked = true;
+    }
+
     pub fn toggle_lock(&mut self) {
         self.locked = !self.locked;
+        if !self.locked {
+            self.pinned_cc = None;
+        }
     }
 
     pub fn reroll_inspect(&mut self) {
         self.inspect_salt = self.inspect_salt.wrapping_add(1);
     }
+}
+
+pub fn tour_pill_rect(area: Rect) -> Rect {
+    if area.height < 6 || area.width < 46 {
+        return Rect::default();
+    }
+    let tabs = tab_rects(area, GlobalThreatView::All);
+    let end_x = tabs
+        .iter()
+        .filter(|(r, _)| !r.is_empty())
+        .map(|(r, _)| r.right())
+        .max()
+        .unwrap_or(area.x + 1);
+    let x = end_x.saturating_add(1);
+    if x + 6 <= area.right().saturating_sub(1) {
+        Rect::new(x, area.y, 6, 1)
+    } else {
+        Rect::default()
+    }
+}
+
+pub fn current_country_code(ind: &Indicators, ctrl: GlobalThreatCtrl, tick: u64) -> (&str, usize) {
+    let rot = country_rotation(ind, ctrl, tick);
+    (rot.focus, rot.idx)
+}
+
+pub fn pick_country_at(
+    col: u16,
+    row_y: u16,
+    area: Rect,
+    ind: &Indicators,
+    ctrl: GlobalThreatCtrl,
+    tick: u64,
+) -> Option<(String, usize)> {
+    let show_tabs = area.height >= 6 && area.width >= 32;
+    let body = Rect::new(
+        area.x,
+        area.y + u16::from(show_tabs),
+        area.width,
+        area.height.saturating_sub(u16::from(show_tabs)),
+    );
+    let globe_r = match ctrl.view {
+        GlobalThreatView::Globe => body,
+        GlobalThreatView::All if body.width >= 84 && body.height >= 22 => {
+            let top_h = (u32::from(body.height) * 56 / 100).max(12) as u16;
+            Rect::new(body.x, body.y, body.width / 2, top_h)
+        }
+        GlobalThreatView::All if body.width >= 48 && body.height >= 12 => {
+            let top_h = (body.height * 58 / 100).max(7);
+            Rect::new(body.x, body.y, body.width, top_h)
+        }
+        _ => return None,
+    };
+    let map = Rect::new(
+        globe_r.x,
+        globe_r.y + 1,
+        globe_r.width,
+        globe_r.height.saturating_sub(1),
+    );
+    if col < map.x || col >= map.right() || row_y < map.y || row_y >= map.bottom() {
+        return None;
+    }
+    let dock = pip::compute_right_dock(map, false);
+    let safe = dock.map_or(map, |d| d.safe_map);
+    let g = globe::sphere(
+        f64::from(safe.width) * 2.0,
+        f64::from(map.height) * 4.0,
+        tick,
+    );
+    let ranked = globe::ranked_countries(ind);
+    let total = ranked.partition_point(|r| r.1 > 0);
+    let mut best: Option<(String, usize, f64)> = None;
+    for (idx, &(cc, _)) in ranked.iter().take(total).enumerate() {
+        let Some((lat, lon)) = crate::maps::country_position(cc) else {
+            continue;
+        };
+        let v = crate::orbit::direction(lat, lon);
+        if crate::orbit::dot(v, g.front) < 0.05 {
+            continue;
+        }
+        let Some((px, py)) = g.project(v) else {
+            continue;
+        };
+        let d = (f64::from(safe.x) + px / 2.0 - f64::from(col))
+            .hypot(f64::from(map.y) + py / 4.0 - f64::from(row_y));
+        if d <= 5.0 && best.as_ref().is_none_or(|b| d < b.2) {
+            best = Some((cc.to_owned(), idx, d));
+        }
+    }
+    best.map(|(cc, idx, _)| (cc, idx))
 }
 
 pub fn tab_rects(area: Rect, _active: GlobalThreatView) -> [(Rect, u8); 4] {
@@ -176,12 +278,17 @@ struct Rotation<'a> {
 fn country_rotation(ind: &Indicators, ctrl: GlobalThreatCtrl, tick: u64) -> Rotation<'_> {
     let ranked = globe::ranked_countries(ind);
     let total = ranked.partition_point(|r| r.1 > 0).max(1);
-    let step = if ctrl.locked {
-        0
+    let idx = if ctrl.locked {
+        ctrl.pinned_cc
+            .and_then(|cc| {
+                let code = std::str::from_utf8(&cc).ok()?;
+                ranked[..total].iter().position(|(r, _)| *r == code)
+            })
+            .unwrap_or(ctrl.country_offset % total)
     } else {
-        (tick / COUNTRY_DWELL) as usize
+        let step = (tick / COUNTRY_DWELL) as usize;
+        step.wrapping_add(ctrl.country_offset) % total
     };
-    let idx = step.wrapping_add(ctrl.country_offset) % total;
     Rotation {
         focus: if ranked[idx].1 == 0 {
             "US"
@@ -222,7 +329,17 @@ fn draw_top_bar(
         write(buf, theme::inset(tab, 1, 0), label, st);
         x = x.saturating_add(w + 1);
     }
-    if bar.width >= 76 {
+    if x + 6 <= max_x {
+        let pill = Rect::new(x, bar.y, 6, 1);
+        let (tag, st) = if ctrl.locked {
+            ("[LOCK]", bold(BASE).bg(AMBER))
+        } else {
+            ("[TOUR]", bold(TEAL).bg(BAR))
+        };
+        buf.set_style(pill, st);
+        write(buf, pill, tag, st);
+    }
+    if bar.width >= 82 {
         let s = sep(ascii);
         let stats = format!(
             " {} IPS {s} {} CC {s} {} VECTORS ",

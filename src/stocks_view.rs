@@ -68,7 +68,10 @@ fn fullscreen(buf: &mut Buffer, rect: Rect, quotes: &[Quote<'_>], state: &SceneS
         return;
     }
     let idx = selected_index(quotes, state);
-    breadth_strip(buf, row(inner, 0), quotes, state.ascii);
+    let locked = state
+        .tracking
+        .is_some_and(crate::tracking::Tracking::is_stock_locked);
+    breadth_strip(buf, row(inner, 0), quotes, locked, state.ascii);
     let body = Rect::new(
         inner.x,
         inner.y + 2,
@@ -103,14 +106,63 @@ fn fullscreen(buf: &mut Buffer, rect: Rect, quotes: &[Quote<'_>], state: &SceneS
     );
     performance_bars(buf, perf_area, quotes, idx, state.ascii);
     let hint = if state.ascii {
-        "</> Select symbol   T Resume tour"
+        "</>/Click Select symbol   T Lock/Tour"
     } else {
-        "←/→ Select symbol   T Resume tour"
+        "←/→/Click Select symbol   T Lock/Tour"
     };
     write(buf, row(inner, inner.height - 1), hint, fg(MUTED));
 }
 
-fn breadth_strip(buf: &mut Buffer, r: Rect, quotes: &[Quote<'_>], ascii: bool) {
+pub(crate) fn interactive_rects(rect: Rect, snap: &Snapshot) -> (Option<Rect>, Vec<(Rect, u16)>) {
+    let quotes = parse_quotes(snap);
+    if rect.width < 88 || rect.height < 20 || quotes.is_empty() {
+        return (None, Vec::new());
+    }
+    let inner = theme::inset(rect, 1, 0);
+    if inner.is_empty() {
+        return (None, Vec::new());
+    }
+    let tour = tour_pill_rect(row(inner, 0), quotes.len());
+    let body = Rect::new(
+        inner.x,
+        inner.y + 2,
+        inner.width,
+        inner.height.saturating_sub(3),
+    );
+    if body.height < 8 {
+        return ((!tour.is_empty()).then_some(tour), Vec::new());
+    }
+    let left_w = ((u32::from(body.width) * 35 / 100) as u16).clamp(32, 48);
+    let left = Rect::new(body.x, body.y, left_w, body.height);
+    let stride = if left.height as usize >= quotes.len() * 2 + 2 {
+        2
+    } else {
+        1
+    };
+    let mut hits = Vec::new();
+    for i in 0..quotes.len() {
+        let y = 1 + (i * stride) as u16;
+        if usize::from(y) >= usize::from(left.height) {
+            break;
+        }
+        hits.push((row(left, y), i as u16));
+    }
+    ((!tour.is_empty()).then_some(tour), hits)
+}
+
+fn tour_pill_rect(r: Rect, count: usize) -> Rect {
+    if count <= 1 || r.width < 46 {
+        return Rect::default();
+    }
+    let x = r.x + 38;
+    if x + 6 <= r.right() {
+        Rect::new(x, r.y, 6, 1)
+    } else {
+        Rect::default()
+    }
+}
+
+fn breadth_strip(buf: &mut Buffer, r: Rect, quotes: &[Quote<'_>], locked: bool, ascii: bool) {
     theme::fill(buf, r, BAR);
     let up = quotes.iter().filter(|q| q.pct >= 0.0).count();
     let down = quotes.len().saturating_sub(up);
@@ -120,7 +172,17 @@ fn breadth_strip(buf: &mut Buffer, r: Rect, quotes: &[Quote<'_>], ascii: bool) {
         quotes.len()
     );
     write(buf, r, &left, bold(TEAL));
-    if r.width >= 78 {
+    let pill = tour_pill_rect(r, quotes.len());
+    if !pill.is_empty() {
+        let (tag, st) = if locked {
+            ("[LOCK]", bold(theme::BASE).bg(AMBER))
+        } else {
+            ("[TOUR]", bold(TEAL).bg(BAR))
+        };
+        buf.set_style(pill, st);
+        write(buf, pill, tag, st);
+    }
+    if r.width >= 88 {
         let best = quote_leader(quotes, false, ascii);
         let mover = quote_leader(quotes, true, ascii);
         right(buf, r, &format!("LEAD {best}   MOVER {mover} "), fg(TEXT));

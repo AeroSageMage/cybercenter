@@ -11,7 +11,7 @@ fn legacy_migration_is_delayed_until_successful_save() {
     std::fs::write(&path, legacy).unwrap();
     let config = Config::load(Some(&path)).unwrap();
     assert_eq!(config.dashboards.len(), 1);
-    assert_eq!(config.dashboards[0].widgets.len(), 14);
+    assert_eq!(config.dashboards[0].widgets.len(), 16);
     assert_eq!(config.dashboards[0].widgets[0].symbols, ["AMD"]);
     assert_eq!(config.dashboards[0].widgets[0].refresh.stocks, 120);
     assert!(!config.animation);
@@ -113,7 +113,8 @@ fn write_failure_preserves_existing_target() {
 
 #[test]
 fn shipped_example_loads() {
-    let config = Config::load(Some(&std::path::PathBuf::from("config.example.toml"))).unwrap();
+    let example = std::path::PathBuf::from("config.example.toml");
+    let config = Config::load(Some(&example)).unwrap();
     assert_eq!(config.dashboards.len(), 1);
     assert_eq!(config.rotation.seconds, 12);
 }
@@ -174,4 +175,19 @@ fn widget_catalogue_keys_are_stable_and_unique() {
         assert_eq!(serde_json::from_str::<Kind>(&encoded).unwrap(), *kind);
         assert!(!kind.title().is_empty());
     }
+}
+
+#[test]
+fn opsec_is_only_a_channel_and_can_be_disabled() {
+    let kind = Kind::Opsec;
+    let flag = format!("--{}", kind.config_key());
+    assert!(cybercenter::config::Options::parse([flag]).is_err());
+    let mut config = Config::default();
+    config.ensure_dashboards();
+    config.set_channel_disabled(kind, true);
+    let saved = toml::to_string(&config).unwrap();
+    let mut restored: Config = toml::from_str(&saved).unwrap();
+    assert!(restored.is_channel_disabled(kind));
+    restored.set_channel_disabled(kind, false);
+    assert!(!restored.is_channel_disabled(kind));
 }

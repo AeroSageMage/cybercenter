@@ -40,6 +40,7 @@ fn view() -> ViewState {
         matrix_modes: Default::default(),
         matrix_salts: Default::default(),
         air_projections: Default::default(),
+        flight_search: Default::default(),
         opsec_ctrls: Default::default(),
         global_threat_ctrls: Default::default(),
         seismic_ctrls: Default::default(),
@@ -48,6 +49,7 @@ fn view() -> ViewState {
         tracking: Default::default(),
         audio: Default::default(),
         signals,
+        ai_usage: cybercenter::ai_usage::demo_ai_usage(42, 30),
     }
 }
 fn fixture(width: u16, height: u16, kind: &str) -> String {
@@ -98,14 +100,18 @@ fn fixture(width: u16, height: u16, kind: &str) -> String {
         .draw(|f| draw(f, &state, &BTreeMap::new()))
         .unwrap();
     let buffer = terminal.backend().buffer();
-    let mut text: String = buffer
-        .content
-        .chunks(width as usize)
-        .map(|row| {
-            let line: String = row.iter().map(|cell| cell.symbol()).collect();
-            format!("{}\n", line.trim_end())
-        })
-        .collect();
+    let mut text: String = if width == 0 {
+        String::new()
+    } else {
+        buffer
+            .content
+            .chunks(width as usize)
+            .map(|row| {
+                let line: String = row.iter().map(|cell| cell.symbol()).collect();
+                format!("{}\n", line.trim_end())
+            })
+            .collect()
+    };
     let hash = buffer
         .content
         .iter()
@@ -126,6 +132,97 @@ fn fixture(width: u16, height: u16, kind: &str) -> String {
     text.push_str(&format!("\nStyled buffer FNV: {hash:016x}\n"));
     text
 }
+fn rendered(state: &ViewState) -> (String, Vec<cybercenter::layout::HitTarget>) {
+    let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    let mut hits = cybercenter::layout::HitMap::default();
+    terminal
+        .draw(|f| cybercenter::ui::draw_with_fx(f, state, &BTreeMap::new(), &mut hits, None))
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    (
+        text,
+        hits.regions
+            .into_iter()
+            .flatten()
+            .map(|region| region.target)
+            .collect(),
+    )
+}
+
+#[test]
+fn disabled_channels_leave_the_desk_but_remain_in_the_library() {
+    use cybercenter::{layout::HitTarget, scenes::Kind};
+    let mut state = view();
+    state.config.set_channel_disabled(Kind::Opsec, true);
+    state.config.set_channel_disabled(Kind::Stocks, true);
+    let (text, hits) = rendered(&state);
+    assert!(!text.contains("OPSEC MAINFRAME"));
+    assert!(!text.contains("MARKET TAPE"));
+    for hit in hits {
+        if let HitTarget::Pane(i) | HitTarget::RailSlot(i) = hit {
+            assert!(state.enabled_widget_indices().contains(&i));
+        }
+    }
+    state.screen = Screen::Picker {
+        query: "opsec".into(),
+        cursor: 0,
+    };
+    let (text, _) = rendered(&state);
+    assert!(text.contains("OPSEC MAINFRAME"));
+    assert!(text.contains("[OFF]"));
+}
+
+#[test]
+fn channel_tabs_and_flight_search_belong_to_the_focused_pane() {
+    use cybercenter::layout::HitTarget;
+    let mut state = view();
+    state.screen = Screen::Fullscreen;
+    for (index, target) in [
+        (2, HitTarget::RadarTab(1)),
+        (10, HitTarget::SeismicTab(3)),
+        (7, HitTarget::FlightSearch),
+    ] {
+        state.selected = index;
+        let (_, hits) = rendered(&state);
+        assert!(hits.contains(&target));
+        assert!(!hits.contains(&HitTarget::OpsecStrike));
+    }
+    state.flight_search.active = true;
+    state.flight_search.query = "cca201".into();
+    let (text, _) = rendered(&state);
+    assert!(text.contains("FLIGHT SEARCH"));
+    assert!(text.contains("1 / 36 TRACKS"));
+    assert!(text.contains("CCA201"));
+}
+
+#[test]
+fn command_tabs_share_a_header_and_render_channels() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let header = "[1] COMMANDS | [2] CONFIGURATIONS";
+    let mut state = view();
+    state.screen = Screen::Commands {
+        query: String::new(),
+        cursor: 0,
+    };
+    assert!(rendered(&state).0.contains(header));
+    let mut settings = Settings::new(&state.config, &SavedCredentials::default(), 0, None);
+    for code in [KeyCode::Right, KeyCode::Char(' ')] {
+        settings.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+    state.screen = Screen::Settings(Box::new(settings));
+    let (text, _) = rendered(&state);
+    assert!(text.contains(header));
+    assert!(text.contains("Feeds & Refresh"));
+    assert_eq!(text.matches("[ON]").count(), 30);
+    assert_eq!(text.matches("[OFF]").count(), 1);
+}
+
 #[test]
 fn deterministic_screen_fixtures() {
     for (width, height) in [(80, 24), (160, 50)] {
@@ -133,6 +230,10 @@ fn deterministic_screen_fixtures() {
             "dashboard",
             "picker",
             "commands",
+            "settings",
+            "flights",
+            "seismology",
+            "weather_radar",
             "scope",
             "system",
             "system-cpu",
@@ -142,10 +243,8 @@ fn deterministic_screen_fixtures() {
             "system-tasks",
             "weather",
             "solar",
-            "settings",
             "fullscreen",
             "satellites",
-            "flights",
             "threats",
             "global_threats",
             "stocks",
@@ -167,7 +266,18 @@ fn deterministic_screen_fixtures() {
 }
 #[test]
 fn all_screens_tolerate_tiny_terminals() {
-    for (width, height) in [(1, 1), (8, 3), (19, 7), (40, 12), (39, 35), (54, 18)] {
+    for (width, height) in [
+        (0, 0),
+        (1, 0),
+        (0, 1),
+        (1, 1),
+        (8, 3),
+        (19, 7),
+        (40, 12),
+        (39, 35),
+        (54, 18),
+        (300, 80),
+    ] {
         for kind in [
             "dashboard",
             "picker",
@@ -180,6 +290,8 @@ fn all_screens_tolerate_tiny_terminals() {
             "system-io",
             "system-tasks",
             "weather",
+            "weather_radar",
+            "seismology",
             "solar",
             "settings",
             "fullscreen",
@@ -220,8 +332,15 @@ fn fullscreen_dedicated_pages_render_at_wide_and_ultrawide() {
     assert!(stocks.contains("MARKET DESK"));
     assert!(stocks.contains("RELATIVE PERFORMANCE"));
     let threats = fixture(240, 45, "threats");
-    assert!(threats.contains("GLOBAL THREAT VECTORS"));
+    assert!(threats.contains("GLOBAL THREAT FLOWS"));
+    assert!(threats.contains("LIVE PACKET TELEMETRY"));
+    assert!(!threats.contains("BALLISTIC"));
     assert!(threats.contains("HOST"));
+    let radar = fixture(160, 50, "weather_radar");
+    assert!(radar.contains("2D RADAR"));
+    assert!(radar.contains("3D GLOBE"));
+    assert!(radar.contains("Mercator"));
+    assert!(radar.contains("MIAMI"));
     let moon = fixture(160, 50, "moon");
     assert!(moon.contains("LUNAR OBSERVATORY"));
     let pulse = fixture(160, 50, "pulse_log");
@@ -234,6 +353,9 @@ fn fullscreen_dedicated_pages_render_at_wide_and_ultrawide() {
     assert!(sats.contains("SAT RECON"));
     assert!(sats.contains("TARGET DOSSIER"));
     let flights = fixture(160, 50, "flights");
+    assert!(flights.contains("FLIGHT TELEMETRY DOSSIER"));
+    assert!(flights.contains("F Search  D Proj"));
+    assert!(flights.contains("[F] SEARCH"));
     assert!(flights.contains("Mercator"));
     assert!(flights.contains("Ortho 3D"));
     let starfield = fixture(160, 50, "starfield");
@@ -450,13 +572,19 @@ fn control_wall_kitty_shm_keeps_all_widgets_intact() {
         cell_h: 20,
     });
     let cases = [
-        (160, 50, DeskLayout::ControlDesk, 2, 6, 4),
-        (160, 50, DeskLayout::ControlDesk, 4, 8, 5),
-        (160, 50, DeskLayout::CommandGrid, 2, 7, 3),
-        (240, 65, DeskLayout::CommandGrid, 4, 10, 5),
+        (160, 50, DeskLayout::ControlDesk, 3, 6, 4),
+        (160, 50, DeskLayout::ControlDesk, 5, 8, 5),
+        (160, 50, DeskLayout::CommandGrid, 3, 7, 3),
+        (240, 65, DeskLayout::CommandGrid, 5, 10, 5),
     ];
     for (w, h, layout, sel, min_cold, min_warm) in cases {
         let mut state = view();
+        // Keep host telemetry in the sixth grid cell when cycling from Wireframe.
+        if layout == DeskLayout::CommandGrid {
+            state
+                .config
+                .set_channel_disabled(cybercenter::scenes::Kind::Seismology, true);
+        }
         state.selected = sel;
         state.config.dashboards[0].layout = layout;
         state.capacity = cybercenter::ui::capacity(w, h);
@@ -545,5 +673,71 @@ fn global_threats_all_sections_render_across_sizes_and_themes() {
             let text: String = buf.content.iter().map(|c| c.symbol()).collect();
             assert!(text.contains("GLOBAL THREATS"));
         }
+    }
+}
+
+#[test]
+fn slim_holocore_top_bar_mounts_flush_and_settings_exposes_top_bar() {
+    use cybercenter::layout::HitTarget;
+    // Default new-user top bar has no triangle, shifts left, and starts WITHOUT the usage row.
+    let desk_wide = fixture(160, 50, "dashboard");
+    let wide_lines: Vec<&str> = desk_wide.lines().collect();
+    assert!(
+        wide_lines[0].starts_with("▌CYBERCENTER"),
+        "expected flush-left brand without triangle on row 0: {}",
+        wide_lines[0]
+    );
+    assert!(
+        !wide_lines[0].contains('◢'),
+        "triangle must be removed: {}",
+        wide_lines[0]
+    );
+    assert!(
+        wide_lines[1].contains('┌') || wide_lines[1].contains('┏'),
+        "expected default 1-row bar without usage row: {}",
+        wide_lines[1]
+    );
+
+    // Enabling usage HUD toggles cleanly to the 2-row usage layout with zero checkmark glyphs.
+    let mut ai_state = view();
+    ai_state.config.top_bar.ai_usage = true;
+    ai_state.capacity = cybercenter::ui::capacity(160, 50);
+    let mut term = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    term.draw(|f| draw(f, &ai_state, &BTreeMap::new())).unwrap();
+    let buf = term.backend().buffer();
+    let r1: String = (0..160).map(|x| buf[(x, 1)].symbol()).collect();
+    let r2: String = (0..160).map(|x| buf[(x, 2)].symbol()).collect();
+    assert!(r1.contains("Pri") && r1.contains("runs/24h"), "row 1: {r1}");
+    assert!(!r1.contains('✓') && !r1.contains('✕'), "tofu glyph: {r1}");
+    assert!(
+        r2.contains('┌') || r2.contains('┏'),
+        "row 2 not flush: {r2}"
+    );
+
+    let desk_narrow = fixture(80, 24, "dashboard");
+    let narrow_lines: Vec<&str> = desk_narrow.lines().collect();
+    assert!(
+        narrow_lines[0].starts_with("▌CYBER") && narrow_lines[0].contains("Control wall"),
+        "expected flush top bar on row 0 at 80x24: {}",
+        narrow_lines[0]
+    );
+    assert!(
+        narrow_lines[1].contains('┌') || narrow_lines[1].contains('┏'),
+        "expected 1-row top bar at 80x24: {}",
+        narrow_lines[1]
+    );
+    let settings_wide = fixture(160, 50, "settings");
+    assert!(settings_wide.contains("Top Bar"));
+
+    // Tour/Lock toggle pill registers on Weather Radar, Air Traffic, Orbital, Seismology, Global Threats, Weather & Stocks.
+    let mut click_state = view();
+    click_state.screen = Screen::Fullscreen;
+    for index in [0usize, 1, 2, 6, 7, 9, 10] {
+        click_state.selected = index;
+        let (_, hits) = rendered(&click_state);
+        assert!(
+            hits.contains(&HitTarget::ToggleTour),
+            "channel index {index} missing clickable ToggleTour pill"
+        );
     }
 }

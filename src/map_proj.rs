@@ -301,7 +301,7 @@ impl AirProj {
         }
         let sun_z = sun[2] as f32;
         for (ri, y) in (0..fb.h).step_by(step).enumerate() {
-            let Some(lat) = self.separable_lat(y as f64 + 1.5) else {
+            let Some(lat) = self.unproject_lat_y(y as f64 + 1.5) else {
                 continue;
             };
             let (s_lat, c_lat) = lat.to_radians().sin_cos();
@@ -315,8 +315,25 @@ impl AirProj {
         }
     }
 
-    fn separable_lat(&self, y: f64) -> Option<f64> {
-        let v = self.center_y_off + (self.h * 0.5 - y) / self.sy;
+    pub const fn is_separable(&self) -> bool {
+        matches!(
+            self.kind,
+            AirProjection::Mercator | AirProjection::Equirectangular
+        )
+    }
+
+    /// Longitude independent of the row, only for cylindrical projections.
+    pub fn unproject_lon_x(&self, px: f64) -> Option<f64> {
+        self.is_separable()
+            .then(|| wrap_lon(self.lon + (px - self.w * 0.5) / self.sx))
+    }
+
+    /// Latitude independent of the column, excluding rows beyond the map.
+    pub fn unproject_lat_y(&self, py: f64) -> Option<f64> {
+        if !self.is_separable() {
+            return None;
+        }
+        let v = self.center_y_off + (self.h * 0.5 - py) / self.sy;
         if self.kind == AirProjection::Mercator {
             Some(v.sinh().atan().to_degrees().clamp(-85.0, 85.0))
         } else if (-90.0..=90.0).contains(&v) {
@@ -399,37 +416,75 @@ impl AirProj {
         }
     }
 
-    fn pseudo_row_lat(&self, y: f64) -> Option<(f64, f64)> {
+    // Latitude in radians and the cosine that sets the width of this parallel.
+    fn pseudo_row(&self, y: f64) -> Option<(f64, f64)> {
+        let v = (self.h * 0.5 - y) / self.scale + self.center_y_off;
         if self.kind == AirProjection::Mollweide {
-            let v = (self.h * 0.5 - y) / self.scale + self.center_y_off;
             let st = v / SQRT_2;
             if st.abs() > 1.0 {
                 return None;
             }
             let theta = st.asin();
-            let ct = theta.cos();
             let lat_r = ((2.0 * theta + (2.0 * theta).sin()) / PI)
                 .clamp(-1.0, 1.0)
                 .asin();
-            let u_to_dlon = if ct.abs() < 1e-9 {
-                0.0
-            } else {
-                PI / (2.0 * SQRT_2 * ct * self.scale)
-            };
-            Some((lat_r, u_to_dlon))
+            Some((lat_r, theta.cos()))
+        } else if v.abs() > FRAC_PI_2 {
+            None
         } else {
-            let phi = (self.h * 0.5 - y) / self.scale + self.center_y_off;
-            if phi.abs() > FRAC_PI_2 {
-                return None;
-            }
-            let cl = phi.cos();
-            let u_to_dlon = if cl.abs() < 1e-9 {
-                0.0
-            } else {
-                1.0 / (cl * self.scale)
-            };
-            Some((phi, u_to_dlon))
+            Some((v, v.cos()))
         }
+    }
+
+    fn pseudo_row_lat(&self, y: f64) -> Option<(f64, f64)> {
+        let (lat_r, cos) = self.pseudo_row(y)?;
+        let u_to_dlon = if cos.abs() < 1e-9 {
+            0.0
+        } else if self.kind == AirProjection::Mollweide {
+            PI / (2.0 * SQRT_2 * cos * self.scale)
+        } else {
+            1.0 / (cos * self.scale)
+        };
+        Some((lat_r, u_to_dlon))
+    }
+
+    /// Prepare a row for repeated calls to `unproject_with_row`. The first
+    /// component is latitude in degrees except on spherical projections,
+    /// where latitude varies across the row and we retain the original y.
+    pub fn unproject_row_state(&self, py: f64) -> Option<(f64, f64)> {
+        if self.is_separable() {
+            return Some((self.unproject_lat_y(py)?, 0.0));
+        }
+        if self.is_spherical() {
+            return Some((py, 0.0));
+        }
+        let (lat_r, cos) = self.pseudo_row(py)?;
+        Some((lat_r.to_degrees(), cos))
+    }
+
+    #[inline]
+    pub fn unproject_with_row(&self, px: f64, row: (f64, f64)) -> Option<(f64, f64)> {
+        let (lat, cos) = row;
+        if self.is_spherical() {
+            return self.unproject(px, row.0);
+        }
+        if self.is_separable() {
+            return Some((lat, self.unproject_lon_x(px)?));
+        }
+        // Keep both divisions in scalar order. Folding scale into the
+        // denominator changes rounding near seams and grid boundaries.
+        let u = (px - self.w * 0.5) / self.scale;
+        let dlon = if cos.abs() < 1e-9 {
+            0.0
+        } else if self.kind == AirProjection::Mollweide {
+            PI * u / (2.0 * SQRT_2 * cos)
+        } else {
+            u / cos
+        };
+        if dlon.abs() > PI {
+            return None;
+        }
+        Some((lat, wrap_lon(self.lon + dlon.to_degrees())))
     }
 
     fn shade_pseudo_cyl_twilight(
@@ -868,6 +923,31 @@ pub fn draw_tabs(buf: &mut Buffer, r: Rect, active: AirProjection, ascii: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_unprojection_matches_scalar_bits() {
+        let bits = |(lat, lon): (f64, f64)| (lat.to_bits(), lon.to_bits());
+        for kind in AirProjection::ALL {
+            for zoom in [0.72, 1.0, 3.05] {
+                let p = AirProj::new(321.0, 179.0, 37.77, 179.8, zoom, kind);
+                for y in (-20..205).step_by(3) {
+                    let py = f64::from(y) + 0.5;
+                    let row = p.unproject_row_state(py);
+                    for x in (-40..365).step_by(2) {
+                        let px = f64::from(x) + 0.5;
+                        let expected = p.unproject(px, py).map(bits);
+                        let actual = row.and_then(|r| p.unproject_with_row(px, r));
+                        assert_eq!(actual.map(bits), expected, "{kind:?} ({px}, {py})");
+                        let axes = p.unproject_lat_y(py).zip(p.unproject_lon_x(px));
+                        assert_eq!(
+                            axes.map(bits),
+                            if p.is_separable() { expected } else { None }
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn all_six_projections_lock_center_and_roundtrip_inverse() {

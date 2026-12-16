@@ -10,6 +10,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "simd_b64.rs"]
+mod simd_b64;
+
 const MAX_SLOTS: usize = 32;
 const ID_BASE: u32 = 4200;
 const SHM_RETAIN_FRAMES: u64 = 4;
@@ -44,6 +47,10 @@ impl Default for GpuCaps {
 impl GpuCaps {
     pub fn detect(cols: u16, rows: u16) -> Self {
         let mode = detect_mode();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if mode == GpuMode::KittyShm {
+            shm_ring::sweep_once();
+        }
         if mode == GpuMode::Disabled {
             return Self::default();
         }
@@ -142,11 +149,46 @@ struct SlotState {
     w: usize,
     h: usize,
     sig: u64,
-    crt_scanlines: bool,
+    scanlines: Option<(bool, [u8; 3])>,
     dirty: bool,
     moved: bool,
     idle_frames: u16,
     fb: PixelFb,
+}
+
+impl SlotState {
+    fn bytes_len(&self) -> usize {
+        self.w * self.h * 4
+    }
+
+    /// Split only at row boundaries inside this transport chunk. Both formats
+    /// consume and produce four bytes per pixel, so offsets are identical.
+    fn fill<const DIRECT: bool>(&self, offset: usize, dst: &mut [u8]) {
+        if dst.is_empty() || self.w == 0 {
+            return;
+        }
+        let src = &self.fb.rgba[offset..offset + dst.len()];
+        let Some((strong, [r, g, b])) = self.scanlines else {
+            return simd_b64::transform::<DIRECT>(src, dst, None);
+        };
+        let (step, mul) = if strong { (2, 204) } else { (3, 232) };
+        let filter = simd_b64::Scanline {
+            bg: [r, g, b, 255],
+            mul,
+        };
+        let stride = self.w * 4;
+        let mut row = offset / stride;
+        let mut remaining = stride - offset % stride;
+        let mut pos = 0;
+        while pos < dst.len() {
+            let end = (pos + remaining).min(dst.len());
+            let line = (row % step == 1).then_some(filter);
+            simd_b64::transform::<DIRECT>(&src[pos..end], &mut dst[pos..end], line);
+            pos = end;
+            row += 1;
+            remaining = stride;
+        }
+    }
 }
 
 struct KittyState {
@@ -160,7 +202,8 @@ struct KittyState {
     frame_gen: u64,
     pid: u32,
     slots: [SlotState; MAX_SLOTS],
-    b64_scratch: Vec<u8>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    ring: shm_ring::Ring,
     shm_files: VecDeque<(u64, Instant, String)>,
 }
 
@@ -177,7 +220,8 @@ impl Default for KittyState {
             frame_gen: 0,
             pid: std::process::id(),
             slots: std::array::from_fn(|_| SlotState::default()),
-            b64_scratch: Vec::new(),
+            #[cfg(all(unix, not(target_os = "macos")))]
+            ring: shm_ring::Ring::default(),
             shm_files: VecDeque::new(),
         }
     }
@@ -229,13 +273,20 @@ pub fn is_active() -> bool {
     KITTY.with(|cell| cell.borrow().active_for_frame)
 }
 
-fn slot_matches(slot: &SlotState, area: Rect, pw: usize, ph: usize, sig: u64, crt: bool) -> bool {
+fn slot_matches(
+    slot: &SlotState,
+    area: Rect,
+    pw: usize,
+    ph: usize,
+    sig: u64,
+    scanlines: Option<(bool, [u8; 3])>,
+) -> bool {
     sig != 0
         && slot.area == area
         && slot.w == pw
         && slot.h == ph
         && slot.sig == sig
-        && slot.crt_scanlines == crt
+        && slot.scanlines == scanlines
 }
 
 /// Renders a native-DPI pixel panel into the next slot if GPU mode is active.
@@ -267,9 +318,10 @@ fn acquire_slot(
     st: &mut KittyState,
     area: Rect,
     sig: u64,
+    default_scanlines: bool,
     clear_bg: bool,
     cap: Option<(u32, u32)>,
-) -> Option<(usize, Option<PixelFb>, bool, [u8; 3])> {
+) -> Option<(usize, Option<PixelFb>)> {
     if !st.active_for_frame || st.next_slot >= MAX_SLOTS {
         return None;
     }
@@ -278,28 +330,28 @@ fn acquire_slot(
     st.used_mask |= 1u64 << slot_idx;
     let (pw, ph) = resolve_fb_size(area, st.caps, cap);
     let crt = st.crt_scanlines;
+    let bg = super::color_rgb(crate::theme::pal().panel);
+    let scanlines = (default_scanlines || crt).then_some((crt, bg));
     let was_active = (st.prev_mask & (1u64 << slot_idx)) != 0;
     let slot = &mut st.slots[slot_idx];
     slot.idle_frames = 0;
-    if was_active && slot_matches(slot, area, pw, ph, sig, crt) {
-        slot.dirty = false;
-        return Some((slot_idx, None, crt, [0; 3]));
+    if was_active && slot_matches(slot, area, pw, ph, sig, scanlines) {
+        return Some((slot_idx, None));
     }
-    slot.moved = was_active && slot.area != area;
+    slot.moved |= was_active && slot.area != area;
     slot.area = area;
     slot.w = pw;
     slot.h = ph;
     slot.sig = sig;
-    slot.crt_scanlines = crt;
+    slot.scanlines = scanlines;
     slot.dirty = true;
-    let bg = super::color_rgb(crate::theme::pal().panel);
     let mut fb = std::mem::take(&mut slot.fb);
     if clear_bg {
         fb.resize_fill_bg(pw, ph, bg);
     } else {
         fb.resize_no_clear(pw, ph);
     }
-    Some((slot_idx, Some(fb), crt, bg))
+    Some((slot_idx, Some(fb)))
 }
 
 fn render_panel_impl(
@@ -313,16 +365,22 @@ fn render_panel_impl(
     if area.is_empty() {
         return is_active();
     }
-    let taken = KITTY.with(|cell| acquire_slot(&mut cell.borrow_mut(), area, sig, clear_bg, cap));
-    let Some((slot_idx, maybe_fb, crt, bg)) = taken else {
+    let taken = KITTY.with(|cell| {
+        acquire_slot(
+            &mut cell.borrow_mut(),
+            area,
+            sig,
+            default_scanlines,
+            clear_bg,
+            cap,
+        )
+    });
+    let Some((slot_idx, maybe_fb)) = taken else {
         return false;
     };
     if let Some(mut fb) = maybe_fb {
         // Run user draw closure with KITTY RefCell unborrowed so panic hooks never double-borrow.
         draw(&mut fb);
-        if default_scanlines || crt {
-            fb.apply_micro_scanlines(crt, bg);
-        }
         if !fb.zbuf_used && fb.zbuf.capacity() > 0 {
             fb.zbuf = Vec::new();
         }
@@ -346,6 +404,8 @@ pub fn has_pending_work() -> bool {
 }
 
 fn prune_old_shm(st: &mut KittyState, now: Instant) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    st.ring.reclaim(st.frame_gen);
     let min_age = Duration::from_millis(SHM_RETAIN_MS);
     while let Some((fgen, created, _)) = st.shm_files.front() {
         let old_enough = st.frame_gen.saturating_sub(*fgen) >= SHM_RETAIN_FRAMES
@@ -390,7 +450,7 @@ fn reclaim_idle_slots(st: &mut KittyState) {
         if (st.used_mask & (1u64 << i)) == 0 {
             let slot = &mut st.slots[i];
             slot.idle_frames = slot.idle_frames.saturating_add(1);
-            if slot.idle_frames == 60
+            if slot.idle_frames == 15
                 && (slot.fb.rgba.capacity() > 0 || slot.fb.zbuf.capacity() > 0)
             {
                 slot.fb = PixelFb::default();
@@ -413,55 +473,37 @@ fn emit_deletions(out: &mut impl Write, used: u64, prev: u64, stale: u64) -> io:
 }
 
 fn emit_slot(out: &mut impl Write, st: &mut KittyState, i: usize) -> io::Result<()> {
-    st.slots[i].dirty = false;
-    let moved = std::mem::take(&mut st.slots[i].moved);
-    st.seq = st.seq.wrapping_add(1);
-    let (seq, pid, mode) = (st.seq, st.pid, st.caps.mode);
-    let area = st.slots[i].area;
-    let (w, h) = (st.slots[i].w, st.slots[i].h);
-    let bytes_len = w * h * 4;
-    if bytes_len == 0 {
+    let slot = &st.slots[i];
+    if slot.bytes_len() == 0 || st.caps.mode == GpuMode::Disabled {
         return Ok(());
     }
+    st.seq = st.seq.wrapping_add(1);
     let id = ID_BASE + i as u32;
-    if moved {
+    if slot.moved {
         write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\")?;
     }
-    write!(out, "\x1b[{};{}H", area.y + 1, area.x + 1)?;
-    match mode {
-        GpuMode::KittyShm => {
-            if !emit_slot_shm(out, st, i, id, area, w, h, bytes_len, pid, seq)? {
-                emit_slot_direct(out, st, i, id, area, w, h, bytes_len)?;
-            }
-        }
-        GpuMode::KittyDirect => emit_slot_direct(out, st, i, id, area, w, h, bytes_len)?,
-        GpuMode::Disabled => {}
+    write!(out, "\x1b[{};{}H", slot.area.y + 1, slot.area.x + 1)?;
+    if st.caps.mode != GpuMode::KittyShm || !emit_slot_shm(out, st, i, id)? {
+        emit_slot_direct(out, &st.slots[i], id)?;
     }
+    st.slots[i].dirty = false;
+    st.slots[i].moved = false;
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_slot_shm(
-    out: &mut impl Write,
-    st: &mut KittyState,
-    i: usize,
-    id: u32,
-    area: Rect,
-    w: usize,
-    h: usize,
-    bytes_len: usize,
-    pid: u32,
-    seq: u64,
-) -> io::Result<bool> {
-    let name = shm_name(pid, i, seq);
-    if write_shm(&name, &st.slots[i].fb.rgba[..bytes_len]).is_err() {
+fn emit_slot_shm(out: &mut impl Write, st: &mut KittyState, i: usize, id: u32) -> io::Result<bool> {
+    let name = shm_name(st.pid, i, st.seq);
+    let record = shm_record(&name);
+    if write_shm(st, i, &record).is_err() {
         return Ok(false);
     }
     // Never unlink mid-frame: the terminal reads & shm_unlinks asynchronously after stdout flush.
     st.shm_files
-        .push_back((st.frame_gen, Instant::now(), shm_record(&name)));
+        .push_back((st.frame_gen, Instant::now(), record));
     let mut name_b64 = String::with_capacity(64);
     encode_base64(name.as_bytes(), &mut name_b64);
+    let slot = &st.slots[i];
+    let (area, w, h) = (slot.area, slot.w, slot.h);
     write!(
         out,
         "\x1b_Ga=T,t=s,f=32,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2;{name_b64}\x1b\\",
@@ -470,22 +512,40 @@ fn emit_slot_shm(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn emit_slot_direct(
-    out: &mut impl Write,
-    st: &mut KittyState,
-    i: usize,
-    id: u32,
-    area: Rect,
-    w: usize,
-    h: usize,
-    bytes_len: usize,
-) -> io::Result<()> {
-    let mut b64 = std::mem::take(&mut st.b64_scratch);
-    encode_rgba_as_rgb24_base64(&st.slots[i].fb.rgba[..bytes_len], &mut b64);
-    write_direct_chunks(out, id, area, w, h, &b64)?;
-    st.b64_scratch = b64;
-    Ok(())
+fn emit_slot_direct(out: &mut impl Write, slot: &SlotState, id: u32) -> io::Result<()> {
+    // 1024 RGBA pixels -> 3072 RGB bytes -> 4096 Base64 bytes, never padded.
+    const CHUNK: usize = 4096;
+    let (area, w, h) = (slot.area, slot.w, slot.h);
+    let len = slot.bytes_len();
+    let more = usize::from(len > CHUNK);
+    write!(
+        out,
+        "\x1b_Ga=T,t=d,f=24,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2,m={more};",
+        area.width, area.height
+    )?;
+    let mut batch = [0u8; 64 * 1024];
+    let mut used = 0;
+    for offset in (0..len).step_by(CHUNK) {
+        let n = CHUNK.min(len - offset);
+        if used + 7 + n + 2 > batch.len() {
+            out.write_all(&batch[..used])?;
+            used = 0;
+        }
+        if offset != 0 {
+            let header = if offset + n < len {
+                b"\x1b_Gm=1;"
+            } else {
+                b"\x1b_Gm=0;"
+            };
+            batch[used..used + header.len()].copy_from_slice(header);
+            used += header.len();
+        }
+        slot.fill::<true>(offset, &mut batch[used..used + n]);
+        used += n;
+        batch[used..used + 2].copy_from_slice(b"\x1b\\");
+        used += 2;
+    }
+    out.write_all(&batch[..used])
 }
 
 /// Cleans up any leftover `/dev/shm` files and emits clear sequence on terminal exit.
@@ -499,6 +559,8 @@ pub fn cleanup_on_exit(out: &mut impl Write) {
             for (_, _, path) in st.shm_files.drain(..) {
                 release_shm(&path);
             }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            st.ring.clear();
             st.prev_mask = 0;
             st.used_mask = 0;
         }
@@ -528,18 +590,22 @@ fn shm_record(name: &str) -> String {
     }
 }
 
-fn write_shm(name: &str, data: &[u8]) -> io::Result<()> {
+fn write_shm(st: &mut KittyState, i: usize, record: &str) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        write_shm_posix(name, data)
+        write_shm_posix(record, &st.slots[i])
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        write_shm_file(&shm_record(name), data)
+        let slot = &st.slots[i];
+        if st.ring.publish(record, slot, st.frame_gen).is_ok() {
+            return Ok(());
+        }
+        write_shm_file(record, slot)
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = (name, data);
+        let _ = (st, i, record);
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "POSIX shared memory is unsupported on Windows",
@@ -563,14 +629,246 @@ fn release_shm(record: &str) {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn write_shm_file(path: &str, data: &[u8]) -> io::Result<()> {
+mod shm_ring {
+    use super::SlotState;
+    use rustix::mm::{self, MapFlags, ProtFlags};
+    use std::{
+        fs::{self, File},
+        io,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
+        path::Path,
+        ptr::NonNull,
+    };
+
+    pub(super) const COUNT: usize = 8;
+    const LIMIT: usize = 16 * 1024 * 1024;
+
+    pub(super) fn sweep_once() {
+        static SWEEP: std::sync::Once = std::sync::Once::new();
+        SWEEP.call_once(|| {
+            if !Path::new("/proc/self").is_dir() {
+                return;
+            }
+            let Ok(entries) = fs::read_dir("/dev/shm") else {
+                return;
+            };
+            for entry in entries.flatten() {
+                if is_orphan(&entry.file_name().to_string_lossy()) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        });
+    }
+
+    fn is_orphan(name: &str) -> bool {
+        let Some((pid, index)) = name.strip_prefix(".cc_r_").and_then(|s| s.split_once('_')) else {
+            return false;
+        };
+        let Ok(pid) = pid.parse::<u32>() else {
+            return false;
+        };
+        index.parse::<usize>().is_ok_and(|i| i < COUNT)
+            && matches!(Path::new(&format!("/proc/{pid}")).try_exists(), Ok(false))
+    }
+
+    struct Anchor {
+        path: String,
+        file: File,
+        last_gen: u64,
+        mapping: Option<Mapping>,
+    }
+
+    impl Anchor {
+        fn new(index: usize) -> io::Result<Self> {
+            let path = format!("/dev/shm/.cc_r_{}_{index}", std::process::id());
+            let file = File::options()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)?;
+            Ok(Self {
+                path,
+                file,
+                last_gen: 0,
+                mapping: None,
+            })
+        }
+
+        fn reusable(&self, frame: u64) -> bool {
+            frame.saturating_sub(self.last_gen) >= 2
+                && self.file.metadata().is_ok_and(|m| m.nlink() == 1)
+        }
+
+        fn len(&self) -> usize {
+            self.mapping.as_ref().map_or(0, |m| m.len)
+        }
+
+        fn populate(&mut self, slot: &SlotState) -> io::Result<()> {
+            let len = slot.bytes_len();
+            if self.len() != len {
+                // Release the previous view before resizing, including on shrink:
+                // the published alias must have exactly the current payload length.
+                self.mapping = None;
+                self.mapping = Some(Mapping::new(&self.file, len)?);
+            }
+            let mapping = self.mapping.as_mut().unwrap();
+            // SAFETY: this is a new or exclusively reclaimed anchor. Its exact
+            // length is mapped writable and we publish only after this borrow ends.
+            let dst = unsafe { std::slice::from_raw_parts_mut(mapping.addr.as_ptr(), len) };
+            slot.fill::<false>(0, dst);
+            Ok(())
+        }
+    }
+
+    impl Drop for Anchor {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+
+    struct Mapping {
+        addr: NonNull<u8>,
+        len: usize,
+    }
+
+    impl Mapping {
+        fn new(file: &File, len: usize) -> io::Result<Self> {
+            file.set_len(len as u64)?;
+            // A sparse tmpfs mapping can SIGBUS on first write if space runs out.
+            #[cfg(target_os = "linux")]
+            rustix::fs::fallocate(file, rustix::fs::FallocateFlags::empty(), 0, len as u64)?;
+            // SAFETY: this private anchor is open read/write and sized to len.
+            let ptr = unsafe {
+                mm::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    ProtFlags::READ | ProtFlags::WRITE,
+                    MapFlags::SHARED,
+                    file,
+                    0,
+                )?
+            };
+            let Some(addr) = NonNull::new(ptr.cast()) else {
+                // SAFETY: mmap succeeded but returned an address invalid for a Rust slice.
+                unsafe { mm::munmap(ptr, len)? };
+                return Err(io::Error::other("null SHM mapping"));
+            };
+            Ok(Self { addr, len })
+        }
+    }
+
+    impl Drop for Mapping {
+        fn drop(&mut self) {
+            // SAFETY: sole owner of the original mapping, with no outstanding slices.
+            let _ = unsafe { mm::munmap(self.addr.as_ptr().cast(), self.len) };
+        }
+    }
+
+    pub(super) struct Ring {
+        anchors: [Option<Anchor>; COUNT],
+        hardlink_ok: bool,
+    }
+
+    impl Default for Ring {
+        fn default() -> Self {
+            Self {
+                anchors: Default::default(),
+                hardlink_ok: true,
+            }
+        }
+    }
+
+    impl Ring {
+        pub(super) fn clear(&mut self) {
+            self.anchors = Default::default();
+        }
+
+        pub(super) fn reclaim(&mut self, frame: u64) {
+            for entry in &mut self.anchors {
+                if entry
+                    .as_ref()
+                    .is_some_and(|a| frame.saturating_sub(a.last_gen) >= 30)
+                {
+                    *entry = None;
+                }
+            }
+        }
+
+        fn available(&self, frame: u64, len: usize) -> Option<usize> {
+            // Reusing an exact mapping leaves the page budget unchanged.
+            if let Some(i) = self.anchors.iter().position(|entry| {
+                entry
+                    .as_ref()
+                    .is_some_and(|a| a.len() == len && a.reusable(frame))
+            }) {
+                return Some(i);
+            }
+            let page = rustix::param::page_size();
+            let sizes = self
+                .anchors
+                .each_ref()
+                .map(|a| a.as_ref().map_or(0, |a| a.len().next_multiple_of(page)));
+            let total = sizes.iter().sum::<usize>();
+            let needed = len.next_multiple_of(page);
+            let empty = (total + needed <= LIMIT)
+                .then(|| self.anchors.iter().position(Option::is_none))
+                .flatten();
+            empty.or_else(|| {
+                (0..COUNT).find(|&i| {
+                    total - sizes[i] + needed <= LIMIT
+                        && self.anchors[i]
+                            .as_ref()
+                            .is_some_and(|a| a.len() != len && a.reusable(frame))
+                })
+            })
+        }
+
+        pub(super) fn publish(
+            &mut self,
+            path: &str,
+            slot: &SlotState,
+            frame: u64,
+        ) -> io::Result<()> {
+            let len = slot.bytes_len();
+            if !self.hardlink_ok || len == 0 || len > LIMIT {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            let i = self
+                .available(frame, len)
+                .ok_or(io::ErrorKind::WouldBlock)?;
+            let mut anchor = match self.anchors[i].take() {
+                Some(anchor) => anchor,
+                None => Anchor::new(i)?,
+            };
+            anchor.populate(slot)?;
+            if let Err(err) = fs::hard_link(&anchor.path, path) {
+                use rustix::io::Errno;
+                if matches!(
+                    Errno::from_io_error(&err),
+                    Some(Errno::PERM | Errno::ACCESS | Errno::XDEV)
+                ) {
+                    self.hardlink_ok = false;
+                    self.clear();
+                }
+                return Err(err);
+            }
+            anchor.last_gen = frame;
+            self.anchors[i] = Some(anchor);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_shm_file(path: &str, slot: &SlotState) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
-    if let Err(err) = f.write_all(data) {
+    if let Err(err) = write_shm_bytes(&mut f, slot) {
         drop(f);
         let _ = std::fs::remove_file(path);
         return Err(err);
@@ -578,10 +876,25 @@ fn write_shm_file(path: &str, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+fn write_shm_bytes(out: &mut impl Write, slot: &SlotState) -> io::Result<()> {
+    let len = slot.bytes_len();
+    if slot.scanlines.is_none() {
+        return out.write_all(&slot.fb.rgba[..len]);
+    }
+    let mut batch = [0u8; 64 * 1024];
+    for offset in (0..len).step_by(batch.len()) {
+        let n = batch.len().min(len - offset);
+        slot.fill::<false>(offset, &mut batch[..n]);
+        out.write_all(&batch[..n])?;
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
-fn write_shm_posix(name: &str, data: &[u8]) -> io::Result<()> {
+fn write_shm_posix(name: &str, slot: &SlotState) -> io::Result<()> {
     let fd = shm_open_exclusive(name)?;
-    if let Err(err) = resize_shm(fd, data.len()).and_then(|()| map_and_write_shm(fd, data)) {
+    if let Err(err) = resize_shm(fd, slot.bytes_len()).and_then(|()| map_and_write_shm(fd, slot)) {
         return Err(fail_shm(fd, name, err));
     }
     close_fd(fd);
@@ -622,15 +935,16 @@ fn resize_shm(fd: libc::c_int, len: usize) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn map_and_write_shm(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
-    if data.is_empty() {
+fn map_and_write_shm(fd: libc::c_int, slot: &SlotState) -> io::Result<()> {
+    let len = slot.bytes_len();
+    if len == 0 {
         return Ok(());
     }
     // Darwin XNU POSIX shm descriptors reject `write(2)` (ENOTSUP/EINVAL); populate via `mmap`.
     let ptr = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
-            data.len(),
+            len,
             libc::PROT_READ | libc::PROT_WRITE,
             libc::MAP_SHARED,
             fd,
@@ -640,10 +954,10 @@ fn map_and_write_shm(fd: libc::c_int, data: &[u8]) -> io::Result<()> {
     if ptr == libc::MAP_FAILED {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `fd` was truncated to `data.len()` and `mmap` succeeded for `data.len()` bytes.
+    // SAFETY: `fd` was truncated to `len` and `mmap` succeeded for `len` bytes.
     unsafe {
-        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.cast::<u8>(), data.len());
-        let _ = libc::munmap(ptr, data.len());
+        slot.fill::<false>(0, std::slice::from_raw_parts_mut(ptr.cast(), len));
+        let _ = libc::munmap(ptr, len);
     }
     Ok(())
 }
@@ -677,83 +991,7 @@ fn fail_shm(fd: libc::c_int, name: &str, err: io::Error) -> io::Error {
     err
 }
 
-fn write_direct_chunks(
-    out: &mut impl Write,
-    id: u32,
-    area: Rect,
-    w: usize,
-    h: usize,
-    bytes: &[u8],
-) -> io::Result<()> {
-    const CHUNK: usize = 4096;
-    let first = bytes.len().min(CHUNK);
-    let more = usize::from(first < bytes.len());
-    write!(
-        out,
-        "\x1b_Ga=T,t=d,f=24,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2,m={more};",
-        area.width, area.height
-    )?;
-    out.write_all(&bytes[..first])?;
-    out.write_all(b"\x1b\\")?;
-    let mut off = first;
-    while off < bytes.len() {
-        let end = (off + CHUNK).min(bytes.len());
-        let hdr = if end < bytes.len() {
-            b"\x1b_Gm=1;"
-        } else {
-            b"\x1b_Gm=0;"
-        };
-        out.write_all(hdr)?;
-        out.write_all(&bytes[off..end])?;
-        out.write_all(b"\x1b\\")?;
-        off = end;
-    }
-    Ok(())
-}
-
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Streams opaque RGBA8888 directly into RGB24 RFC 4648 base64 (pre-sized slice write, zero bounds churn).
-fn encode_rgba_as_rgb24_base64(rgba: &[u8], out: &mut Vec<u8>) {
-    let pixels = rgba.len() / 4;
-    let total = pixels * 4;
-    out.resize(total, 0);
-    let (src_groups, src_rem) = rgba[..pixels * 4].as_chunks::<12>();
-    let (dst_groups, dst_rem) = out[..total].as_chunks_mut::<12>();
-    for (g, d) in src_groups.iter().zip(dst_groups.iter_mut()) {
-        let a = (u32::from(g[0]) << 16) | (u32::from(g[1]) << 8) | u32::from(g[2]);
-        let b = (u32::from(g[4]) << 16) | (u32::from(g[5]) << 8) | u32::from(g[6]);
-        let c = (u32::from(g[8]) << 16) | (u32::from(g[9]) << 8) | u32::from(g[10]);
-        *d = [
-            B64_TABLE[((a >> 18) & 63) as usize],
-            B64_TABLE[((a >> 12) & 63) as usize],
-            B64_TABLE[((a >> 6) & 63) as usize],
-            B64_TABLE[(a & 63) as usize],
-            B64_TABLE[((b >> 18) & 63) as usize],
-            B64_TABLE[((b >> 12) & 63) as usize],
-            B64_TABLE[((b >> 6) & 63) as usize],
-            B64_TABLE[(b & 63) as usize],
-            B64_TABLE[((c >> 18) & 63) as usize],
-            B64_TABLE[((c >> 12) & 63) as usize],
-            B64_TABLE[((c >> 6) & 63) as usize],
-            B64_TABLE[(c & 63) as usize],
-        ];
-    }
-    for (px, d) in src_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(dst_rem.as_chunks_mut::<4>().0.iter_mut())
-    {
-        let n = (u32::from(px[0]) << 16) | (u32::from(px[1]) << 8) | u32::from(px[2]);
-        *d = [
-            B64_TABLE[((n >> 18) & 63) as usize],
-            B64_TABLE[((n >> 12) & 63) as usize],
-            B64_TABLE[((n >> 6) & 63) as usize],
-            B64_TABLE[(n & 63) as usize],
-        ];
-    }
-}
 
 /// Zero-crate RFC 4648 base64 encoder writing into a reusable String buffer.
 pub fn encode_base64(input: &[u8], out: &mut String) {
@@ -864,6 +1102,99 @@ mod tests {
     }
 
     #[test]
+    fn failed_direct_write_remains_dirty_across_a_cache_hit() {
+        let caps = GpuCaps {
+            mode: GpuMode::KittyDirect,
+            ..GpuCaps::default()
+        };
+        let area = Rect::new(0, 0, 4, 2);
+        begin_frame(caps, false, false, false);
+        render_panel(area, 1, |_| {});
+        flush_pending(&mut io::sink()).unwrap();
+        begin_frame(caps, false, false, false);
+        render_panel(area, 2, |_| {});
+        let mut short = [0u8; 128];
+        assert!(flush_pending(&mut &mut short[..]).is_err());
+        assert!(has_pending_work());
+        begin_frame(caps, false, false, false);
+        render_panel(area, 2, |_| unreachable!());
+        assert!(has_pending_work());
+        flush_pending(&mut io::sink()).unwrap();
+        assert!(!has_pending_work());
+        for _ in 0..15 {
+            begin_frame(caps, false, false, false);
+            flush_pending(&mut io::sink()).unwrap();
+        }
+        KITTY.with(|cell| assert_eq!(cell.borrow().slots[0].fb.rgba.capacity(), 0));
+    }
+
+    fn scanline_fixture(strong: bool) -> SlotState {
+        // Both the 4096-byte APC and 64 KiB batch boundaries land inside rows.
+        let mut slot = SlotState {
+            w: 1031,
+            h: 19,
+            area: Rect::new(0, 0, 7, 3),
+            scanlines: Some((strong, [33, 44, 55])),
+            ..SlotState::default()
+        };
+        slot.fb.resize_no_clear(slot.w, slot.h);
+        for (i, px) in slot.fb.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *px = match i % 13 {
+                0 => [33, 44, 55, 255],
+                1 => [33, 44, 55, 254],
+                _ => [i as u8, (i * 7) as u8, (i * 167) as u8, 255],
+            };
+        }
+        slot
+    }
+
+    fn reference_direct(rgba: &[u8]) -> Vec<u8> {
+        let rgb: Vec<_> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        let mut encoded = String::new();
+        encode_base64(&rgb, &mut encoded);
+        let mut wire = Vec::new();
+        let chunks = encoded.as_bytes().chunks(4096);
+        let count = chunks.len();
+        for (i, chunk) in chunks.enumerate() {
+            if i == 0 {
+                wire.extend_from_slice(
+                    b"\x1b_Ga=T,t=d,f=24,s=1031,v=19,i=4200,p=1,c=7,r=3,z=-1,C=1,q=2,m=1;",
+                );
+            } else {
+                write!(wire, "\x1b_Gm={};", usize::from(i + 1 < count)).unwrap();
+            }
+            wire.extend_from_slice(chunk);
+            wire.extend_from_slice(b"\x1b\\");
+        }
+        wire
+    }
+
+    #[test]
+    fn fused_scanlines_match_framebuffer_pass_in_both_transports() {
+        for strong in [false, true] {
+            let mut slot = scanline_fixture(strong);
+            let mut direct = Vec::new();
+            emit_slot_direct(&mut direct, &slot, ID_BASE).unwrap();
+            let mut shm = vec![0; slot.bytes_len()];
+            slot.fill::<false>(0, &mut shm);
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let mut one_shot = Vec::new();
+                write_shm_bytes(&mut one_shot, &slot).unwrap();
+                assert_eq!(one_shot, shm);
+            }
+            slot.fb.apply_micro_scanlines(strong, [33, 44, 55]);
+            assert_eq!(shm, slot.fb.rgba);
+            assert_eq!(direct, reference_direct(&slot.fb.rgba));
+        }
+    }
+
+    #[test]
     fn shm_name_stays_within_macos_pshmnamlen_for_large_ids() {
         let name = shm_name(u32::MAX, usize::MAX, u64::MAX);
         assert!(name.len() <= 30, "len {}", name.len());
@@ -919,8 +1250,98 @@ mod tests {
         std::fs::read(path)
     }
 
+    // Anchor and alias names are process-wide, while KittyState is thread-local.
+    static SHM_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(target_os = "linux")]
+    fn shm_frame(widths: &[u16], value: u8) -> Vec<String> {
+        let caps = GpuCaps {
+            mode: GpuMode::KittyShm,
+            ..GpuCaps::default()
+        };
+        begin_frame(caps, false, false, false);
+        for &width in widths {
+            render_panel(Rect::new(0, 0, width, 2), 0, |fb| {
+                fb.set_px(0, 0, value, 240, 180, 255);
+            });
+        }
+        flush_pending(&mut io::sink()).unwrap();
+        KITTY.with(|cell| {
+            let st = cell.borrow();
+            let paths: Vec<_> = st
+                .shm_files
+                .iter()
+                .filter(|(frame, _, _)| *frame == st.frame_gen)
+                .map(|(_, _, path)| path.clone())
+                .collect();
+            assert_eq!(paths.len(), widths.len());
+            paths
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shm_ring_prefers_an_exact_mapping_over_resizing() {
+        use std::os::unix::fs::MetadataExt;
+        let _guard = SHM_TEST.lock().unwrap();
+        if !shm_supported() {
+            return;
+        }
+        let first = shm_frame(&[2, 3], 11);
+        let expected = std::fs::metadata(&first[1]).unwrap().ino();
+        for alias in first {
+            std::fs::remove_file(alias).unwrap();
+        }
+        shm_frame(&[], 0);
+        let next = shm_frame(&[3], 22);
+        let actual = std::fs::metadata(&next[0]).unwrap().ino();
+        cleanup_on_exit(&mut io::sink());
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shm_ring_waits_for_unlink_and_two_frames_then_reuses_and_cleans_up() {
+        use std::os::unix::fs::MetadataExt;
+        let _guard = SHM_TEST.lock().unwrap();
+        if !shm_supported() {
+            return;
+        }
+        let anchors: [String; shm_ring::COUNT] =
+            std::array::from_fn(|i| format!("/dev/shm/.cc_r_{}_{i}", std::process::id()));
+        let metadata = |path: &String| std::fs::metadata(path).unwrap();
+        let first = shm_frame(&[2; shm_ring::COUNT], 11);
+        for (alias, anchor) in first.iter().zip(&anchors) {
+            assert_eq!(metadata(alias).ino(), metadata(anchor).ino());
+            assert_eq!(metadata(anchor).mode() & 0o777, 0o600);
+        }
+        let inode = metadata(&first[0]).ino();
+        std::fs::remove_file(&first[0]).unwrap();
+        let early = shm_frame(&[2], 22);
+        assert_eq!(metadata(&early[0]).nlink(), 1);
+        assert_eq!(std::fs::read(&anchors[0]).unwrap()[0], 11);
+        let reused = shm_frame(&[2], 33);
+        assert_eq!(metadata(&reused[0]).ino(), inode);
+        let busy = shm_frame(&[2], 44);
+        assert_eq!(metadata(&busy[0]).nlink(), 1);
+        assert_eq!(std::fs::read(&busy[0]).unwrap()[0], 44);
+        assert_eq!(std::fs::read(&reused[0]).unwrap()[0], 33);
+        assert_eq!(std::fs::read(&first[1]).unwrap()[0], 11);
+        cleanup_on_exit(&mut io::sink());
+        for path in anchors
+            .into_iter()
+            .chain(first)
+            .chain(early)
+            .chain(reused)
+            .chain(busy)
+        {
+            assert!(!std::path::Path::new(&path).exists(), "leaked {path}");
+        }
+    }
+
     #[test]
     fn shm_flush_preserves_all_slots_in_frame_and_cleans_up() {
+        let _guard = SHM_TEST.lock().unwrap();
         if !shm_supported() {
             return;
         }

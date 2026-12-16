@@ -1,52 +1,52 @@
+▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
+ ┌ CHANNELS ────── 01–16 ──┐ ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────── [SIM] ━━┓ ┌ 12 SYSTEM TELEMETRY ─────────── SIM ┐
+ │                         │ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave              ←/→ D Mode ┃ │ CPU                           31.3% │
+ │ 01 MARKET TAPE          │ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
+ │    AAPL 81.71 +┌ [1] COMMANDS | [2] CONFIGURATIONS ───────────────────────────────────────────────────────────────────────────────────────┐    ⠈    ⠈    ⠈ │
+ │ 02 WEATHER     │ SECTIONS                      1 MARKET TAPE                                                                              │⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
+ │    San Francisc│ Home                         01/02  Control wall                                                                         │⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
+ │ 03 WEATHER RADA│ Channels                                                                                                                 │⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
+ │    6 storms · 6│ Display                      ▸ Custom title                                                                              │······    43.3% │
+ │ 04 SOLAR ACTIVI│ Feeds & Refresh                Accent color             cyan                                                             │···  39%  V:50% │
+ │    FLARE C1.3  │ Dashboards                     Animation                On                                                               │↓1.5M/s ↑425K/s │
+ │▸05 AUDIO ANALYZ│ Rotation                       Animation speed          1                                                                │ R31M/s W5.7M/s │
+ │    Audio deck: │ Finnhub                        Symbols (CSV)            AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, SPY                   │      Load 2.82 │
+ │ 06 WIREFRAME   │ OpenSky                        Refresh seconds          30                                                               │                │
+ │    Trefoil knot│ Top Bar                        Finnhub provider →                                                                        │                │
+ │ 07 ORBITAL OBJE│  1 MARKET TAPE                                                                                                           │                │
+ │    23 objects  │  2 WEATHER                                                                                                               │────────────────┘
+ │ 08 AIR TRAFFIC │  3 WEATHER RADAR                                                                                                         │
+ │    36 aircraft │  4 SOLAR ACTIVITY                                                                                                        │───────── OPSEC ┐
+ │ 09 NETWORK THRE│  5 AUDIO ANALYZER                                                                                                        │ipes4D   Term   │
+ │    6 reported s│  6 WIREFRAME                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 10 GLOBAL THREA│  7 ORBITAL OBJECTS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    33849 IPs · │  8 AIR TRAFFIC                                                                                                           │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 11 SEISMOLOGY  │  9 NETWORK THREATS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    44 events · │ 10 GLOBAL THREATS                                                                                                        │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 12 SYSTEM TELEM│ 11 SEISMOLOGY                                                                                                            │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    CPU  31.3%  │ 12 SYSTEM TELEMETRY                                                                                                      │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 13 MATRIX      │ 13 MATRIX                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    Falling glyp│ 14 STARFIELD                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 14 STARFIELD   │ 15 PLASMA                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    Depth projec│ 16 OPSEC MAINFRAME                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 15 PLASMA      │                                                                                                                          │────────────────┘
+ │    Interference│                                                                                                                          │
+ │ 16 OPSEC MAINFR│                                                                                                                          │─────────── SIM ┐
+ │    Mainframe br│                                                                                                                          │Relief  [TOUR]  │
+ │                │                                                                                                                          │PS              │
+ │                │                                                                                                                          │ 4759 IPS       │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │ploit AS14061   │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │ ←/→ Section   ↑/↓ Field   Enter Edit   Space Toggle                                                                      │                │
+ │                │ [/] Dashboard   Ctrl+S Save   Tab Commands   Esc Back                                                                    │                │
+ │                └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                │
+ │ 16 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │←/→ Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
+ └─────────────────────────┘ └────────────────────────────────────────┘ └─────────────────────────────────────────┘ └─────────────────────────────────────────┘
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                  ▸ RUN  /  MINT · DESK
 
-
-
-
-                  ┌ CYBERCENTER / SETTINGS ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-                  │ SECTIONS                      1 MARKET TAPE                                                                              │
-                  │ Home                         01/02  Control wall                                                                         │
-                  │ Dashboards                                                                                                               │
-                  │ Display                      ▸ Custom title                                                                              │
-                  │ Rotation                       Accent color             cyan                                                             │
-                  │ Finnhub provider               Animation                On                                                               │
-                  │ OpenSky provider               Animation speed          1                                                                │
-                  │  1 MARKET TAPE                 Symbols (CSV)            AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, SPY                   │
-                  │  2 WEATHER                     Refresh seconds          30                                                               │
-                  │  3 SOLAR ACTIVITY              Finnhub provider →                                                                        │
-                  │  4 AUDIO ANALYZER                                                                                                        │
-                  │  5 WIREFRAME                                                                                                             │
-                  │  6 ORBITAL OBJECTS                                                                                                       │
-                  │  7 AIR TRAFFIC                                                                                                           │
-                  │  8 NETWORK THREATS                                                                                                       │
-                  │  9 GLOBAL THREATS                                                                                                        │
-                  │ 10 SYSTEM TELEMETRY                                                                                                      │
-                  │ 11 MATRIX                                                                                                                │
-                  │ 12 STARFIELD                                                                                                             │
-                  │ 13 PLASMA                                                                                                                │
-                  │ 14 OPSEC MAINFRAME                                                                                                       │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │                                                                                                                          │
-                  │ ←/→ Section   ↑/↓ Field   Enter Edit                                                                                     │
-                  │ [/] Dashboard   Ctrl+S Save   Esc Back                                                                                   │
-                  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-
-
-
-
-
-Styled buffer FNV: 43d8645a693d8ac0
+Styled buffer FNV: 5df4d8c3b8356b3c

@@ -1,6 +1,6 @@
-//! Fullscreen keyboard settings. Changes are staged until the caller persists `candidate`.
+//! Configurations tab. Changes are staged until the caller persists `candidate`.
 use crate::{
-    config::{City, Config, Dashboard},
+    config::{City, Config, Dashboard, TopBarModule},
     credentials::SavedCredentials,
     scenes::Kind,
     theme::{self, AMBER, BAR, BASE, MINT, MUTED, TEAL, TEXT, bold, fg, row, write},
@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{
     Frame,
     layout::Rect,
-    text::Line,
+    text::{Line, Span},
     widgets::{List, ListItem, ListState, Paragraph},
 };
 
@@ -18,22 +18,29 @@ pub enum SettingsAction {
     None,
     Save,
     SaveAndClose,
+    Commands,
+    SaveAndCommands,
     Close,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Home,
+    Channels,
+    Feeds,
     Dashboards,
     Display,
     Rotation,
     Finnhub,
     OpenSky,
+    TopBar,
     Widget(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
+    Channel(Kind),
+    GoToSection(usize),
     DashboardName,
     Add,
     Duplicate,
@@ -50,6 +57,13 @@ enum Field {
     FxTransitions,
     AudioReactive,
     PulseTicker,
+    TopBarStyle,
+    AiUsage,
+    AiRefresh,
+    AiSource,
+    AiCommand,
+    ResetTopBar,
+    TopBarModule(TopBarModule),
     RotationEnabled,
     RotationSeconds,
     Title,
@@ -66,6 +80,8 @@ enum Field {
     RefreshFlights,
     RefreshThreats,
     RefreshSolar,
+    RefreshSeismology,
+    RefreshRadar,
     ProbeName,
     ProbeUrl,
     ProbeJsonPath,
@@ -92,10 +108,32 @@ struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Prompt {
     Exit,
+    Commands,
     Delete,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Activation {
+    Unhandled,
+    Dirty,
+    Clean,
+}
+
+const SECTIONS: &[(Section, &str)] = &[
+    (Section::Home, "Home"),
+    (Section::Channels, "Channels"),
+    (Section::Display, "Display"),
+    (Section::Feeds, "Feeds & Refresh"),
+    (Section::Dashboards, "Dashboards"),
+    (Section::Rotation, "Rotation"),
+    (Section::Finnhub, "Finnhub"),
+    (Section::OpenSky, "OpenSky"),
+    (Section::TopBar, "Top Bar"),
+];
+const TOP_BAR_CONTROL_ROWS: usize = 7;
+
 pub struct Settings {
+    active_id: String,
     config: Config,
     credentials: SavedCredentials,
     pub origin_dashboard: usize,
@@ -111,6 +149,7 @@ pub struct Settings {
     dirty: bool,
     pub error: String,
     pub connection_errors: Vec<String>,
+    pub ai_status: String,
 }
 
 impl Settings {
@@ -125,12 +164,13 @@ impl Settings {
         let dashboard = dashboard.min(config.dashboards.len().saturating_sub(1));
         let last = config.dashboards[dashboard].widgets.len().saturating_sub(1);
         Self {
+            active_id: config.dashboards[dashboard].id.clone(),
             config,
             credentials: credentials.clone(),
             origin_dashboard: dashboard,
             origin_widget: widget,
             dashboard,
-            section: widget.map_or(0, |w| 6 + w.min(last)),
+            section: widget.map_or(0, |w| SECTIONS.len() + w.min(last)),
             field: 0,
             editing: None,
             edit_cursor: 0,
@@ -140,6 +180,7 @@ impl Settings {
             dirty: false,
             error: String::new(),
             connection_errors: Vec::new(),
+            ai_status: String::new(),
         }
     }
     pub fn candidate(&self) -> Result<(Config, SavedCredentials), String> {
@@ -163,6 +204,13 @@ impl Settings {
     pub fn selected_dashboard(&self) -> usize {
         self.dashboard
     }
+    pub fn show_top_bar(&mut self) {
+        self.section = SECTIONS
+            .iter()
+            .position(|(section, _)| *section == Section::TopBar)
+            .unwrap_or(0);
+        self.field = 0;
+    }
     pub fn key(&mut self, key: KeyEvent) -> SettingsAction {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('s' | 'S'))
@@ -175,7 +223,7 @@ impl Settings {
         if self.editing.is_some() {
             return self.edit_key(key);
         }
-        self.navigation_key(key.code)
+        self.navigation_key(key)
     }
     pub fn paste(&mut self, text: &str) {
         self.insert_text(&text.chars().filter(|c| !c.is_control()).collect::<String>());
@@ -224,6 +272,11 @@ impl Settings {
                 action => action,
             },
             (Some(Prompt::Exit), 1) => SettingsAction::Close,
+            (Some(Prompt::Commands), 0) => match self.save_action() {
+                SettingsAction::Save => SettingsAction::SaveAndCommands,
+                action => action,
+            },
+            (Some(Prompt::Commands), 1) => SettingsAction::Commands,
             (Some(Prompt::Delete), 0) => {
                 self.delete_dashboard();
                 SettingsAction::None
@@ -238,43 +291,63 @@ impl Settings {
             self.select_all = true;
             return SettingsAction::None;
         }
+        let (handled, action) = self.edit_completion_key(key);
+        if handled {
+            return action;
+        }
+        if self.edit_cursor_key(key.code) || self.edit_delete_key(key.code) {
+            return SettingsAction::None;
+        }
+        if let KeyCode::Char(c) = key.code
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            self.insert_text(&c.to_string());
+        }
+        SettingsAction::None
+    }
+    fn edit_completion_key(&mut self, key: KeyEvent) -> (bool, SettingsAction) {
         match key.code {
             KeyCode::Enter => {
                 self.commit_edit();
+                (true, SettingsAction::None)
             }
-            KeyCode::Tab | KeyCode::BackTab => {
-                if self.commit_edit() {
-                    return self.navigation_key(key.code);
-                }
-            }
+            KeyCode::Tab | KeyCode::BackTab => (true, self.commit_edit_and_navigate(key.code)),
             KeyCode::Esc => {
                 self.prompt = Some(Prompt::Exit);
                 self.prompt_choice = 2;
+                (true, SettingsAction::None)
             }
-            KeyCode::Left => {
-                self.edit_cursor = self.edit_cursor.saturating_sub(1);
-                self.select_all = false;
-            }
-            KeyCode::Right => {
-                self.edit_cursor = (self.edit_cursor + 1).min(self.edit_len());
-                self.select_all = false;
-            }
-            KeyCode::Home => {
-                self.edit_cursor = 0;
-                self.select_all = false;
-            }
-            KeyCode::End => {
-                self.edit_cursor = self.edit_len();
-                self.select_all = false;
-            }
-            KeyCode::Backspace => self.remove_char(true),
-            KeyCode::Delete => self.remove_char(false),
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
-                self.insert_text(&c.to_string())
-            }
-            _ => {}
+            _ => (false, SettingsAction::None),
         }
-        SettingsAction::None
+    }
+    fn commit_edit_and_navigate(&mut self, code: KeyCode) -> SettingsAction {
+        if !self.commit_edit() {
+            return SettingsAction::None;
+        }
+        let code = if code == KeyCode::Tab {
+            KeyCode::Down
+        } else {
+            KeyCode::Up
+        };
+        self.navigation_key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+    fn edit_cursor_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Left => self.edit_cursor = self.edit_cursor.saturating_sub(1),
+            KeyCode::Right => self.edit_cursor = (self.edit_cursor + 1).min(self.edit_len()),
+            KeyCode::Home => self.edit_cursor = 0,
+            KeyCode::End => self.edit_cursor = self.edit_len(),
+            _ => return false,
+        }
+        self.select_all = false;
+        true
+    }
+    fn edit_delete_key(&mut self, code: KeyCode) -> bool {
+        if !matches!(code, KeyCode::Backspace | KeyCode::Delete) {
+            return false;
+        }
+        self.remove_char(code == KeyCode::Backspace);
+        true
     }
     fn edit_len(&self) -> usize {
         self.editing
@@ -309,99 +382,200 @@ impl Settings {
             }
         }
     }
-    fn navigation_key(&mut self, code: KeyCode) -> SettingsAction {
+    fn navigation_key(&mut self, key: KeyEvent) -> SettingsAction {
+        let code = key.code;
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        if self.top_bar_navigation_key(code, shift) {
+            return SettingsAction::None;
+        }
+        if self.dashboard_navigation_key(code) {
+            self.clamp_position();
+            return SettingsAction::None;
+        }
         match code {
-            KeyCode::Esc => {
-                if self.dirty {
-                    self.prompt = Some(Prompt::Exit);
-                    self.prompt_choice = 2;
-                } else {
-                    return SettingsAction::Close;
-                }
+            KeyCode::Esc => return self.leave(Prompt::Exit),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('1') => {
+                return self.leave(Prompt::Commands);
             }
-            KeyCode::Left => {
-                self.section = self.section.saturating_sub(1);
-                self.field = 0;
-            }
-            KeyCode::Right => {
-                let max_section = 5 + self.config.dashboards[self.dashboard].widgets.len();
-                self.section = (self.section + 1).min(max_section);
-                self.field = 0;
-            }
-            KeyCode::Up | KeyCode::BackTab => {
+            KeyCode::Left => self.change_section(-1),
+            KeyCode::Right => self.change_section(1),
+            KeyCode::Up => {
                 self.field = self.field.saturating_sub(1);
             }
-            KeyCode::Down | KeyCode::Tab => {
+            KeyCode::Down => {
                 self.field = (self.field + 1).min(self.rows().len().saturating_sub(1));
             }
+            KeyCode::Enter | KeyCode::Char(' ') => self.activate(),
+            _ => {}
+        }
+        self.clamp_position();
+        SettingsAction::None
+    }
+    fn dashboard_navigation_key(&mut self, code: KeyCode) -> bool {
+        match code {
             KeyCode::Char('[') => self.dashboard = self.dashboard.saturating_sub(1),
             KeyCode::Char(']') => {
                 self.dashboard =
                     (self.dashboard + 1).min(self.config.dashboards.len().saturating_sub(1))
             }
-            KeyCode::Enter | KeyCode::Char(' ') => self.activate(),
-            _ => {}
+            _ => return false,
         }
-        SettingsAction::None
+        true
+    }
+    fn change_section(&mut self, direction: isize) {
+        let max_section = SECTIONS.len() - 1 + self.config.dashboards[self.dashboard].widgets.len();
+        self.section = if direction < 0 {
+            self.section.saturating_sub(1)
+        } else {
+            (self.section + 1).min(max_section)
+        };
+        self.field = 0;
+    }
+    fn clamp_position(&mut self) {
+        self.section = self
+            .section
+            .min(SECTIONS.len() + self.config.dashboards[self.dashboard].widgets.len() - 1);
+        self.field = self.field.min(self.rows().len().saturating_sub(1));
+    }
+    fn top_bar_navigation_key(&mut self, code: KeyCode, shift: bool) -> bool {
+        if self.section() != Section::TopBar {
+            return false;
+        }
+        let Some((module, row)) = self.current_top_bar_module() else {
+            return false;
+        };
+        if shift && code == KeyCode::Up {
+            self.move_top_bar_module(module, row, -1);
+            return true;
+        }
+        if shift && code == KeyCode::Down {
+            self.move_top_bar_module(module, row, 1);
+            return true;
+        }
+        match code {
+            KeyCode::Char('m' | 'M' | 'r' | 'R') => {
+                self.swap_top_bar_module(module);
+                true
+            }
+            KeyCode::Char('+' | '=' | 'k' | 'K') => {
+                self.move_top_bar_module(module, row, -1);
+                true
+            }
+            KeyCode::Char('-' | 'j' | 'J') => {
+                self.move_top_bar_module(module, row, 1);
+                true
+            }
+            _ => false,
+        }
+    }
+    fn current_top_bar_module(&self) -> Option<(TopBarModule, Option<u8>)> {
+        let index = self.field.checked_sub(TOP_BAR_CONTROL_ROWS)?;
+        self.top_bar_module_entries().get(index).copied()
+    }
+    fn top_bar_module_entries(&self) -> Vec<(TopBarModule, Option<u8>)> {
+        let cfg = &self.config.top_bar;
+        let row1 = cfg.row1.iter().map(|module| (*module, Some(0u8)));
+        let row2 = cfg.row2.iter().map(|module| (*module, Some(1u8)));
+        let omitted = TopBarModule::ALL
+            .into_iter()
+            .filter(|module| !cfg.has_module(*module))
+            .map(|module| (module, None));
+        row1.chain(row2).chain(omitted).collect()
+    }
+    fn move_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>, delta: isize) {
+        if self.move_module_in_row(module, row, delta) {
+            self.track_top_bar_module(module, row);
+            self.dirty = true;
+        }
+    }
+    fn move_module_in_row(&mut self, module: TopBarModule, row: Option<u8>, delta: isize) -> bool {
+        let list = match row {
+            Some(0) => &mut self.config.top_bar.row1,
+            Some(1) => &mut self.config.top_bar.row2,
+            _ => return false,
+        };
+        let Some(position) = list.iter().position(|entry| *entry == module) else {
+            return false;
+        };
+        let next = position as isize + delta;
+        if next < 0 || next as usize >= list.len() {
+            return false;
+        }
+        list.swap(position, next as usize);
+        true
+    }
+    fn swap_top_bar_module(&mut self, module: TopBarModule) {
+        if module == TopBarModule::Spacer {
+            return;
+        }
+        if self.config.top_bar.swap_module_row(module) {
+            let target = self.config.top_bar.row_of(module);
+            if module == TopBarModule::Ticker {
+                self.config.ticker = true;
+            }
+            self.track_top_bar_module(module, target);
+            self.dirty = true;
+        }
+    }
+    fn track_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>) {
+        if let Some(index) = self
+            .top_bar_module_entries()
+            .iter()
+            .position(|entry| *entry == (module, row))
+        {
+            self.field = TOP_BAR_CONTROL_ROWS + index;
+        }
+    }
+    fn leave(&mut self, target: Prompt) -> SettingsAction {
+        if self.dirty {
+            self.prompt = Some(target);
+            self.prompt_choice = 2;
+            SettingsAction::None
+        } else if target == Prompt::Commands {
+            SettingsAction::Commands
+        } else {
+            SettingsAction::Close
+        }
     }
     fn section(&self) -> Section {
-        match self.section {
-            0 => Section::Home,
-            1 => Section::Dashboards,
-            2 => Section::Display,
-            3 => Section::Rotation,
-            4 => Section::Finnhub,
-            5 => Section::OpenSky,
-            n => Section::Widget(n - 6),
+        SECTIONS
+            .get(self.section)
+            .map(|s| s.0)
+            .unwrap_or_else(|| Section::Widget(self.section - SECTIONS.len()))
+    }
+    fn toggle_channel(&mut self, kind: Kind) {
+        let disable = !self.config.is_channel_disabled(kind);
+        let active = self
+            .config
+            .dashboards
+            .iter()
+            .find(|d| d.id == self.active_id)
+            .unwrap_or(&self.config.dashboards[0]);
+        if disable
+            && !active
+                .widgets
+                .iter()
+                .any(|w| w.kind != kind && !self.config.is_channel_disabled(w.kind))
+        {
+            self.error = "Keep at least one channel enabled on the active dashboard".into();
+            return;
         }
+        self.config.set_channel_disabled(kind, disable);
     }
     fn activate(&mut self) {
         let Some(row) = self.rows().get(self.field).cloned() else {
             return;
         };
-        use Field::*;
         self.error.clear();
         if self.activate_observatory(row.field) {
             self.dirty = true;
             return;
         }
-        match row.field {
-            Add => self.add_dashboard(),
-            Duplicate => self.duplicate_dashboard(),
-            MoveUp => self.move_dashboard(-1),
-            MoveDown => self.move_dashboard(1),
-            Delete => {
-                self.prompt = Some(Prompt::Delete);
-                self.prompt_choice = 1;
-                return;
-            }
-            Ascii => self.config.ascii = !self.config.ascii,
-            ReducedColors => self.config.reduced_color = !self.config.reduced_color,
-            GlobalAnimation => self.config.animation = !self.config.animation,
-            RotationEnabled => self.config.rotation.enabled = !self.config.rotation.enabled,
-            Animation => self.widget_mut().animation = !self.widget().animation,
-            Accent => self.cycle_accent(),
-            Mesh => self.widget_mut().mesh = self.widget().mesh.next(),
-            ProviderLink => {
-                self.section = if self.widget().kind == Kind::Stocks {
-                    4
-                } else {
-                    5
-                };
-                self.field = 0;
-                return;
-            }
-            Info => return,
-            UseFinnhubEnv => self.credentials.finnhub_token = None,
-            UseOpenSkyEnv => {
-                self.credentials.opensky_client_id = None;
-                self.credentials.opensky_client_secret = None;
-            }
-            _ => {
-                let value = self.edit_value(row.field, row.value);
-                self.edit_cursor = value.chars().count();
-                self.select_all = false;
-                self.editing = Some((row.field, value));
+        match self.activate_action(row.field) {
+            Activation::Dirty => {}
+            Activation::Clean => return,
+            Activation::Unhandled => {
+                self.start_edit(row.field, row.value);
                 return;
             }
         }
@@ -409,11 +583,247 @@ impl Settings {
             self.dirty = true;
         }
     }
+    fn activate_action(&mut self, field: Field) -> Activation {
+        let actions: [fn(&mut Self, Field) -> Activation; 6] = [
+            Self::activate_jump_action,
+            Self::activate_dashboard_action,
+            Self::activate_config_action,
+            Self::activate_credential_action,
+            Self::activate_top_bar_action,
+            Self::activate_widget_action,
+        ];
+        for activate in actions {
+            let result = activate(self, field);
+            if result != Activation::Unhandled {
+                return result;
+            }
+        }
+        Activation::Unhandled
+    }
+    fn activate_jump_action(&mut self, field: Field) -> Activation {
+        match field {
+            Field::GoToSection(index) => {
+                self.section = index;
+                self.field = 0;
+            }
+            Field::Delete => {
+                self.prompt = Some(Prompt::Delete);
+                self.prompt_choice = 1;
+            }
+            Field::ProviderLink => self.open_provider_section(),
+            Field::Info => {}
+            _ => return Activation::Unhandled,
+        }
+        Activation::Clean
+    }
+    fn open_provider_section(&mut self) {
+        let provider = if self.widget().kind == Kind::Stocks {
+            Section::Finnhub
+        } else {
+            Section::OpenSky
+        };
+        self.section = SECTIONS.iter().position(|s| s.0 == provider).unwrap_or(0);
+        self.field = 0;
+    }
+    fn activate_dashboard_action(&mut self, field: Field) -> Activation {
+        let handled = match field {
+            Field::Add => {
+                self.add_dashboard();
+                true
+            }
+            Field::Duplicate => {
+                self.duplicate_dashboard();
+                true
+            }
+            Field::MoveUp => {
+                self.move_dashboard(-1);
+                true
+            }
+            Field::MoveDown => {
+                self.move_dashboard(1);
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            Activation::Dirty
+        } else {
+            Activation::Unhandled
+        }
+    }
+    fn activate_config_action(&mut self, field: Field) -> Activation {
+        let handled = match field {
+            Field::Channel(kind) => {
+                self.toggle_channel(kind);
+                true
+            }
+            Field::Ascii => {
+                self.config.ascii = !self.config.ascii;
+                true
+            }
+            Field::ReducedColors => {
+                self.config.reduced_color = !self.config.reduced_color;
+                true
+            }
+            Field::GlobalAnimation => {
+                self.config.animation = !self.config.animation;
+                true
+            }
+            Field::RotationEnabled => {
+                self.config.rotation.enabled = !self.config.rotation.enabled;
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            Activation::Dirty
+        } else {
+            Activation::Unhandled
+        }
+    }
+    fn activate_credential_action(&mut self, field: Field) -> Activation {
+        let handled = match field {
+            Field::UseFinnhubEnv => {
+                self.credentials.finnhub_token = None;
+                true
+            }
+            Field::UseOpenSkyEnv => {
+                self.credentials.opensky_client_id = None;
+                self.credentials.opensky_client_secret = None;
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            Activation::Dirty
+        } else {
+            Activation::Unhandled
+        }
+    }
+    fn activate_top_bar_action(&mut self, field: Field) -> Activation {
+        match field {
+            Field::TopBarStyle => {
+                self.config.top_bar.style = self.config.top_bar.style.next();
+                Activation::Dirty
+            }
+            Field::AiUsage => {
+                self.config.top_bar.ai_usage = !self.config.top_bar.ai_usage;
+                Activation::Dirty
+            }
+            Field::ResetTopBar => {
+                self.config.top_bar.reset_layout();
+                self.config.ticker = true;
+                self.field = self.field.min(self.rows().len().saturating_sub(1));
+                Activation::Dirty
+            }
+            Field::TopBarModule(module) => {
+                let row = self
+                    .current_top_bar_module()
+                    .and_then(|(_, module_row)| module_row);
+                self.toggle_top_bar_module(module, row);
+                Activation::Clean
+            }
+            _ => Activation::Unhandled,
+        }
+    }
+    fn activate_widget_action(&mut self, field: Field) -> Activation {
+        let handled = match field {
+            Field::Animation => {
+                self.widget_mut().animation = !self.widget().animation;
+                true
+            }
+            Field::Accent => {
+                self.cycle_accent();
+                true
+            }
+            Field::Mesh => {
+                self.widget_mut().mesh = self.widget().mesh.next();
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            Activation::Dirty
+        } else {
+            Activation::Unhandled
+        }
+    }
+    fn start_edit(&mut self, field: Field, row_value: String) {
+        let value = self.edit_value(field, row_value);
+        self.edit_cursor = value.chars().count();
+        self.select_all = false;
+        self.editing = Some((field, value));
+    }
+    fn is_top_bar_module_enabled(&self, module: TopBarModule) -> bool {
+        self.config.top_bar.has_module(module)
+            && (module != TopBarModule::Ticker || self.config.ticker)
+    }
+    fn set_ticker_module_enabled(&mut self, enable: bool) {
+        self.config.ticker = enable;
+        if enable {
+            if !self.config.top_bar.has_module(TopBarModule::Ticker) {
+                self.ensure_ticker_module();
+            }
+        } else {
+            self.config
+                .top_bar
+                .row1
+                .retain(|&m| m != TopBarModule::Ticker);
+            self.config
+                .top_bar
+                .row2
+                .retain(|&m| m != TopBarModule::Ticker);
+        }
+    }
+    fn toggle_top_bar_module(&mut self, module: TopBarModule, row: Option<u8>) {
+        if module == TopBarModule::Spacer {
+            return;
+        }
+        let was_enabled = row.is_some() && self.is_top_bar_module_enabled(module);
+        if module == TopBarModule::Ticker {
+            self.set_ticker_module_enabled(!was_enabled);
+        } else {
+            self.config.top_bar.toggle_module(module);
+        }
+        if was_enabled == self.is_top_bar_module_enabled(module) {
+            return;
+        }
+        let next_row = self.config.top_bar.row_of(module);
+        self.track_top_bar_module(module, next_row);
+        self.dirty = true;
+    }
+    fn ensure_ticker_module(&mut self) {
+        if self.config.top_bar.row1.contains(&TopBarModule::Ticker) {
+            return;
+        }
+        self.make_top_bar_row1_space();
+        if self.config.top_bar.row2.contains(&TopBarModule::Ticker) {
+            self.config.top_bar.swap_module_row(TopBarModule::Ticker);
+        } else if self.config.top_bar.row1.len() < 12 {
+            self.config.top_bar.row1.push(TopBarModule::Ticker);
+        }
+    }
+    fn make_top_bar_row1_space(&mut self) {
+        if self.config.top_bar.row1.len() < 12 {
+            return;
+        }
+        let movable = self
+            .config
+            .top_bar
+            .row1
+            .iter()
+            .copied()
+            .rev()
+            .find(|module| *module != TopBarModule::Spacer);
+        if let Some(module) = movable {
+            self.config.top_bar.swap_module_row(module);
+        }
+    }
     fn widget(&self) -> &crate::config::Widget {
         let widgets = &self.config.dashboards[self.dashboard].widgets;
         &widgets[self
             .section
-            .saturating_sub(6)
+            .saturating_sub(SECTIONS.len())
             .min(widgets.len().saturating_sub(1))]
     }
     fn activate_observatory(&mut self, field: Field) -> bool {
@@ -426,13 +836,17 @@ impl Settings {
             Field::CrtScanlines => self.config.crt_scanlines = !self.config.crt_scanlines,
             Field::FxTransitions => self.config.fx_transitions = !self.config.fx_transitions,
             Field::AudioReactive => self.config.audio_reactive = !self.config.audio_reactive,
-            Field::PulseTicker => self.config.ticker = !self.config.ticker,
+            Field::PulseTicker => self.set_ticker_module_enabled(!self.config.ticker),
             _ => return false,
         }
         true
     }
     fn edit_value(&self, field: Field, value: String) -> String {
         match field {
+            Field::Cities if self.section() == Section::Feeds => format_cities(&self.config.cities),
+            Field::Cities if matches!(self.section(), Section::Widget(_)) => {
+                format_cities(&self.widget().cities)
+            }
             Field::FinnhubToken => self.credentials.finnhub_token.clone().unwrap_or_default(),
             Field::OpenSkyId => self
                 .credentials
@@ -444,6 +858,8 @@ impl Settings {
                 .opensky_client_secret
                 .clone()
                 .unwrap_or_default(),
+            Field::AiSource => self.config.top_bar.ai_source.clone(),
+            Field::AiCommand => self.config.top_bar.ai_command.clone(),
             _ => value,
         }
     }
@@ -451,7 +867,7 @@ impl Settings {
         let widgets = &mut self.config.dashboards[self.dashboard].widgets;
         let idx = self
             .section
-            .saturating_sub(6)
+            .saturating_sub(SECTIONS.len())
             .min(widgets.len().saturating_sub(1));
         &mut widgets[idx]
     }
@@ -524,21 +940,62 @@ impl Settings {
         result
     }
     fn apply_text(&mut self, field: Field, text: &str) -> Result<(), String> {
-        use Field::*;
         let value = text.trim();
-        match field {
-            DashboardName => self.config.dashboards[self.dashboard].name = value.into(),
-            Fps => self.config.fps = parse_number(value, 1, 60, "FPS")?,
-            RotationSeconds => {
-                self.config.rotation.seconds = parse_number(value, 1, 86400, "Rotation seconds")?
+        if !self.apply_scalar_text(field, value)? {
+            if self.section() == Section::Feeds {
+                self.apply_feed_default(field, value)?;
+            } else {
+                self.apply_widget_text(field, value)?;
             }
-            FinnhubToken => self.credentials.finnhub_token = nonempty(value),
-            OpenSkyId => self.credentials.opensky_client_id = nonempty(value),
-            OpenSkySecret => self.credentials.opensky_client_secret = nonempty(value),
-            _ => self.apply_widget_text(field, value)?,
         }
         self.config.validate()?;
         Ok(())
+    }
+    fn apply_scalar_text(&mut self, field: Field, value: &str) -> Result<bool, String> {
+        if self.apply_dashboard_text(field, value)? {
+            return Ok(true);
+        }
+        if self.apply_top_bar_text(field, value)? {
+            return Ok(true);
+        }
+        self.apply_credential_text(field, value)
+    }
+    fn apply_dashboard_text(&mut self, field: Field, value: &str) -> Result<bool, String> {
+        match field {
+            Field::DashboardName => self.config.dashboards[self.dashboard].name = value.into(),
+            Field::Fps => self.config.fps = parse_number(value, 1, 60, "FPS")?,
+            Field::RotationSeconds => {
+                self.config.rotation.seconds = parse_number(value, 1, 86400, "Rotation seconds")?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    fn apply_top_bar_text(&mut self, field: Field, value: &str) -> Result<bool, String> {
+        match field {
+            Field::AiRefresh => {
+                self.config.top_bar.ai_refresh_secs = parse_number(value, 2, 300, "Usage refresh")?;
+            }
+            Field::AiSource => self.config.top_bar.ai_source = value.trim().into(),
+            Field::AiCommand => {
+                let trimmed = value.trim();
+                if !trimmed.is_empty() {
+                    crate::ai_usage::split_command_args(trimmed)?;
+                }
+                self.config.top_bar.ai_command = trimmed.into();
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+    fn apply_credential_text(&mut self, field: Field, value: &str) -> Result<bool, String> {
+        match field {
+            Field::FinnhubToken => self.credentials.finnhub_token = nonempty(value),
+            Field::OpenSkyId => self.credentials.opensky_client_id = nonempty(value),
+            Field::OpenSkySecret => self.credentials.opensky_client_secret = nonempty(value),
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
     fn apply_widget_text(&mut self, field: Field, value: &str) -> Result<(), String> {
         use Field::*;
@@ -556,33 +1013,46 @@ impl Settings {
         }
         Ok(())
     }
-    fn apply_refresh_text(&mut self, field: Field, value: &str) -> Result<(), String> {
-        use Field::*;
+    fn apply_feed_default(&mut self, field: Field, value: &str) -> Result<(), String> {
+        // Follow global edits only for widgets still using the previous default.
+        let config = &mut self.config;
         match field {
-            RefreshStocks => {
-                self.widget_mut().refresh.stocks = parse_number(value, 30, 86400, "Stocks refresh")?
+            Field::Symbols => update_default(
+                config,
+                split_items(value),
+                |c| &mut c.symbols,
+                |w| &mut w.symbols,
+            ),
+            Field::Cities => update_default(
+                config,
+                parse_cities(value)?,
+                |c| &mut c.cities,
+                |w| &mut w.cities,
+            ),
+            Field::Satellites => update_default(
+                config,
+                split_items(value),
+                |c| &mut c.satellites,
+                |w| &mut w.satellites,
+            ),
+            _ => {
+                let (slot, seconds) = refresh_value(field, value)?;
+                update_default(
+                    config,
+                    seconds,
+                    |c| slot(&mut c.refresh),
+                    |w| slot(&mut w.refresh),
+                );
             }
-            RefreshWeather => {
-                self.widget_mut().refresh.weather =
-                    parse_number(value, 900, 86400, "Weather refresh")?
-            }
-            RefreshSatellites => {
-                self.widget_mut().refresh.satellites =
-                    parse_number(value, 21600, 86400, "Satellite refresh")?
-            }
-            RefreshFlights => {
-                self.widget_mut().refresh.flights =
-                    parse_number(value, 120, 86400, "Flights refresh")?
-            }
-            RefreshThreats => {
-                self.widget_mut().refresh.threats =
-                    parse_number(value, 900, 86400, "Threats refresh")?
-            }
-            RefreshSolar => {
-                self.widget_mut().refresh.solar = parse_number(value, 300, 86400, "Solar refresh")?
-            }
-            _ => self.apply_probe_text(field, value)?,
         }
+        Ok(())
+    }
+    fn apply_refresh_text(&mut self, field: Field, value: &str) -> Result<(), String> {
+        if !REFRESH_FIELDS.iter().any(|entry| entry.0 == field) {
+            return self.apply_probe_text(field, value);
+        }
+        let (slot, seconds) = refresh_value(field, value)?;
+        *slot(&mut self.widget_mut().refresh) = seconds;
         Ok(())
     }
     fn apply_probe_text(&mut self, field: Field, value: &str) -> Result<(), String> {
@@ -615,90 +1085,210 @@ impl Settings {
             })
         };
         match self.section() {
-            Section::Home => {
-                add(Field::Add, "Add dashboard", String::new());
-            }
-            Section::Dashboards => self.dashboard_rows(&mut add),
-            Section::Display => {
-                add(Field::Fps, "FPS", self.config.fps.to_string());
-                add(
-                    Field::Theme,
-                    "Phosphor theme",
-                    self.config.theme.name().into(),
-                );
-                add(
-                    Field::DeskLayout,
-                    "Desk layout",
-                    self.config.dashboards[self.dashboard].layout.name().into(),
-                );
-                add(
-                    Field::CrtScanlines,
-                    "CRT scanlines",
-                    yes(self.config.crt_scanlines),
-                );
-                add(
-                    Field::FxTransitions,
-                    "FX transitions",
-                    yes(self.config.fx_transitions),
-                );
-                add(
-                    Field::AudioReactive,
-                    "Signal reactivity",
-                    yes(self.config.audio_reactive),
-                );
-                add(
-                    Field::PulseTicker,
-                    "World-Pulse ticker",
-                    yes(self.config.ticker),
-                );
-                add(Field::Ascii, "ASCII mode", yes(self.config.ascii));
-                add(
-                    Field::ReducedColors,
-                    "Reduced colors",
-                    yes(self.config.reduced_color),
-                );
-                add(
-                    Field::GlobalAnimation,
-                    "Global animation",
-                    yes(self.config.animation),
-                );
-            }
-            Section::Rotation => {
-                add(
-                    Field::RotationEnabled,
-                    "Enabled",
-                    yes(self.config.rotation.enabled),
-                );
-                add(
-                    Field::RotationSeconds,
-                    "Interval (seconds)",
-                    self.config.rotation.seconds.to_string(),
-                );
-            }
-            Section::Finnhub => {
-                add(
-                    Field::FinnhubToken,
-                    "Token",
-                    masked(&self.credentials.finnhub_token),
-                );
-                add(Field::UseFinnhubEnv, "Use environment", String::new());
-            }
-            Section::OpenSky => {
-                add(
-                    Field::OpenSkyId,
-                    "Client ID",
-                    masked(&self.credentials.opensky_client_id),
-                );
-                add(
-                    Field::OpenSkySecret,
-                    "Client secret",
-                    masked(&self.credentials.opensky_client_secret),
-                );
-                add(Field::UseOpenSkyEnv, "Use environment", String::new());
-            }
             Section::Widget(_) => self.widget_rows(&mut add),
+            section if Self::is_primary_section(section) => self.primary_rows(section, &mut add),
+            section => self.secondary_rows(section, &mut add),
         }
         rows
+    }
+    fn is_primary_section(section: Section) -> bool {
+        matches!(
+            section,
+            Section::Home
+                | Section::Channels
+                | Section::Feeds
+                | Section::Dashboards
+                | Section::Display
+        )
+    }
+    fn primary_rows(&self, section: Section, add: &mut impl FnMut(Field, &str, String)) {
+        match section {
+            Section::Home => Self::home_rows(add),
+            Section::Channels => self.channel_rows(add),
+            Section::Feeds => self.feed_rows(add),
+            Section::Dashboards => self.dashboard_rows(add),
+            Section::Display => self.display_rows(add),
+            _ => {}
+        }
+    }
+    fn secondary_rows(&self, section: Section, add: &mut impl FnMut(Field, &str, String)) {
+        match section {
+            Section::TopBar => self.top_bar_rows(add),
+            Section::Rotation => self.rotation_rows(add),
+            Section::Finnhub => self.finnhub_rows(add),
+            Section::OpenSky => self.opensky_rows(add),
+            _ => {}
+        }
+    }
+    fn home_rows(add: &mut impl FnMut(Field, &str, String)) {
+        for (i, (_, title)) in SECTIONS.iter().enumerate().skip(1) {
+            add(Field::GoToSection(i), title, "Open →".into());
+        }
+    }
+    fn channel_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        for &kind in crate::scenes::PANELS {
+            let flag = if self.config.is_channel_disabled(kind) {
+                "[OFF]"
+            } else {
+                "[ON]"
+            };
+            add(Field::Channel(kind), kind.title(), flag.into());
+        }
+    }
+    fn feed_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        add(
+            Field::Symbols,
+            "Symbols (CSV)",
+            self.config.symbols.join(", "),
+        );
+        add(
+            Field::Cities,
+            "Cities (Name:lat:lon)",
+            cities_preview(&self.config.cities, self.config.ascii),
+        );
+        add(
+            Field::Satellites,
+            "Satellites (CSV)",
+            self.config.satellites.join(", "),
+        );
+        let mut refresh = self.config.refresh.clone();
+        for &(field, label, _, slot) in REFRESH_FIELDS {
+            add(field, label, slot(&mut refresh).to_string());
+        }
+    }
+    fn display_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        add(Field::Fps, "FPS", self.config.fps.to_string());
+        add(
+            Field::Theme,
+            "Phosphor theme",
+            self.config.theme.name().into(),
+        );
+        add(
+            Field::DeskLayout,
+            "Desk layout",
+            self.config.dashboards[self.dashboard].layout.name().into(),
+        );
+        add(
+            Field::CrtScanlines,
+            "CRT scanlines",
+            yes(self.config.crt_scanlines),
+        );
+        add(
+            Field::FxTransitions,
+            "FX transitions",
+            yes(self.config.fx_transitions),
+        );
+        add(
+            Field::AudioReactive,
+            "Signal reactivity",
+            yes(self.config.audio_reactive),
+        );
+        add(
+            Field::PulseTicker,
+            "World-Pulse ticker",
+            yes(self.config.ticker),
+        );
+        add(Field::Ascii, "ASCII mode", yes(self.config.ascii));
+        add(
+            Field::ReducedColors,
+            "Reduced colors",
+            yes(self.config.reduced_color),
+        );
+        add(
+            Field::GlobalAnimation,
+            "Global animation",
+            yes(self.config.animation),
+        );
+        add(
+            Field::GoToSection(8),
+            "Top Bar & Usage HUD →",
+            "Open →".into(),
+        );
+    }
+    fn rotation_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        add(
+            Field::RotationEnabled,
+            "Enabled",
+            yes(self.config.rotation.enabled),
+        );
+        add(
+            Field::RotationSeconds,
+            "Interval (seconds)",
+            self.config.rotation.seconds.to_string(),
+        );
+    }
+    fn finnhub_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        add(
+            Field::FinnhubToken,
+            "Token",
+            masked(&self.credentials.finnhub_token),
+        );
+        add(Field::UseFinnhubEnv, "Use environment", String::new());
+    }
+    fn opensky_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        add(
+            Field::OpenSkyId,
+            "Client ID",
+            masked(&self.credentials.opensky_client_id),
+        );
+        add(
+            Field::OpenSkySecret,
+            "Client secret",
+            masked(&self.credentials.opensky_client_secret),
+        );
+        add(Field::UseOpenSkyEnv, "Use environment", String::new());
+    }
+    fn top_bar_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        let cfg = &self.config.top_bar;
+        add(Field::TopBarStyle, "Bar style", cfg.style.name().into());
+        add(Field::AiUsage, "Usage HUD (U)", yes(cfg.ai_usage));
+        add(
+            Field::AiRefresh,
+            "Usage refresh (s)",
+            cfg.ai_refresh_secs.to_string(),
+        );
+        add(
+            Field::AiSource,
+            "Usage source JSON",
+            if cfg.ai_source.is_empty() {
+                "none".into()
+            } else {
+                cfg.ai_source.clone()
+            },
+        );
+        add(
+            Field::AiCommand,
+            "Usage command",
+            if cfg.ai_command.is_empty() {
+                "none".into()
+            } else {
+                cfg.ai_command.clone()
+            },
+        );
+        add(
+            Field::Info,
+            "Usage telemetry status",
+            self.ai_status.clone(),
+        );
+        add(Field::ResetTopBar, "Reset top bar defaults", String::new());
+        self.top_bar_module_rows(add);
+    }
+    fn top_bar_module_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
+        let cfg = &self.config.top_bar;
+        for (row, prefix) in [(&cfg.row1, "R1"), (&cfg.row2, "R2")] {
+            for (index, module) in row.iter().copied().enumerate() {
+                let label = format!("{prefix} #{} {}", index + 1, module.label());
+                let active = module != TopBarModule::Ticker || self.config.ticker;
+                let tag = if active { "[ON]" } else { "[OFF]" };
+                add(Field::TopBarModule(module), &label, tag.into());
+            }
+        }
+        for module in TopBarModule::ALL {
+            if !cfg.has_module(module) {
+                let label = format!("-- {}", module.label());
+                add(Field::TopBarModule(module), &label, "[OFF]".into());
+            }
+        }
     }
     fn dashboard_rows(&self, add: &mut impl FnMut(Field, &str, String)) {
         let dashboard = &self.config.dashboards[self.dashboard];
@@ -759,13 +1349,14 @@ impl Settings {
                 add(
                     Field::Cities,
                     "Cities (Name:lat:lon; ...)",
-                    format_cities(&w.cities),
+                    cities_preview(&w.cities, self.config.ascii),
                 );
                 add(
                     Field::RefreshWeather,
                     "Refresh seconds",
                     w.refresh.weather.to_string(),
                 );
+                add(Field::Info, "Scope", "This Weather widget only".into());
             }
             Kind::Satellites => {
                 add(
@@ -817,6 +1408,16 @@ impl Settings {
                     format_cities(&w.cities),
                 );
             }
+            Kind::Seismology => add(
+                Field::RefreshSeismology,
+                "Refresh seconds",
+                w.refresh.seismology.to_string(),
+            ),
+            Kind::WeatherRadar => add(
+                Field::RefreshRadar,
+                "Refresh seconds",
+                w.refresh.radar.to_string(),
+            ),
             Kind::Solar => add(
                 Field::RefreshSolar,
                 "Refresh seconds",
@@ -866,15 +1467,20 @@ impl Settings {
                 .map_or_else(String::new, |v| v.to_string()),
         );
     }
+    pub(crate) fn preview_palette(&self) -> crate::palette::Palette {
+        self.config.theme.palette()
+    }
     pub fn draw(&self, frame: &mut Frame<'_>) {
-        let area = frame.area();
-        let inner = theme::dialog(
-            frame,
-            area,
-            (124, 42),
-            "CYBERCENTER / SETTINGS",
-            if self.dirty { "UNSAVED" } else { "" },
-        );
+        let demo_ai = crate::ai_usage::demo_ai_usage(42, 90);
+        self.draw_with_state(frame, crate::model::Mode::Demo, &demo_ai);
+    }
+    pub fn draw_with_state(
+        &self,
+        frame: &mut Frame<'_>,
+        mode: crate::model::Mode,
+        ai_usage: &crate::ai_usage::AiUsageState,
+    ) {
+        let inner = crate::commands::menu(frame, true, if self.dirty { "UNSAVED" } else { "" });
         if inner.is_empty() {
             return;
         }
@@ -914,19 +1520,21 @@ impl Settings {
             );
         }
         let form = Rect::new(body.x + rail, body.y, body.width - rail, body.height);
-        self.draw_form(frame, theme::inset(form, 1, 0), &titles[self.section]);
+        self.draw_form(
+            frame,
+            theme::inset(form, 1, 0),
+            &titles[self.section],
+            mode,
+            ai_usage,
+        );
         if hint_rows > 0 {
+            let (first, second) = self.footer_hints();
             let footer = row(inner, inner.height - hint_rows);
-            write(
-                frame.buffer_mut(),
-                footer,
-                " ←/→ Section   ↑/↓ Field   Enter Edit",
-                fg(TEAL),
-            );
+            write(frame.buffer_mut(), footer, first, fg(TEAL));
             write(
                 frame.buffer_mut(),
                 row(inner, inner.height - 1),
-                " [/] Dashboard   Ctrl+S Save   Esc Back",
+                second,
                 fg(TEAL),
             );
         }
@@ -934,23 +1542,44 @@ impl Settings {
             self.draw_prompt(frame, prompt);
         }
     }
+    fn footer_hints(&self) -> (&'static str, &'static str) {
+        if self.section() == Section::TopBar {
+            return (
+                " ←/→ Section  ↑/↓ Field  Enter/Space Toggle  M/R Swap row",
+                " +/K/Shift+↑ Earlier  -/J/Shift+↓ Later  Ctrl+S Save  Esc Back",
+            );
+        }
+        (
+            " ←/→ Section   ↑/↓ Field   Enter Edit   Space Toggle",
+            " [/] Dashboard   Ctrl+S Save   Tab Commands   Esc Back",
+        )
+    }
     fn section_titles(&self) -> Vec<String> {
-        let mut labels = vec![
-            "Home".into(),
-            "Dashboards".into(),
-            "Display".into(),
-            "Rotation".into(),
-            "Finnhub provider".into(),
-            "OpenSky provider".into(),
-        ];
+        let mut labels: Vec<_> = SECTIONS
+            .iter()
+            .map(|(_, title)| title.to_string())
+            .collect();
         if let Some(dashboard) = self.config.dashboards.get(self.dashboard) {
-            for (i, w) in dashboard.widgets.iter().enumerate() {
-                labels.push(format!("{:>2} {}", i + 1, w.kind.title()));
+            let mut number = 0;
+            for w in &dashboard.widgets {
+                if self.config.is_channel_disabled(w.kind) {
+                    labels.push(format!("-- {}", w.kind.title()));
+                } else {
+                    number += 1;
+                    labels.push(format!("{number:>2} {}", w.kind.title()));
+                }
             }
         }
         labels
     }
-    fn draw_form(&self, frame: &mut Frame<'_>, area: Rect, section: &str) {
+    fn draw_form(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        section: &str,
+        mode: crate::model::Mode,
+        ai_usage: &crate::ai_usage::AiUsageState,
+    ) {
         let dashboard = &self.config.dashboards[self.dashboard];
         write(
             frame.buffer_mut(),
@@ -970,10 +1599,12 @@ impl Settings {
             ),
             fg(MUTED),
         );
+        let preview_rows = self.draw_top_bar_preview(frame, area, mode, ai_usage);
         let rows = self.rows();
         let error = self.form_error();
         let error_rows = u16::from(!error.is_empty()) * 2;
-        let top = if area.height > 7 { 3 } else { 2 };
+        let base_top: u16 = if area.height > 7 { 3 } else { 2 };
+        let top = base_top.saturating_add(preview_rows);
         let visible = area.height.saturating_sub(top + error_rows) as usize;
         let offset = (self.field + 1).saturating_sub(visible);
         for (i, field) in rows.iter().enumerate().skip(offset).take(visible) {
@@ -993,6 +1624,31 @@ impl Settings {
                 Rect::new(area.x, y, area.width, error_rows.min(area.height)),
             );
         }
+    }
+    fn draw_top_bar_preview(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        mode: crate::model::Mode,
+        ai_usage: &crate::ai_usage::AiUsageState,
+    ) -> u16 {
+        if self.section() != Section::TopBar || area.height < 12 {
+            return 0;
+        }
+        let preview = Rect::new(
+            area.x,
+            area.y + 2,
+            area.width,
+            area.height.saturating_sub(2),
+        );
+        let pctx = crate::ui::top_bar::PreviewContext {
+            term_area: frame.area(),
+            config: &self.config,
+            dashboard: self.dashboard,
+            mode,
+            ai_usage,
+        };
+        crate::ui::top_bar::render_preview(frame, preview, &pctx)
     }
     fn form_error(&self) -> &str {
         if self.error.is_empty() {
@@ -1033,12 +1689,18 @@ impl Settings {
             style,
         );
         let Some((key, input)) = edit else {
-            write(
-                frame.buffer_mut(),
-                value,
-                &field.value,
-                if active { style } else { fg(TEAL) },
-            );
+            let value_style = if active {
+                style
+            } else if field.field == Field::Info {
+                fg(MUTED)
+            } else {
+                fg(TEAL)
+            };
+            if self.config.ascii {
+                ascii_ellipsize(frame.buffer_mut(), value, &field.value, value_style);
+            } else {
+                theme::ellipsize(frame.buffer_mut(), value, &field.value, value_style);
+            }
             return;
         };
         if value.is_empty() {
@@ -1063,7 +1725,9 @@ impl Settings {
             return;
         }
         let (title, choices) = match prompt {
-            Prompt::Exit => ("Unsaved changes", ["Save", "Discard", "Continue editing"]),
+            Prompt::Exit | Prompt::Commands => {
+                ("Unsaved changes", ["Save", "Discard", "Continue editing"])
+            }
             Prompt::Delete => ("Delete dashboard?", ["Delete", "Cancel", ""]),
         };
         let rect = theme::dialog(frame, area, (52, 7), title, "");
@@ -1091,6 +1755,51 @@ impl Settings {
             );
         }
     }
+}
+
+fn update_default<T: PartialEq + Clone>(
+    config: &mut Config,
+    value: T,
+    global: impl Fn(&mut Config) -> &mut T,
+    local: impl Fn(&mut crate::config::Widget) -> &mut T,
+) {
+    let old = std::mem::replace(global(config), value.clone());
+    for widget in config.dashboards.iter_mut().flat_map(|d| &mut d.widgets) {
+        let current = local(widget);
+        if *current == old {
+            *current = value.clone();
+        }
+    }
+}
+
+type RefreshSlot = fn(&mut crate::config::Refresh) -> &mut u64;
+const REFRESH_FIELDS: &[(Field, &str, u64, RefreshSlot)] = &[
+    (Field::RefreshStocks, "Stocks (s)", 30, |r| &mut r.stocks),
+    (Field::RefreshWeather, "Weather (s)", 900, |r| {
+        &mut r.weather
+    }),
+    (Field::RefreshSatellites, "Satellites (s)", 21600, |r| {
+        &mut r.satellites
+    }),
+    (Field::RefreshFlights, "Flights (s)", 120, |r| {
+        &mut r.flights
+    }),
+    (Field::RefreshThreats, "Threats (s)", 900, |r| {
+        &mut r.threats
+    }),
+    (Field::RefreshSolar, "Solar (s)", 300, |r| &mut r.solar),
+    (Field::RefreshSeismology, "Seismology (s)", 1, |r| {
+        &mut r.seismology
+    }),
+    (Field::RefreshRadar, "Radar (s)", 1, |r| &mut r.radar),
+];
+
+fn refresh_value(field: Field, value: &str) -> Result<(RefreshSlot, u64), String> {
+    let &(_, label, min, slot) = REFRESH_FIELDS
+        .iter()
+        .find(|entry| entry.0 == field)
+        .ok_or("Unknown refresh field")?;
+    Ok((slot, parse_number(value, min, 86400, label)?))
 }
 
 fn scroll_start(prefix: &str, width: u16) -> usize {
@@ -1154,6 +1863,53 @@ fn format_cities(cities: &[City]) -> String {
         .collect::<Vec<_>>()
         .join("; ")
 }
+fn cities_preview(cities: &[City], ascii: bool) -> String {
+    let separator = if ascii { '|' } else { '·' };
+    match cities {
+        [] => "0 cities".into(),
+        [city] => format!("1 city {separator} {}", city.name),
+        _ => format!(
+            "{} cities {separator} {}",
+            cities.len(),
+            cities
+                .iter()
+                .map(|city| city.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+fn ascii_ellipsize(
+    buf: &mut ratatui::buffer::Buffer,
+    area: Rect,
+    text: &str,
+    style: ratatui::style::Style,
+) {
+    if area.is_empty() || Span::raw(text).width() <= usize::from(area.width) {
+        write(buf, area, text, style);
+        return;
+    }
+    let width = usize::from(area.width);
+    if width < 4 {
+        write(buf, area, &".".repeat(width), style);
+        return;
+    }
+    write(
+        buf,
+        Rect {
+            width: area.width - 3,
+            ..area
+        },
+        text,
+        style,
+    );
+    write(
+        buf,
+        Rect::new(area.right() - 3, area.y, 3, area.height),
+        "...",
+        style,
+    );
+}
 fn parse_cities(text: &str) -> Result<Vec<City>, String> {
     text.split(';')
         .map(str::trim)
@@ -1199,6 +1955,8 @@ fn parse_opt_f64(value: &str, label: &str) -> Result<Option<f64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
     fn settings(widget: Option<usize>) -> Settings {
         let mut config = Config::default();
         config.ensure_dashboards();
@@ -1207,6 +1965,71 @@ mod tests {
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
+    fn backend_line(backend: &TestBackend, y: u16) -> String {
+        let buffer = backend.buffer();
+        let mut line = String::new();
+        for x in 0..buffer.area.width {
+            line.push_str(buffer[(x, y)].symbol());
+        }
+        line
+    }
+    fn render_lines(settings: &Settings) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| settings.draw(frame)).unwrap();
+        (0..terminal.backend().buffer().area.height)
+            .map(|y| backend_line(terminal.backend(), y))
+            .collect()
+    }
+    fn line_containing(lines: &[String], needle: &str) -> String {
+        lines
+            .iter()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("missing line containing {needle:?}"))
+            .clone()
+    }
+    fn drawn_field(row: &Row, ascii: bool, width: u16) -> String {
+        let mut settings = settings(None);
+        settings.config.ascii = ascii;
+        let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+        terminal
+            .draw(|frame| settings.draw_field(frame, Rect::new(0, 0, width, 1), row, false))
+            .unwrap();
+        backend_line(terminal.backend(), 0)
+    }
+    #[test]
+    fn channels_toggle_every_kind_and_keep_a_dashboard_visible() {
+        let mut s = settings(None);
+        s.key(key(KeyCode::Right));
+        assert_eq!(s.rows().len(), 31);
+        for i in 0..s.rows().len() {
+            s.field = i;
+            s.key(key(KeyCode::Enter));
+        }
+        assert_eq!(s.config.disabled_channels.len(), 30);
+        assert!(s.error.contains("at least one"));
+        s.field = 0;
+        assert_eq!(s.rows()[0].value, "[OFF]");
+        s.key(key(KeyCode::Char(' ')));
+        assert_eq!(s.rows()[0].value, "[ON]");
+    }
+
+    #[test]
+    fn feed_defaults_preserve_local_overrides() {
+        let mut s = settings(None);
+        s.section = 3;
+        s.config.dashboards[0].widgets[0].symbols = vec!["AMD".into()];
+        s.set_text(Field::Symbols, "INTC").unwrap();
+        s.set_text(Field::RefreshSeismology, "450").unwrap();
+        s.set_text(Field::RefreshRadar, "950").unwrap();
+        let (config, _) = s.candidate().unwrap();
+        assert_eq!(config.symbols, ["INTC"]);
+        let widgets = &config.dashboards[0].widgets;
+        assert_eq!(widgets[0].symbols, ["AMD"]);
+        assert_eq!(widgets[1].symbols, ["INTC"]);
+        assert_eq!(widgets[2].refresh.radar, 950);
+        assert_eq!(widgets[10].refresh.seismology, 450);
+    }
+
     #[test]
     fn stages_widget_edits_independently() {
         let mut s = settings(Some(0));
@@ -1230,7 +2053,7 @@ mod tests {
     #[test]
     fn duplicate_uses_new_ids_and_delete_confirms() {
         let mut s = settings(None);
-        s.section = 1;
+        s.section = 4;
         s.field = 2;
         s.key(key(KeyCode::Enter));
         assert_eq!(s.config.dashboards.len(), 2);
@@ -1245,7 +2068,7 @@ mod tests {
     #[test]
     fn secret_is_masked_and_environment_action_clears_override() {
         let mut s = settings(None);
-        s.section = 4;
+        s.section = 6;
         s.credentials.finnhub_token = Some("sensitive-token".into());
         assert!(!s.rows()[0].value.contains("sensitive-token"));
         s.field = 1;
@@ -1255,7 +2078,7 @@ mod tests {
     #[test]
     fn escape_with_edits_offers_three_choices() {
         let mut s = settings(None);
-        s.section = 3;
+        s.section = 5;
         s.key(key(KeyCode::Enter));
         s.key(key(KeyCode::Esc));
         assert_eq!(s.prompt, Some(Prompt::Exit));
@@ -1285,7 +2108,7 @@ mod tests {
     #[test]
     fn escape_from_credential_edit_can_discard_without_staging() {
         let mut s = settings(None);
-        s.section = 4;
+        s.section = 6;
         s.key(key(KeyCode::Enter));
         s.paste("private-token");
         s.key(key(KeyCode::Esc));
@@ -1312,7 +2135,7 @@ mod tests {
         assert_eq!(s.field, 1);
         assert!(s.editing.is_none());
         assert_eq!(s.config.fps, 24);
-        s.key(key(KeyCode::BackTab));
+        s.key(key(KeyCode::Up));
         assert_eq!(s.field, 0);
     }
     #[test]
@@ -1349,12 +2172,12 @@ mod tests {
             .position(|f| *f == Field::ProviderLink)
             .unwrap();
         s.key(key(KeyCode::Enter));
-        assert_eq!(s.section, 5);
+        assert_eq!(s.section, 7);
     }
     #[test]
     fn dashboard_limit_error_remains_visible() {
         let mut s = settings(None);
-        s.section = 1;
+        s.section = 4;
         while s.config.dashboards.len() < 99 {
             s.add_dashboard();
         }
@@ -1368,7 +2191,7 @@ mod tests {
     #[test]
     fn unsaved_save_and_failed_write_stay_staged() {
         let mut s = settings(None);
-        s.section = 3;
+        s.section = 5;
         s.key(key(KeyCode::Down));
         s.key(key(KeyCode::Enter));
         s.editing = Some((Field::RotationSeconds, "20".into()));
@@ -1410,6 +2233,156 @@ mod tests {
         assert_eq!(probe.warn_above, Some(150.0));
         assert!(s.set_text(Field::ProbeUrl, "ftp://bad.example").is_err());
     }
+
+    #[test]
+    fn read_only_values_are_ellipsized_in_unicode_and_ascii() {
+        let row = Row {
+            field: Field::Title,
+            label: "Label".into(),
+            value: "abcdefghijklmnopqrstuvwxyz".into(),
+        };
+        let unicode = drawn_field(&row, false, 30);
+        assert_eq!(
+            unicode.chars().skip(12).take(18).collect::<String>(),
+            "abcdefghijklmnopq…"
+        );
+        let ascii = drawn_field(&row, true, 30);
+        assert_eq!(
+            ascii.chars().skip(12).take(18).collect::<String>(),
+            "abcdefghijklmno..."
+        );
+        let narrow = drawn_field(&row, true, 10);
+        assert_eq!(narrow.chars().skip(8).take(2).collect::<String>(), "..");
+    }
+
+    #[test]
+    fn info_values_use_muted_inactive_and_selected_active_styles() {
+        let settings = settings(None);
+        let row = Row {
+            field: Field::Info,
+            label: "Scope".into(),
+            value: "This Weather widget only".into(),
+        };
+        let mut inactive = Terminal::new(TestBackend::new(56, 1)).unwrap();
+        inactive
+            .draw(|frame| settings.draw_field(frame, Rect::new(0, 0, 56, 1), &row, false))
+            .unwrap();
+        assert_eq!(inactive.backend().buffer()[(22, 0)].fg, MUTED);
+
+        let mut active = Terminal::new(TestBackend::new(56, 1)).unwrap();
+        active
+            .draw(|frame| settings.draw_field(frame, Rect::new(0, 0, 56, 1), &row, true))
+            .unwrap();
+        let cell = &active.backend().buffer()[(22, 0)];
+        assert_eq!(cell.fg, BASE);
+        assert_eq!(cell.bg, MINT);
+    }
+
+    #[test]
+    fn cities_preview_handles_empty_single_and_multiple_cities() {
+        assert_eq!(cities_preview(&[], false), "0 cities");
+        let one = parse_cities("Paris:48.85:2.35").unwrap();
+        assert_eq!(cities_preview(&one, false), "1 city · Paris");
+        assert_eq!(cities_preview(&one, true), "1 city | Paris");
+        let many = parse_cities("Alpha:1:2; Beta:3:4").unwrap();
+        assert_eq!(cities_preview(&many, false), "2 cities · Alpha, Beta");
+        assert_eq!(cities_preview(&many, true), "2 cities | Alpha, Beta");
+    }
+
+    #[test]
+    fn weather_cities_preview_counts_and_editor_reopens_raw_value() {
+        for ascii in [false, true] {
+            let mut settings = settings(Some(1));
+            settings.config.ascii = ascii;
+            let separator = if ascii { '|' } else { '·' };
+            let ellipsis = if ascii { "..." } else { "…" };
+            settings.field = settings
+                .rows()
+                .iter()
+                .position(|row| row.field == Field::Cities)
+                .unwrap();
+
+            let before = line_containing(&render_lines(&settings), "cities");
+            let three = format!("3 cities {separator}");
+            assert!(before.contains(three.as_str()));
+            assert!(before.contains(ellipsis));
+
+            settings.key(key(KeyCode::Enter));
+            let raw_three = settings.editing.as_ref().unwrap().1.clone();
+            assert_eq!(raw_three, format_cities(&settings.widget().cities));
+            settings.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+            let raw_four = format!("{raw_three}; Arkhangelsk:64.54:40.54");
+            settings.paste(&raw_four);
+            settings.key(key(KeyCode::Enter));
+            assert!(settings.editing.is_none());
+
+            let after = line_containing(&render_lines(&settings), "cities");
+            let four = format!("4 cities {separator}");
+            assert!(after.contains(four.as_str()));
+            assert!(after.contains(ellipsis));
+            assert_ne!(before, after);
+
+            settings.key(key(KeyCode::Enter));
+            assert_eq!(settings.editing.as_ref().unwrap().1, raw_four);
+        }
+    }
+
+    #[test]
+    fn weather_scope_and_independent_dashboard_city_counts_fit_80_columns() {
+        let mut settings = settings(Some(1));
+        let raw_four = format!(
+            "{}; Arkhangelsk:64.54:40.54",
+            format_cities(&settings.widget().cities)
+        );
+        settings.set_text(Field::Cities, &raw_four).unwrap();
+        settings.add_dashboard();
+        assert_eq!(settings.config.dashboards[1].name, "Dashboard 2");
+
+        let second_lines = render_lines(&settings);
+        assert!(second_lines.iter().any(|line| line.contains("Dashboard 2")));
+        let second_cities = line_containing(&second_lines, "cities");
+        assert!(second_cities.contains("3 cities"));
+        assert!(!second_cities.contains("4 cities"));
+        let second_scope = line_containing(&second_lines, "Scope");
+        assert!(second_scope.contains("This Weather widget only"));
+        assert!(!second_scope.contains('…'));
+
+        settings.dashboard = 0;
+        let control_lines = render_lines(&settings);
+        assert!(
+            control_lines
+                .iter()
+                .any(|line| line.contains("Control wall"))
+        );
+        let control_cities = line_containing(&control_lines, "cities");
+        assert!(control_cities.contains("4 cities"));
+        assert!(!control_cities.contains("3 cities"));
+        let control_scope = line_containing(&control_lines, "Scope");
+        assert!(control_scope.contains("This Weather widget only"));
+        assert!(!control_scope.contains('…'));
+    }
+
+    #[test]
+    fn feeds_cities_show_preview_and_edit_raw_coordinates() {
+        let mut settings = settings(None);
+        settings.section = 3;
+        let index = settings
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::Cities)
+            .unwrap();
+        assert_eq!(
+            settings.rows()[index].value,
+            cities_preview(&settings.config.cities, settings.config.ascii)
+        );
+        settings.field = index;
+        settings.key(key(KeyCode::Enter));
+        assert_eq!(
+            settings.editing.as_ref().unwrap().1,
+            format_cities(&settings.config.cities)
+        );
+    }
+
     #[test]
     fn opensky_half_credentials_rejected_and_errors_are_provider_specific() {
         let mut s = settings(None);
@@ -1422,9 +2395,267 @@ mod tests {
             "weather: timeout".into(),
             "flights: OpenSky 429 rate limited".into(),
         ];
-        s.section = 4; // Finnhub
+        s.section = 6; // Finnhub
         assert_eq!(s.form_error(), "");
-        s.section = 5; // OpenSky
+        s.section = 7; // OpenSky
         assert!(s.form_error().contains("OpenSky"));
+    }
+
+    fn top_bar_module_index(settings: &Settings, module: TopBarModule) -> usize {
+        settings
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::TopBarModule(module))
+            .unwrap()
+    }
+
+    #[test]
+    fn top_bar_section_link_rows_status_and_source_editor() {
+        let mut s = settings(None);
+        assert_eq!(SECTIONS[8], (Section::TopBar, "Top Bar"));
+        s.section = 2;
+        let link = s
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::GoToSection(8))
+            .unwrap();
+        assert_eq!(s.rows()[link].label, "Top Bar & Usage HUD →");
+        s.field = link;
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.section, 8);
+
+        s.ai_status = "LIVE · usage.json (3s ago)".into();
+        let rows = s.rows();
+        for label in [
+            "Bar style",
+            "Usage HUD (U)",
+            "Usage refresh (s)",
+            "Usage source JSON",
+            "Usage command",
+            "Usage telemetry status",
+            "Reset top bar defaults",
+        ] {
+            assert!(rows.iter().any(|row| row.label == label), "missing {label}");
+        }
+        assert_eq!(rows[3].value, "none");
+        assert_eq!(rows[4].value, "none");
+        assert_eq!(rows[5].value, s.ai_status);
+        assert!(rows.iter().any(|row| row.label.starts_with("R1 #1 ")));
+        assert!(rows.iter().any(|row| row.label.starts_with("R2 #1 ")));
+
+        s.field = 3;
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.editing.as_ref().unwrap().1, "");
+        s.paste("telemetry/usage.json");
+        s.key(key(KeyCode::Enter));
+        assert_eq!(s.config.top_bar.ai_source, "telemetry/usage.json");
+
+        s.field = 4;
+        s.key(key(KeyCode::Enter));
+        s.paste("python3 ~/bin/my-usage.py --json");
+        s.key(key(KeyCode::Enter));
+        assert_eq!(
+            s.config.top_bar.ai_command,
+            "python3 ~/bin/my-usage.py --json"
+        );
+    }
+
+    #[test]
+    fn top_bar_refresh_edit_is_bounded() {
+        let mut s = settings(None);
+        s.show_top_bar();
+        s.field = 2;
+        s.key(key(KeyCode::Enter));
+        s.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        s.paste("1");
+        s.key(key(KeyCode::Enter));
+        assert!(s.editing.is_some());
+        assert!(s.error.contains("Usage refresh"));
+        assert_eq!(s.config.top_bar.ai_refresh_secs, 5);
+        s.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL));
+        s.paste("30");
+        s.key(key(KeyCode::Enter));
+        assert!(s.editing.is_none());
+        assert_eq!(s.config.top_bar.ai_refresh_secs, 30);
+    }
+
+    #[test]
+    fn top_bar_modules_reorder_swap_toggle_reset_and_track_selection() {
+        let mut s = settings(None);
+        s.show_top_bar();
+        s.field = top_bar_module_index(&s, TopBarModule::Clock);
+        let before = s
+            .config
+            .top_bar
+            .row1
+            .iter()
+            .position(|module| *module == TopBarModule::Clock)
+            .unwrap();
+        s.key(key(KeyCode::Char('+')));
+        let after = s
+            .config
+            .top_bar
+            .row1
+            .iter()
+            .position(|module| *module == TopBarModule::Clock)
+            .unwrap();
+        assert_eq!(after, before - 1);
+        assert_eq!(
+            s.rows()[s.field].field,
+            Field::TopBarModule(TopBarModule::Clock)
+        );
+
+        s.key(key(KeyCode::Char('m')));
+        assert_eq!(s.config.top_bar.row_of(TopBarModule::Clock), Some(1));
+        assert_eq!(
+            s.rows()[s.field].field,
+            Field::TopBarModule(TopBarModule::Clock)
+        );
+        s.key(key(KeyCode::Enter));
+        assert!(!s.config.top_bar.has_module(TopBarModule::Clock));
+        assert_eq!(
+            s.rows()[s.field].field,
+            Field::TopBarModule(TopBarModule::Clock)
+        );
+
+        s.field = s
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::ResetTopBar)
+            .unwrap();
+        s.key(key(KeyCode::Enter));
+        assert_eq!(
+            s.config.top_bar.row1,
+            crate::config::TopBarConfig::default().row1
+        );
+        assert_eq!(
+            s.config.top_bar.row2,
+            crate::config::TopBarConfig::default().row2
+        );
+        assert_eq!(s.config.top_bar.style, crate::config::TopBarStyle::Auto);
+    }
+
+    #[test]
+    fn top_bar_ticker_syncs_and_spacer_moves_without_toggling() {
+        let mut s = settings(None);
+        s.show_top_bar();
+        s.field = top_bar_module_index(&s, TopBarModule::Ticker);
+        s.key(key(KeyCode::Enter));
+        assert!(!s.config.top_bar.has_module(TopBarModule::Ticker));
+        assert!(!s.config.ticker);
+        s.key(key(KeyCode::Char(' ')));
+        assert!(s.config.top_bar.row1.contains(&TopBarModule::Ticker));
+        assert!(s.config.ticker);
+
+        s.field = top_bar_module_index(&s, TopBarModule::Spacer);
+        let before = s
+            .config
+            .top_bar
+            .row1
+            .iter()
+            .position(|module| *module == TopBarModule::Spacer)
+            .unwrap();
+        s.key(key(KeyCode::Enter));
+        assert_eq!(
+            s.config
+                .top_bar
+                .row1
+                .iter()
+                .position(|module| *module == TopBarModule::Spacer),
+            Some(before)
+        );
+        s.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(
+            s.config
+                .top_bar
+                .row1
+                .iter()
+                .position(|module| *module == TopBarModule::Spacer),
+            Some(before - 1)
+        );
+        assert_eq!(
+            s.rows()[s.field].field,
+            Field::TopBarModule(TopBarModule::Spacer)
+        );
+
+        s.field = s
+            .rows()
+            .iter()
+            .position(|row| {
+                row.field == Field::TopBarModule(TopBarModule::Spacer)
+                    && row.label.starts_with("R2 #")
+            })
+            .unwrap();
+        let row1_before = s
+            .config
+            .top_bar
+            .row1
+            .iter()
+            .position(|module| *module == TopBarModule::Spacer)
+            .unwrap();
+        let row2_before = s
+            .config
+            .top_bar
+            .row2
+            .iter()
+            .position(|module| *module == TopBarModule::Spacer)
+            .unwrap();
+        s.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(
+            s.config
+                .top_bar
+                .row1
+                .iter()
+                .position(|module| *module == TopBarModule::Spacer),
+            Some(row1_before)
+        );
+        assert_eq!(
+            s.config
+                .top_bar
+                .row2
+                .iter()
+                .position(|module| *module == TopBarModule::Spacer),
+            Some(row2_before - 1)
+        );
+        assert!(s.rows()[s.field].label.starts_with("R2 #"));
+    }
+
+    #[test]
+    fn display_ticker_toggle_syncs_top_bar_module_and_reset() {
+        let mut s = settings(None);
+        s.config.top_bar.toggle_module(TopBarModule::Ticker);
+        s.config.ticker = false;
+        s.section = 2;
+        s.field = s
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::PulseTicker)
+            .unwrap();
+        s.key(key(KeyCode::Enter));
+        assert!(s.config.ticker);
+        assert!(s.config.top_bar.row1.contains(&TopBarModule::Ticker));
+        s.key(key(KeyCode::Enter));
+        assert!(!s.config.ticker);
+        assert!(!s.config.top_bar.has_module(TopBarModule::Ticker));
+
+        // ResetTopBar restores both default row1 placement and config.ticker = true.
+        s.show_top_bar();
+        s.field = s
+            .rows()
+            .iter()
+            .position(|row| row.field == Field::ResetTopBar)
+            .unwrap();
+        s.key(key(KeyCode::Enter));
+        assert!(s.config.ticker);
+        assert!(s.config.top_bar.row1.contains(&TopBarModule::Ticker));
+    }
+
+    #[test]
+    fn top_bar_footer_hints_include_reorder_controls() {
+        let mut s = settings(None);
+        s.show_top_bar();
+        let lines = render_lines(&s);
+        assert!(lines.iter().any(|line| line.contains("M/R")));
+        assert!(lines.iter().any(|line| line.contains("Shift+")));
     }
 }

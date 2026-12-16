@@ -54,7 +54,6 @@ pub enum HitTarget {
     RailSlot(usize),
     LayoutPill,
     ThemePill,
-    OpsecPill,
     ScopeTab(u8),
     TelemetryTab(u8),
     PlasmaTab(u8),
@@ -66,7 +65,10 @@ pub enum HitTarget {
     GlobalThreatTab(u8),
     SeismicTab(u8),
     RadarTab(u8),
+    RadarProjTab(u8),
     FlightSearch,
+    ToggleTour,
+    SelectTrackItem(u16),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,20 +79,23 @@ pub struct HitRegion {
 
 #[derive(Clone, Debug)]
 pub struct HitMap {
-    pub regions: [Option<HitRegion>; 48],
+    pub regions: [Option<HitRegion>; 128],
+    pub focused_inner: Option<Rect>,
 }
 
 impl Default for HitMap {
     fn default() -> Self {
         Self {
-            regions: [None; 48],
+            regions: [None; 128],
+            focused_inner: None,
         }
     }
 }
 
 impl HitMap {
     pub fn clear(&mut self) {
-        self.regions = [None; 48];
+        self.regions = [None; 128];
+        self.focused_inner = None;
     }
 
     pub fn push(&mut self, rect: Rect, target: HitTarget) -> bool {
@@ -228,7 +233,9 @@ fn control_side_width(width: u16) -> u16 {
 }
 
 fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
-    let order = if widget_count >= 14 {
+    let order = if widget_count == 16 {
+        [11, 15, 0, 6, 4, 9]
+    } else if widget_count >= 14 {
         [9, 13, 0, 5, 3, 8]
     } else if widget_count >= 13 {
         [8, 12, 0, 5, 3, 9]
@@ -237,6 +244,7 @@ fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usiz
     };
     order
         .into_iter()
+        .chain((0..widget_count).filter(move |index| !order.contains(index)))
         .filter(move |&index| index != selected && index < widget_count)
         .take(5)
 }
@@ -518,12 +526,12 @@ mod tests {
     }
 
     #[test]
-    fn hit_map_capacity_is_fixed_at_48() {
+    fn hit_map_capacity_is_fixed_at_128() {
         let mut hits = HitMap::default();
-        for index in 0..48 {
+        for index in 0..128 {
             assert!(hits.push(Rect::new(0, 0, 1, 1), HitTarget::Pane(index)));
         }
         assert!(!hits.push(Rect::new(0, 0, 1, 1), HitTarget::ThemePill));
-        assert_eq!(hits.len(), 48);
+        assert_eq!(hits.len(), 128);
     }
 }

@@ -1,8 +1,4 @@
-
-  █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
-  █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks                                                                                      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                                                                CPU 54°C    Policy 0  4.06 GHz    Up 5d 08h │
@@ -44,9 +40,13 @@
  │     288  D    1  nvme-sync                                        ···········    3.0%   0.0%  12.0 MiB                                                     │
  │                                                                                                                                                            │
  │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
+ │                                                                                                                                                            │
  ┃                                                                                                                                                            ┃
  ┗━━────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                     ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: 0e9fcf452c713bfd
+Styled buffer FNV: f43ef33420f6cc41

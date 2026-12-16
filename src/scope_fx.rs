@@ -7,11 +7,12 @@ use crate::{
     audio::Lane,
     dsp::AudioSignals,
     holo::{self, braille, color_rgb, fb::PixelFb, kitty},
+    palette::Palette,
     scenes::SceneState,
     theme::{self, AMBER, BAR, CORAL, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, row, write},
 };
 use ratatui::{buffer::Buffer, layout::Rect};
-use std::{cell::RefCell, f32::consts::TAU};
+use std::{cell::RefCell, f32::consts::TAU, sync::Arc};
 
 const SPEC_ROWS: usize = 56;
 const BANDS: usize = 64;
@@ -123,8 +124,9 @@ fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     ]
 }
 
-fn build_heat_lut() -> [[u8; 3]; 256] {
-    let pal = theme::pal();
+type HeatLut = [[u8; 3]; 256];
+
+fn build_heat_lut(pal: Palette) -> HeatLut {
     let stops = [
         color_rgb(pal.panel),
         color_rgb(pal.grid),
@@ -139,6 +141,21 @@ fn build_heat_lut() -> [[u8; 3]; 256] {
         let scaled = v.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
         let i = (scaled as usize).min(stops.len() - 2);
         mix_rgb(stops[i], stops[i + 1], scaled - i as f32)
+    })
+}
+
+fn cached_heat_lut() -> HeatLut {
+    let pal = theme::pal();
+    let key = holo::palette_hash(pal);
+    thread_local! {
+        static HEAT_LUT: RefCell<Option<(u32, HeatLut)>> = const { RefCell::new(None) };
+    }
+    HEAT_LUT.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.is_none_or(|(cached_key, _)| cached_key != key) {
+            *cache = Some((key, build_heat_lut(pal)));
+        }
+        cache.expect("heat LUT cache initialized").1
     })
 }
 
@@ -188,32 +205,106 @@ pub(crate) fn render_waterfall(buf: &mut Buffer, r: Rect, state: &SceneState) {
     }
 }
 
+fn waterfall_row_mix(
+    rows: &[[f32; BANDS]; SPEC_ROWS],
+    head: usize,
+    r0: usize,
+    ry: f32,
+) -> [f32; BANDS] {
+    let row_a = hist_row(rows, head, r0);
+    let row_b = hist_row(rows, head, r0 + 1);
+    std::array::from_fn(|b| row_a[b] + (row_b[b] - row_a[b]) * ry)
+}
+
+fn fill_waterfall_row(
+    row_rgba: &mut [u8],
+    col_lut: &[(usize, f32)],
+    row_mix: &[f32; BANDS],
+    scan_dim: f32,
+    lut: &HeatLut,
+) {
+    let pixels = row_rgba.as_chunks_mut::<4>().0;
+    let width = pixels.len();
+    for (xi, &(b0, bx)) in col_lut.iter().enumerate() {
+        let x = xi * 2;
+        let v = row_mix[b0] + (row_mix[b0 + 1] - row_mix[b0]) * bx;
+        let idx = (v.clamp(0.0, 1.0) * scan_dim) as usize;
+        let rgb = lut[idx.min(255)];
+        for px in &mut pixels[x..(x + 2).min(width)] {
+            *px = [rgb[0], rgb[1], rgb[2], 255];
+        }
+    }
+}
+
+fn copy_waterfall_pair(stripe: &mut [u8], stride: usize, local_y: usize) {
+    let row0 = local_y * stride;
+    let (head, tail) = stripe.split_at_mut(row0 + stride);
+    let src = &head[row0..row0 + stride];
+    tail[..stride].copy_from_slice(src);
+}
+
+type WaterfallColLut = Arc<[(usize, f32)]>;
+
+fn cached_waterfall_col_lut(w: usize) -> WaterfallColLut {
+    thread_local! {
+        static COL_LUT: RefCell<Option<(usize, WaterfallColLut)>> = const { RefCell::new(None) };
+    }
+    COL_LUT.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.as_ref().is_none_or(|(cached_w, _)| *cached_w != w) {
+            let inv_w = (BANDS - 1) as f32 / w as f32;
+            let lut: WaterfallColLut = (0..w)
+                .step_by(2)
+                .map(|x| {
+                    let bf = x as f32 * inv_w;
+                    let b0 = (bf as usize).min(BANDS - 2);
+                    (b0, bf - b0 as f32)
+                })
+                .collect();
+            *cache = Some((w, lut));
+        }
+        Arc::clone(
+            &cache
+                .as_ref()
+                .expect("waterfall column LUT cache initialized")
+                .1,
+        )
+    })
+}
+
 fn draw_waterfall_gpu(pix: &mut PixelFb, rows: &[[f32; BANDS]; SPEC_ROWS], head: usize) {
     let pal = theme::pal();
     let edge = color_rgb(pal.edge);
     let grid = color_rgb(pal.grid);
-    let lut = build_heat_lut();
-    let (w, h) = (pix.w.max(1), pix.h.max(1));
-    let step = 2usize;
-    let inv_w = (BANDS - 1) as f32 / w as f32;
-    let inv_h = (SPEC_ROWS - 1) as f32 / h as f32;
-    for y in (0..h).step_by(step) {
-        let rf = y as f32 * inv_h;
-        let r0 = (rf as usize).min(SPEC_ROWS - 2);
-        let ry = rf - r0 as f32;
-        let row_a = hist_row(rows, head, r0);
-        let row_b = hist_row(rows, head, r0 + 1);
-        let scan_dim = if (y & 3) == 0 { 214.2f32 } else { 255.0f32 };
-        for x in (0..w).step_by(step) {
-            let bf = x as f32 * inv_w;
-            let b0 = (bf as usize).min(BANDS - 2);
-            let bx = bf - b0 as f32;
-            let a = row_a[b0] + (row_a[b0 + 1] - row_a[b0]) * bx;
-            let b = row_b[b0] + (row_b[b0 + 1] - row_b[b0]) * bx;
-            let idx = ((a + (b - a) * ry).clamp(0.0, 1.0) * scan_dim) as usize;
-            pix.set_block(x, y, step, lut[idx.min(255)]);
-        }
+    let lut = cached_heat_lut();
+    let (w, h) = (pix.w, pix.h);
+    if w == 0 || h == 0 {
+        return;
     }
+    let inv_h = (SPEC_ROWS - 1) as f32 / h as f32;
+    let col_lut = cached_waterfall_col_lut(w);
+    let stride = w * 4;
+    holo::pool::par_rows_mut(&mut pix.rgba[..w * h * 4], stride, 2, 24, |y0, stripe| {
+        let stripe_rows = stripe.len() / stride;
+        for local_y in (0..stripe_rows).step_by(2) {
+            let y = y0 + local_y;
+            let rf = y as f32 * inv_h;
+            let r0 = (rf as usize).min(SPEC_ROWS - 2);
+            let ry = rf - r0 as f32;
+            let row_mix = waterfall_row_mix(rows, head, r0, ry);
+            let scan_dim = if (y & 3) == 0 { 214.2f32 } else { 255.0f32 };
+            fill_waterfall_row(
+                &mut stripe[local_y * stride..(local_y + 1) * stride],
+                &col_lut,
+                &row_mix,
+                scan_dim,
+                &lut,
+            );
+            if local_y + 1 < stripe_rows {
+                copy_waterfall_pair(stripe, stride, local_y);
+            }
+        }
+    });
     for k in 1..6 {
         pix.vline_1px((w * k) / 6, grid, 0.25, 4);
     }
@@ -599,11 +690,7 @@ fn draw_rta_rack_gpu(pix: &mut PixelFb, top_y: f32, spec: &[f32; BANDS]) {
                 sec
             };
             let alpha = if s < lit { 0.92 } else { 0.14 };
-            for y in y0..y1 {
-                for x in x0..(x0 + bar_w).min(pix.w) {
-                    pix.blend_over(x, y, col, alpha);
-                }
-            }
+            pix.fill_rect_over(x0, y0, bar_w, y1 - y0, col, alpha);
         }
     }
 }
@@ -702,27 +789,26 @@ fn draw_ribbon3d_gpu(pix: &mut PixelFb, rows: &[[f32; BANDS]; SPEC_ROWS], head: 
             mix_rgb(sec, warn, (depth - 0.45) / 0.55)
         };
         let alpha = (0.96 - depth * 0.62).clamp(0.24, 0.96);
-        let mut prev: Option<(f32, f32)> = None;
-        for k in 0..pts {
+        let mut pts_arr = [(0.0f32, 0.0f32); 48];
+        for (k, pt) in pts_arr.iter_mut().enumerate() {
             let f = k as f32 / (pts - 1) as f32;
             let b = (f * (BANDS - 1) as f32) as usize;
             let v = row_spec[b].clamp(0.0, 1.0);
-            let px = x_left + f * x_span;
-            let py = (base_y - v * amp).max(4.0);
-            if let Some(a) = prev {
-                // Darken occlusion apron directly beneath ridge for crisp 3D depth separation.
-                pix.area_fill_grad(a, (px, py), (base_y + 10.0).min(h - 1.0), bg, 0.72);
-                pix.line_aa(
-                    a,
-                    (px, py),
-                    col,
-                    if s == 0 { 1.0 } else { 0.72 },
-                    1.6,
-                    alpha,
-                    true,
-                );
-            }
-            prev = Some((px, py));
+            *pt = (x_left + f * x_span, (base_y - v * amp).max(4.0));
+        }
+        // Darken occlusion apron directly beneath ridge for crisp 3D depth separation.
+        let base_fill = (base_y + 10.0).min(h - 1.0);
+        pix.area_fill_polyline_grad(&pts_arr, base_fill, bg, 0.72);
+        for k in 1..pts {
+            pix.line_aa(
+                pts_arr[k - 1],
+                pts_arr[k],
+                col,
+                if s == 0 { 1.0 } else { 0.72 },
+                1.6,
+                alpha,
+                true,
+            );
         }
     }
     pix.draw_hud_ticks(edge);
@@ -765,4 +851,46 @@ fn draw_ribbon3d_braille(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_rows() -> [[f32; BANDS]; SPEC_ROWS] {
+        std::array::from_fn(|r| {
+            std::array::from_fn(|b| ((r * 37 + b * 19 + (r * b) % 23) % 251) as f32 / 251.0)
+        })
+    }
+
+    fn draw_serial(
+        rows: &[[f32; BANDS]; SPEC_ROWS],
+        head: usize,
+        width: usize,
+        height: usize,
+    ) -> PixelFb {
+        let serial = std::sync::Mutex::new(PixelFb::default());
+        holo::pool::par_for_index(1, 1, |_, _| {
+            let mut pix = serial.lock().expect("serial waterfall framebuffer");
+            pix.resize_fill_bg(width, height, [0, 0, 0]);
+            draw_waterfall_gpu(&mut pix, rows, head);
+        });
+        serial.into_inner().expect("serial waterfall framebuffer")
+    }
+
+    fn assert_waterfall_parallel_matches_serial(width: usize, height: usize) {
+        let rows = test_rows();
+        let mut parallel = PixelFb::default();
+        parallel.resize_fill_bg(width, height, [0, 0, 0]);
+        draw_waterfall_gpu(&mut parallel, &rows, 11);
+        let serial = draw_serial(&rows, 11, width, height);
+        assert_eq!(parallel.rgba, serial.rgba);
+    }
+
+    #[test]
+    fn waterfall_parallel_rows_match_forced_serial_bit_exactly() {
+        for (width, height) in [(160, 64), (161, 65)] {
+            assert_waterfall_parallel_matches_serial(width, height);
+        }
+    }
 }

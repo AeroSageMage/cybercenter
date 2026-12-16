@@ -1,6 +1,13 @@
 //! Native HiDPI RGBA32 pixel framebuffer and razor-sharp SDF / vector primitives.
 //! Core strokes stay 1.0-1.35 physical pixels wide with subtle low-alpha glow:
 //! razor-crisp edges, zero color bleed, zero rotational shimmer.
+#[path = "simd_fb.rs"]
+mod simd_fb;
+
+use super::{
+    cache::{self, BackdropKey},
+    pool,
+};
 use crate::theme;
 use ratatui::style::Color;
 
@@ -56,6 +63,64 @@ pub struct PixelFb {
     pub zbuf_w: usize,
     pub zbuf_h: usize,
     pub zbuf_used: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FillColumn {
+    x: usize,
+    cy: f32,
+    inv_h: f32,
+    lo: usize,
+    hi: usize,
+}
+
+#[inline(always)]
+pub(crate) fn blend_px_over(px: &mut [u8; 4], rgb: [u8; 3], a: u32) {
+    simd_fb::blend::<false>(px, rgb, a.min(256));
+}
+
+/// Additive phosphor energy in 1/256 units, up to 4x. The laser blend
+/// (simd_fb::blend::<true>) instead takes a maximum after interpolation.
+#[inline(always)]
+pub(crate) fn blend_px_add(px: &mut [u8; 4], rgb: [u8; 3], a: u32) {
+    let r = u32::from(px[0]) + ((u32::from(rgb[0]) * a) >> 8);
+    let g = u32::from(px[1]) + ((u32::from(rgb[1]) * a) >> 8);
+    let b = u32::from(px[2]) + ((u32::from(rgb[2]) * a) >> 8);
+    let peak = r.max(g).max(b);
+    let overflow = (peak.saturating_sub(255) * 107) >> 8;
+    px[0] = (r + overflow).min(255) as u8;
+    px[1] = (g + overflow).min(255) as u8;
+    px[2] = (b + overflow).min(255) as u8;
+    px[3] = 255;
+}
+
+#[inline(always)]
+pub(crate) fn blend_px_glow(px: &mut [u8; 4], rgb: [u8; 3], energy: f32) {
+    if energy <= 0.002 {
+        return;
+    }
+    blend_px_add(px, rgb, (energy.clamp(0.0, 4.0) * 256.0) as u32);
+}
+
+/// Blend a clipped square starting at x on the first row of the slice.
+#[inline]
+pub(crate) fn blend_block_rows(
+    rows: &mut [u8],
+    stride: usize,
+    x: usize,
+    size: usize,
+    rgb: [u8; 3],
+    a: u32,
+) {
+    if x >= stride / 4 || a == 0 {
+        return;
+    }
+    let end = (x + size).min(stride / 4);
+    for row in rows.chunks_exact_mut(stride).take(size) {
+        for px in row[x * 4..end * 4].as_chunks_mut::<4>().0 {
+            blend_px_over(px, rgb, a);
+        }
+    }
 }
 
 impl PixelFb {
@@ -138,21 +203,10 @@ impl PixelFb {
         if x0 >= x1 || y0 >= y1 || a == 0 {
             return;
         }
-        let inv = 256u32.saturating_sub(a);
-        let sr = u32::from(rgb[0]) * a;
-        let sg = u32::from(rgb[1]) * a;
-        let sb = u32::from(rgb[2]) * a;
         let stride = self.w * 4;
         for y in y0..y1 {
             let row = y * stride;
-            for x in x0..x1 {
-                let i = row + x * 4;
-                let px = &mut self.rgba[i..i + 4];
-                px[0] = ((u32::from(px[0]) * inv + sr) >> 8) as u8;
-                px[1] = ((u32::from(px[1]) * inv + sg) >> 8) as u8;
-                px[2] = ((u32::from(px[2]) * inv + sb) >> 8) as u8;
-                px[3] = 255;
-            }
+            simd_fb::blend_span_over(&mut self.rgba[row + x0 * 4..row + x1 * 4], rgb, a);
         }
     }
 
@@ -314,23 +368,11 @@ impl PixelFb {
     /// Fixed-point Porter-Duff alpha-over (`a` in `0..=256`, zero per-pixel float math).
     #[inline(always)]
     pub fn blend_over_u8(&mut self, x: usize, y: usize, rgb: [u8; 3], a: u32) {
-        if x >= self.w || y >= self.h || a == 0 {
+        if x >= self.w || y >= self.h {
             return;
         }
-        let i = (y * self.w + x) * 4;
-        if a >= 256 {
-            self.rgba[i] = rgb[0];
-            self.rgba[i + 1] = rgb[1];
-            self.rgba[i + 2] = rgb[2];
-            self.rgba[i + 3] = 255;
-            return;
-        }
-        let inv = 256 - a;
-        let px = &mut self.rgba[i..i + 4];
-        px[0] = ((u32::from(px[0]) * inv + u32::from(rgb[0]) * a) >> 8) as u8;
-        px[1] = ((u32::from(px[1]) * inv + u32::from(rgb[1]) * a) >> 8) as u8;
-        px[2] = ((u32::from(px[2]) * inv + u32::from(rgb[2]) * a) >> 8) as u8;
-        px[3] = 255;
+        let px = &mut self.rgba.as_chunks_mut::<4>().0[y * self.w + x];
+        blend_px_over(px, rgb, a);
     }
 
     /// Standard Porter-Duff alpha-over blend onto opaque panel buffer (output alpha stays 255).
@@ -345,21 +387,10 @@ impl PixelFb {
     /// Luminous additive phosphor blend with soft white-hot highlight bloom above 1.0.
     #[inline(always)]
     pub fn blend_add(&mut self, x: usize, y: usize, rgb: [u8; 3], energy: f32) {
-        if x >= self.w || y >= self.h || energy <= 0.002 {
-            return;
+        if x < self.w && y < self.h {
+            let px = &mut self.rgba.as_chunks_mut::<4>().0[y * self.w + x];
+            blend_px_glow(px, rgb, energy);
         }
-        let e = (energy.clamp(0.0, 4.0) * 256.0) as u32;
-        let i = (y * self.w + x) * 4;
-        let px = &mut self.rgba[i..i + 4];
-        let r = u32::from(px[0]) + ((u32::from(rgb[0]) * e) >> 8);
-        let g = u32::from(px[1]) + ((u32::from(rgb[1]) * e) >> 8);
-        let b = u32::from(px[2]) + ((u32::from(rgb[2]) * e) >> 8);
-        let peak = r.max(g).max(b);
-        let overflow = (peak.saturating_sub(255) * 107) >> 8;
-        px[0] = (r + overflow).min(255) as u8;
-        px[1] = (g + overflow).min(255) as u8;
-        px[2] = (b + overflow).min(255) as u8;
-        px[3] = 255;
     }
 
     /// Razor-sharp anti-aliased line segment (analytical distance to segment, 1px crisp core + optional subtle glow).
@@ -374,63 +405,215 @@ impl PixelFb {
         alpha: f32,
         additive: bool,
     ) {
-        let pad = half_width + glow_radius + 1.5;
-        let x0 = (a.0.min(b.0) - pad).floor().max(0.0) as usize;
-        let x1 = ((a.0.max(b.0) + pad).ceil().max(0.0) as usize).min(self.w);
-        let y0 = (a.1.min(b.1) - pad).floor().max(0.0) as usize;
-        let y1 = ((a.1.max(b.1) + pad).ceil().max(0.0) as usize).min(self.h);
-        if x0 >= x1 || y0 >= y1 {
-            return;
-        }
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let len2 = dx * dx + dy * dy;
-        if len2 < 1e-4 {
-            self.dot_glow(
-                a.0,
-                a.1,
-                rgb,
-                half_width + 0.4,
-                glow_radius,
-                alpha,
-                additive,
-            );
-            return;
-        }
-        if glow_radius <= 0.1 && half_width <= 0.65 {
-            self.line_hairline(a, b, rgb, alpha, additive);
-            return;
-        }
-        if (x1 - x0) * (y1 - y0) > 256 {
-            self.line_aa_banded(
-                a,
-                b,
-                dx,
-                dy,
-                len2,
-                rgb,
-                half_width,
-                glow_radius,
-                alpha,
-                additive,
-            );
-            return;
-        }
-        let inv_len2 = len2.recip();
-        let max_d = half_width + glow_radius + 1.0;
-        let max_d2 = max_d * max_d;
-        for y in y0..y1 {
-            let py = y as f32 + 0.5;
-            for x in x0..x1 {
-                let px = x as f32 + 0.5;
-                let t = (((px - a.0) * dx + (py - a.1) * dy) * inv_len2).clamp(0.0, 1.0);
-                let ex = px - (a.0 + dx * t);
-                let ey = py - (a.1 + dy * t);
-                let d2 = ex * ex + ey * ey;
-                if d2 < max_d2 {
-                    let w = stroke_weight(d2.sqrt(), half_width, glow_radius) * alpha;
-                    self.apply_px(x, y, rgb, w, additive);
+        line_aa_stripe(
+            &mut self.rgba,
+            self.w,
+            self.h,
+            0,
+            a,
+            b,
+            rgb,
+            half_width,
+            glow_radius,
+            alpha,
+            additive,
+        );
+    }
+
+    /// Razor-sharp depth-tested 3D anti-aliased line (incremental Z + half-res L2 zbuf, 3x faster).
+    #[allow(clippy::too_many_arguments)]
+    pub fn line_aa_z(
+        &mut self,
+        a: (f32, f32, f32),
+        b: (f32, f32, f32),
+        rgb: [u8; 3],
+        half_width: f32,
+        alpha: f32,
+        z_bias: f32,
+        back_alpha: f32,
+    ) {
+        line_aa_z_stripe(
+            &mut self.rgba,
+            self.w,
+            0,
+            &self.zbuf,
+            self.zbuf_w,
+            a,
+            b,
+            rgb,
+            half_width,
+            alpha,
+            z_bias,
+            back_alpha,
+        );
+    }
+
+    /// Crisp circular glowing beacon / star / node with sharp core + controlled radial halo.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dot_glow(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        rgb: [u8; 3],
+        core_r: f32,
+        glow_r: f32,
+        alpha: f32,
+        additive: bool,
+    ) {
+        LineStripe::new(&mut self.rgba, self.w, 0)
+            .dot_glow(cx, cy, rgb, core_r, glow_r, alpha, additive);
+    }
+}
+
+#[inline]
+pub(super) fn line_bounds(
+    a: (f32, f32),
+    b: (f32, f32),
+    pad: f32,
+    w: usize,
+    h: usize,
+) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    let x0 = (a.0.min(b.0) - pad).floor() as usize;
+    let x1 = ((a.0.max(b.0) + pad).ceil() as usize).min(w);
+    let y0 = (a.1.min(b.1) - pad).floor() as usize;
+    let y1 = ((a.1.max(b.1) + pad).ceil() as usize).min(h);
+    (x0 < x1 && y0 < y1).then_some((x0..x1, y0..y1))
+}
+
+/// Keep endpoints and the classification box in full-frame coordinates.
+/// Clipping the box to the stripe would change the short-line distance rule.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line_aa_stripe(
+    stripe: &mut [u8],
+    w: usize,
+    h: usize,
+    y_off: usize,
+    a: (f32, f32),
+    b: (f32, f32),
+    rgb: [u8; 3],
+    half_width: f32,
+    glow_radius: f32,
+    alpha: f32,
+    additive: bool,
+) {
+    let Some((xs, ys)) = line_bounds(a, b, half_width + glow_radius + 1.5, w, h) else {
+        return;
+    };
+    let mut image = LineStripe::new(stripe, w, y_off);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-4 {
+        image.dot_glow(
+            a.0,
+            a.1,
+            rgb,
+            half_width + 0.4,
+            glow_radius,
+            alpha,
+            additive,
+        );
+        return;
+    }
+    if glow_radius <= 0.1 && half_width <= 0.65 {
+        image.line_hairline(a, b, rgb, alpha, additive);
+        return;
+    }
+    let area = xs.len() * ys.len();
+    if area > 24 {
+        let band = LineBand::new(a, b, len2, half_width, glow_radius, alpha, area <= 256);
+        image.line_aa_banded(&band, rgb, additive);
+        return;
+    }
+    let inv_len2 = len2.recip();
+    let max_d = half_width + glow_radius + 1.0;
+    let max_d2 = max_d * max_d;
+    for y in ys.start.max(y_off)..ys.end.min(image.y_end) {
+        let py = y as f32 + 0.5;
+        for x in xs.clone() {
+            let px = x as f32 + 0.5;
+            let t = (((px - a.0) * dx + (py - a.1) * dy) * inv_len2).clamp(0.0, 1.0);
+            let ex = px - (a.0 + dx * t);
+            let ey = py - (a.1 + dy * t);
+            let d2 = ex * ex + ey * ey;
+            if d2 < max_d2 {
+                let w = stroke_weight(d2.sqrt(), half_width, glow_radius) * alpha;
+                let gain = (w.clamp(0.0, 1.0) * 256.0) as u32;
+                let px = &mut image.rgba.as_chunks_mut::<4>().0[(y - y_off) * image.w + x];
+                if additive {
+                    simd_fb::blend::<true>(px, rgb, gain);
+                } else {
+                    blend_px_over(px, rgb, gain);
                 }
             }
+        }
+    }
+}
+
+/// The first half-resolution depth row corresponds to full-frame row y_off / 2.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line_aa_z_stripe(
+    stripe: &mut [u8],
+    w: usize,
+    y_off: usize,
+    zbuf: &[f32],
+    zbuf_w: usize,
+    a: (f32, f32, f32),
+    b: (f32, f32, f32),
+    rgb: [u8; 3],
+    half_width: f32,
+    alpha: f32,
+    z_bias: f32,
+    back_alpha: f32,
+) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-4 {
+        return;
+    }
+    let mut image = LineStripe::new(stripe, w, y_off);
+    let inv_len = len2.sqrt().recip();
+    let n = (-dy * inv_len, dx * inv_len);
+    let reach = (half_width + 0.65).ceil().max(1.0) as isize;
+    let a_front = alpha.clamp(0.0, 1.0) * 256.0;
+    let a_back = back_alpha.clamp(0.0, 1.0) * 256.0;
+    if dx.abs() >= dy.abs() {
+        image.line_aa_z_x(
+            zbuf, zbuf_w, a, b, n, reach, rgb, half_width, a_front, a_back, z_bias,
+        );
+    } else {
+        image.line_aa_z_y(
+            zbuf, zbuf_w, a, b, n, reach, rgb, half_width, a_front, a_back, z_bias,
+        );
+    }
+}
+
+// Start at the full-frame clip and replay any skipped increments. Computing
+// the dot product at the stripe edge instead can change the last coverage bit.
+#[inline]
+fn stripe_distance(fx: f32, a: (f32, f32), n: (f32, f32), first: isize, y0: isize) -> f32 {
+    let mut d = (fx - a.0) * n.0 + (first as f32 + 0.5 - a.1) * n.1;
+    for _ in first..y0 {
+        d += n.1;
+    }
+    d
+}
+
+struct LineStripe<'a> {
+    rgba: &'a mut [u8],
+    w: usize,
+    y_off: usize,
+    y_end: usize,
+}
+
+impl<'a> LineStripe<'a> {
+    #[inline]
+    fn new(rgba: &'a mut [u8], w: usize, y_off: usize) -> Self {
+        let y_end = y_off + rgba.len().checked_div(w * 4).unwrap_or(0);
+        Self {
+            rgba,
+            w,
+            y_off,
+            y_end,
         }
     }
 
@@ -447,228 +630,140 @@ impl PixelFb {
         if a_base == 0 {
             return;
         }
-        if (b.0 - a.0).abs() >= (b.1 - a.1).abs() {
-            self.line_hairline_x(a, b, rgb, a_base, additive);
-        } else {
-            self.line_hairline_y(a, b, rgb, a_base, additive);
+        match ((b.0 - a.0).abs() >= (b.1 - a.1).abs(), additive) {
+            (true, true) => self.line_hairline_x::<true>(a, b, rgb, a_base),
+            (true, false) => self.line_hairline_x::<false>(a, b, rgb, a_base),
+            (false, true) => self.line_hairline_y::<true>(a, b, rgb, a_base),
+            (false, false) => self.line_hairline_y::<false>(a, b, rgb, a_base),
         }
     }
 
-    fn line_hairline_x(
+    fn line_hairline_x<const ADD: bool>(
         &mut self,
         a: (f32, f32),
         b: (f32, f32),
         rgb: [u8; 3],
         a_base: u32,
-        add: bool,
     ) {
         let (p0, p1) = if a.0 <= b.0 { (a, b) } else { (b, a) };
         let slope = (p1.1 - p0.1) / (p1.0 - p0.0).max(1e-5);
         let xs = p0.0.floor().max(0.0) as usize;
         let xe = (p1.0.ceil().max(0.0) as usize).min(self.w.saturating_sub(1));
+        let pixels = self.rgba.as_chunks_mut::<4>().0;
         for x in xs..=xe {
             let y = p0.1 + (x as f32 + 0.5 - p0.0) * slope - 0.5;
             let yi = y.floor() as isize;
             let frac = ((y - yi as f32) * 256.0) as u32;
-            if let Ok(uy) = usize::try_from(yi) {
-                self.apply_px_u8(x, uy, rgb, ((256 - frac) * a_base) >> 8, add);
+            if (self.y_off..self.y_end).contains(&(yi as usize)) {
+                let i = (yi as usize - self.y_off) * self.w + x;
+                simd_fb::blend::<ADD>(&mut pixels[i], rgb, ((256 - frac) * a_base) >> 8);
             }
-            if let Ok(uy1) = usize::try_from(yi + 1) {
-                self.apply_px_u8(x, uy1, rgb, (frac * a_base) >> 8, add);
+            if (self.y_off..self.y_end).contains(&((yi + 1) as usize)) {
+                let i = ((yi + 1) as usize - self.y_off) * self.w + x;
+                simd_fb::blend::<ADD>(&mut pixels[i], rgb, (frac * a_base) >> 8);
             }
         }
     }
 
-    fn line_hairline_y(
+    fn line_hairline_y<const ADD: bool>(
         &mut self,
         a: (f32, f32),
         b: (f32, f32),
         rgb: [u8; 3],
         a_base: u32,
-        add: bool,
     ) {
         let (p0, p1) = if a.1 <= b.1 { (a, b) } else { (b, a) };
         let slope = (p1.0 - p0.0) / (p1.1 - p0.1).max(1e-5);
-        let ys = p0.1.floor().max(0.0) as usize;
-        let ye = (p1.1.ceil().max(0.0) as usize).min(self.h.saturating_sub(1));
-        for y in ys..=ye {
+        let ys = (p0.1.floor().max(0.0) as usize).max(self.y_off);
+        let ye = (p1.1.ceil() as usize).saturating_add(1).min(self.y_end);
+        for y in ys..ye {
             let x = p0.0 + (y as f32 + 0.5 - p0.1) * slope - 0.5;
             let xi = x.floor() as isize;
             let frac = ((x - xi as f32) * 256.0) as u32;
-            if let Ok(ux) = usize::try_from(xi) {
-                self.apply_px_u8(ux, y, rgb, ((256 - frac) * a_base) >> 8, add);
+            let start = (y - self.y_off) * self.w;
+            let row = &mut self.rgba.as_chunks_mut::<4>().0[start..start + self.w];
+            if let Some(px) = row.get_mut(xi as usize) {
+                simd_fb::blend::<ADD>(px, rgb, ((256 - frac) * a_base) >> 8);
             }
-            if let Ok(ux1) = usize::try_from(xi + 1) {
-                self.apply_px_u8(ux1, y, rgb, (frac * a_base) >> 8, add);
+            if let Some(px) = row.get_mut((xi + 1) as usize) {
+                simd_fb::blend::<ADD>(px, rgb, (frac * a_base) >> 8);
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn line_aa_banded(
-        &mut self,
-        a: (f32, f32),
-        b: (f32, f32),
-        dx: f32,
-        dy: f32,
-        len2: f32,
-        rgb: [u8; 3],
-        half_width: f32,
-        glow_radius: f32,
-        alpha: f32,
-        additive: bool,
-    ) {
-        let inv_len = len2.sqrt().recip();
-        let n = (-dy * inv_len, dx * inv_len);
-        let reach = (half_width + glow_radius + 1.0).ceil() as isize;
-        let inv_len2 = len2.recip();
-        if dx.abs() >= dy.abs() {
-            self.line_aa_x(
-                a,
-                b,
-                (dx, dy),
-                n,
-                inv_len2,
-                reach,
-                rgb,
-                half_width,
-                glow_radius,
-                alpha,
-                additive,
-            );
-        } else {
-            self.line_aa_y(
-                a,
-                b,
-                (dx, dy),
-                n,
-                inv_len2,
-                reach,
-                rgb,
-                half_width,
-                glow_radius,
-                alpha,
-                additive,
-            );
+    fn line_aa_banded(&mut self, band: &LineBand, rgb: [u8; 3], additive: bool) {
+        match (band.dxy.0.abs() >= band.dxy.1.abs(), additive) {
+            (true, true) => self.line_aa_x::<true>(band, rgb),
+            (true, false) => self.line_aa_x::<false>(band, rgb),
+            (false, true) => self.line_aa_y::<true>(band, rgb),
+            (false, false) => self.line_aa_y::<false>(band, rgb),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn line_aa_x(
-        &mut self,
-        a: (f32, f32),
-        b: (f32, f32),
-        dxy: (f32, f32),
-        n: (f32, f32),
-        inv_len2: f32,
-        reach: isize,
-        rgb: [u8; 3],
-        hw: f32,
-        gr: f32,
-        alpha: f32,
-        additive: bool,
-    ) {
+    fn line_aa_x<const ADD: bool>(&mut self, band: &LineBand, rgb: [u8; 3]) {
+        let (a, b, n) = (band.a, band.b, band.n);
         let (p0, p1) = if a.0 <= b.0 { (a, b) } else { (b, a) };
         let slope = (p1.1 - p0.1) / (p1.0 - p0.0).max(1e-5);
-        let pad = reach as f32;
-        let xs = (p0.0 - pad).floor().max(0.0) as isize;
-        let xe = ((p1.0 + pad).ceil() as isize).min(self.w as isize - 1);
-        let max_d = hw + gr.max(0.9);
-        let inv_gr = if gr > 0.1 { gr.recip() } else { 0.0 };
-        let a_scale = alpha.clamp(0.0, 1.0) * 256.0;
-        for xi in xs..=xe {
-            let fx = xi as f32 + 0.5;
+        let xs = (p0.0 - band.pad).floor().max(0.0) as isize;
+        let xe = ((p1.0 + band.pad).ceil() as isize).min(self.w as isize - 1);
+        let pixels = self.rgba.as_chunks_mut::<4>().0;
+        for x in xs..=xe {
+            let fx = x as f32 + 0.5;
             let interior = fx >= p0.0 && fx <= p1.0;
-            let yc = (p0.1 + (fx - p0.0) * slope).floor() as isize;
-            for yi in (yc - reach).max(0)..=(yc + reach).min(self.h as isize - 1) {
-                let fy = yi as f32 + 0.5;
-                let d = if interior {
-                    ((fx - a.0) * n.0 + (fy - a.1) * n.1).abs()
-                } else {
-                    seg_dist((fx, fy), a, dxy, n, inv_len2)
-                };
-                if d < max_d {
-                    let w = (stroke_weight_fast(d, hw, inv_gr) * a_scale) as u32;
-                    self.apply_px_u8(xi as usize, yi as usize, rgb, w, additive);
-                }
+            let center = if band.short { fx.clamp(p0.0, p1.0) } else { fx };
+            let yc = (p0.1 + (center - p0.0) * slope).floor() as isize;
+            let first = (yc - band.reach).max(0);
+            let y0 = first.max(self.y_off as isize);
+            let y1 = (yc + band.reach).min(self.y_end as isize - 1);
+            if y0 > y1 {
+                continue;
+            }
+            let mut d = stripe_distance(fx, a, n, first, y0);
+            let start = (y0 as usize - self.y_off) * self.w + x as usize;
+            let end = (y1 as usize + 1 - self.y_off) * self.w;
+            let column = &mut pixels[start..end];
+            for (y, px) in (y0..=y1).zip(column.iter_mut().step_by(self.w)) {
+                let fy = y as f32 + 0.5;
+                let w = band.weight((fx, fy), interior, d.abs());
+                simd_fb::blend::<ADD>(px, rgb, w);
+                d += n.1;
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn line_aa_y(
-        &mut self,
-        a: (f32, f32),
-        b: (f32, f32),
-        dxy: (f32, f32),
-        n: (f32, f32),
-        inv_len2: f32,
-        reach: isize,
-        rgb: [u8; 3],
-        hw: f32,
-        gr: f32,
-        alpha: f32,
-        additive: bool,
-    ) {
+    fn line_aa_y<const ADD: bool>(&mut self, band: &LineBand, rgb: [u8; 3]) {
+        let (a, b, n) = (band.a, band.b, band.n);
         let (p0, p1) = if a.1 <= b.1 { (a, b) } else { (b, a) };
         let slope = (p1.0 - p0.0) / (p1.1 - p0.1).max(1e-5);
-        let pad = reach as f32;
-        let ys = (p0.1 - pad).floor().max(0.0) as isize;
-        let ye = ((p1.1 + pad).ceil() as isize).min(self.h as isize - 1);
-        let max_d = hw + gr.max(0.9);
-        let inv_gr = if gr > 0.1 { gr.recip() } else { 0.0 };
-        let a_scale = alpha.clamp(0.0, 1.0) * 256.0;
-        for yi in ys..=ye {
-            let fy = yi as f32 + 0.5;
+        let ys = ((p0.1 - band.pad).floor() as isize).max(self.y_off as isize);
+        let ye = ((p1.1 + band.pad).ceil() as isize).min(self.y_end as isize - 1);
+        let pixels = self.rgba.as_chunks_mut::<4>().0;
+        for y in ys..=ye {
+            let fy = y as f32 + 0.5;
             let interior = fy >= p0.1 && fy <= p1.1;
-            let xc = (p0.0 + (fy - p0.1) * slope).floor() as isize;
-            for xi in (xc - reach).max(0)..=(xc + reach).min(self.w as isize - 1) {
-                let fx = xi as f32 + 0.5;
-                let d = if interior {
-                    ((fx - a.0) * n.0 + (fy - a.1) * n.1).abs()
-                } else {
-                    seg_dist((fx, fy), a, dxy, n, inv_len2)
-                };
-                if d < max_d {
-                    let w = (stroke_weight_fast(d, hw, inv_gr) * a_scale) as u32;
-                    self.apply_px_u8(xi as usize, yi as usize, rgb, w, additive);
-                }
+            let center = if band.short { fy.clamp(p0.1, p1.1) } else { fy };
+            let xc = (p0.0 + (center - p0.1) * slope).floor() as isize;
+            let x0 = (xc - band.reach).max(0);
+            let x1 = (xc + band.reach).min(self.w as isize - 1);
+            if x0 > x1 {
+                continue;
             }
-        }
-    }
-
-    /// Razor-sharp depth-tested 3D anti-aliased line (incremental Z + half-res L2 zbuf, 3x faster).
-    #[allow(clippy::too_many_arguments)]
-    pub fn line_aa_z(
-        &mut self,
-        a: (f32, f32, f32),
-        b: (f32, f32, f32),
-        rgb: [u8; 3],
-        half_width: f32,
-        alpha: f32,
-        z_bias: f32,
-        back_alpha: f32,
-    ) {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let len2 = dx * dx + dy * dy;
-        if len2 < 1e-4 {
-            return;
-        }
-        let inv_len = len2.sqrt().recip();
-        let n = (-dy * inv_len, dx * inv_len);
-        let reach = (half_width + 0.65).ceil().max(1.0) as isize;
-        let a_front = alpha.clamp(0.0, 1.0) * 256.0;
-        let a_back = back_alpha.clamp(0.0, 1.0) * 256.0;
-        if dx.abs() >= dy.abs() {
-            self.line_aa_z_x(a, b, n, reach, rgb, half_width, a_front, a_back, z_bias);
-        } else {
-            self.line_aa_z_y(a, b, n, reach, rgb, half_width, a_front, a_back, z_bias);
+            let mut d = (x0 as f32 + 0.5 - a.0) * n.0 + (fy - a.1) * n.1;
+            let row = (y as usize - self.y_off) * self.w;
+            for (x, px) in (x0..=x1).zip(&mut pixels[row + x0 as usize..=row + x1 as usize]) {
+                let fx = x as f32 + 0.5;
+                let w = band.weight((fx, fy), interior, d.abs());
+                simd_fb::blend::<ADD>(px, rgb, w);
+                d += n.0;
+            }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn line_aa_z_x(
         &mut self,
+        zbuf: &[f32],
+        zbuf_w: usize,
         a: (f32, f32, f32),
         b: (f32, f32, f32),
         n: (f32, f32),
@@ -686,30 +781,31 @@ impl PixelFb {
         let xs = (p0.0 - 1.0).floor().max(0.0) as isize;
         let xe = ((p1.0 + 1.0).ceil() as isize).min(self.w as isize - 1);
         let max_d = hw + 0.645;
-        let lim_h = self.h as isize - 1;
+        let lim_h = self.y_end as isize - 1;
         for xi in xs..=xe {
             let fx = xi as f32 + 0.5;
             let dt = (fx - p0.0).clamp(0.0, p1.0 - p0.0);
             let z = p0.2 + dt * dz_dx + z_bias;
             let yc = (p0.1 + (fx - p0.0) * slope).floor() as isize;
-            let y0 = (yc - reach).max(0);
+            let first = (yc - reach).max(0);
+            let y0 = first.max(self.y_off as isize);
             let y1 = (yc + reach).min(lim_h);
-            let mut d = (fx - a.0) * n.0 + (y0 as f32 + 0.5 - a.1) * n.1;
-            let ux = xi as usize;
-            for yi in y0..=y1 {
+            if y0 > y1 {
+                continue;
+            }
+            let mut d = stripe_distance(fx, (a.0, a.1), n, first, y0);
+            let (x, y) = (xi as usize, y0 as usize);
+            let start = (y - self.y_off) * self.w + x;
+            let end = (y1 as usize + 1 - self.y_off) * self.w;
+            let pixels = &mut self.rgba.as_chunks_mut::<4>().0[start..end];
+            let depth = &zbuf[((y >> 1) - (self.y_off >> 1)) * zbuf_w + (x >> 1)..];
+            for (i, px) in pixels.iter_mut().step_by(self.w).enumerate() {
                 let ad = d.abs();
                 if ad < max_d {
                     let cov = (hw + 0.65 - ad).min(1.0);
-                    let uy = yi as usize;
-                    let gain = if z >= self.z_at(ux, uy) {
-                        a_front
-                    } else {
-                        a_back
-                    };
-                    let a_u8 = (cov * gain) as u32;
-                    if a_u8 > 0 {
-                        self.blend_over_u8(ux, uy, rgb, a_u8);
-                    }
+                    let z_row = ((i + (y & 1)) >> 1) * zbuf_w;
+                    let gain = if z >= depth[z_row] { a_front } else { a_back };
+                    simd_fb::blend::<false>(px, rgb, (cov * gain) as u32);
                 }
                 d += n.1;
             }
@@ -719,6 +815,8 @@ impl PixelFb {
     #[allow(clippy::too_many_arguments)]
     fn line_aa_z_y(
         &mut self,
+        zbuf: &[f32],
+        zbuf_w: usize,
         a: (f32, f32, f32),
         b: (f32, f32, f32),
         n: (f32, f32),
@@ -733,8 +831,8 @@ impl PixelFb {
         let inv_dy = (p1.1 - p0.1).max(1e-5).recip();
         let slope = (p1.0 - p0.0) * inv_dy;
         let dz_dy = (p1.2 - p0.2) * inv_dy;
-        let ys = (p0.1 - 1.0).floor().max(0.0) as isize;
-        let ye = ((p1.1 + 1.0).ceil() as isize).min(self.h as isize - 1);
+        let ys = ((p0.1 - 1.0).floor() as isize).max(self.y_off as isize);
+        let ye = ((p1.1 + 1.0).ceil() as isize).min(self.y_end as isize - 1);
         let max_d = hw + 0.645;
         let lim_w = self.w as isize - 1;
         for yi in ys..=ye {
@@ -745,30 +843,31 @@ impl PixelFb {
             let x0 = (xc - reach).max(0);
             let x1 = (xc + reach).min(lim_w);
             let mut d = (x0 as f32 + 0.5 - a.0) * n.0 + (fy - a.1) * n.1;
-            let uy = yi as usize;
-            for xi in x0..=x1 {
+            if x0 > x1 {
+                continue;
+            }
+            let (x, y) = (x0 as usize, yi as usize);
+            let offset = (y - self.y_off) * self.w;
+            let row = &mut self.rgba.as_chunks_mut::<4>().0[offset + x..=offset + x1 as usize];
+            let depth = &zbuf[((y >> 1) - (self.y_off >> 1)) * zbuf_w..];
+            for (i, px) in row.iter_mut().enumerate() {
                 let ad = d.abs();
                 if ad < max_d {
                     let cov = (hw + 0.65 - ad).min(1.0);
-                    let ux = xi as usize;
-                    let gain = if z >= self.z_at(ux, uy) {
+                    let gain = if z >= depth[(x + i) >> 1] {
                         a_front
                     } else {
                         a_back
                     };
-                    let a_u8 = (cov * gain) as u32;
-                    if a_u8 > 0 {
-                        self.blend_over_u8(ux, uy, rgb, a_u8);
-                    }
+                    simd_fb::blend::<false>(px, rgb, (cov * gain) as u32);
                 }
                 d += n.0;
             }
         }
     }
 
-    /// Crisp circular glowing beacon / star / node with sharp core + controlled radial halo.
     #[allow(clippy::too_many_arguments)]
-    pub fn dot_glow(
+    fn dot_glow(
         &mut self,
         cx: f32,
         cy: f32,
@@ -778,31 +877,62 @@ impl PixelFb {
         alpha: f32,
         additive: bool,
     ) {
-        let total = core_r + glow_r + 1.0;
-        let x0 = (cx - total).floor().max(0.0) as usize;
-        let x1 = ((cx + total).ceil().max(0.0) as usize).min(self.w);
-        let y0 = (cy - total).floor().max(0.0) as usize;
-        let y1 = ((cy + total).ceil().max(0.0) as usize).min(self.h);
-        if x0 >= x1 || y0 >= y1 {
-            return;
-        }
-        let total2 = total * total;
-        let inv_gr = if glow_r > 0.1 { glow_r.recip() } else { 0.0 };
-        let a_scale = alpha.clamp(0.0, 1.0) * 256.0;
-        for y in y0..y1 {
-            let dy = y as f32 + 0.5 - cy;
-            let dy2 = dy * dy;
-            for x in x0..x1 {
-                let dx = x as f32 + 0.5 - cx;
-                let d2 = dx * dx + dy2;
-                if d2 < total2 {
-                    let w = (stroke_weight_fast(d2.sqrt(), core_r, inv_gr) * a_scale) as u32;
-                    self.apply_px_u8(x, y, rgb, w, additive);
-                }
-            }
+        if additive {
+            self.draw_dot::<true>(cx, cy, rgb, core_r, glow_r, alpha);
+        } else {
+            self.draw_dot::<false>(cx, cy, rgb, core_r, glow_r, alpha);
         }
     }
 
+    fn draw_dot<const ADD: bool>(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        rgb: [u8; 3],
+        core_r: f32,
+        glow_r: f32,
+        alpha: f32,
+    ) {
+        let scale = alpha.clamp(0.0, 1.0) * 256.0;
+        if scale < 1.0 {
+            return;
+        }
+        let inv_gr = if glow_r > 0.1 { glow_r.recip() } else { 0.0 };
+        let r_eff = glow_extent(core_r, inv_gr, scale);
+        if r_eff <= 0.0 {
+            return;
+        }
+        let r_eff2 = r_eff * r_eff;
+        let y0 = ((cy - r_eff).floor() as usize).max(self.y_off);
+        let y1 = ((cy + r_eff).ceil() as usize).min(self.y_end);
+        let stride = self.w * 4;
+        for y in y0..y1 {
+            let dy = y as f32 + 0.5 - cy;
+            let dy2 = dy * dy;
+            let Some((lx, rx)) = glow_chord(cx, dy2, r_eff2, self.w) else {
+                continue;
+            };
+            let offset = (y - self.y_off) * stride;
+            let row = &mut self.rgba[offset + lx * 4..offset + rx * 4];
+            if core_r <= 0.0 && glow_r > 2.0 {
+                if core_r == 0.0 {
+                    simd_fb::dot_glow_halo_row(row, lx, cx, dy2, inv_gr, scale, rgb, ADD);
+                } else {
+                    simd_fb::offset_halo_row::<ADD>(row, lx, cx, dy2, core_r, inv_gr, scale, rgb);
+                }
+                continue;
+            }
+            for (i, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let dx = (lx + i) as f32 + 0.5 - cx;
+                let d = (dx * dx + dy2).sqrt();
+                let w = (stroke_weight_fast(d, core_r, inv_gr) * scale) as u32;
+                simd_fb::blend::<ADD>(px, rgb, w);
+            }
+        }
+    }
+}
+
+impl PixelFb {
     /// Razor-sharp SDF anti-aliased ring (exact horizontal arc-span scan: 60x fewer pixels than bbox!).
     #[allow(clippy::too_many_arguments)]
     pub fn ring_aa(
@@ -815,6 +945,24 @@ impl PixelFb {
         glow_r: f32,
         alpha: f32,
         additive: bool,
+    ) {
+        if additive {
+            self.draw_ring::<true>(cx, cy, radius, rgb, half_width, glow_r, alpha);
+        } else {
+            self.draw_ring::<false>(cx, cy, radius, rgb, half_width, glow_r, alpha);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_ring<const ADD: bool>(
+        &mut self,
+        cx: f32,
+        cy: f32,
+        radius: f32,
+        rgb: [u8; 3],
+        half_width: f32,
+        glow_r: f32,
+        alpha: f32,
     ) {
         if radius <= 0.5 {
             return;
@@ -843,7 +991,7 @@ impl PixelFb {
                 let ix = (r_in2 - dy2).sqrt();
                 let lx1 = ((cx - ix).ceil().max(0.0) as usize).min(self.w);
                 let rx0 = (cx + ix).floor().max(0.0) as usize;
-                self.ring_span(
+                self.ring_span::<ADD>(
                     y,
                     lx0..lx1,
                     cx,
@@ -853,9 +1001,8 @@ impl PixelFb {
                     half_width,
                     inv_gr,
                     a_scale,
-                    additive,
                 );
-                self.ring_span(
+                self.ring_span::<ADD>(
                     y,
                     rx0..rx1,
                     cx,
@@ -865,10 +1012,9 @@ impl PixelFb {
                     half_width,
                     inv_gr,
                     a_scale,
-                    additive,
                 );
             } else {
-                self.ring_span(
+                self.ring_span::<ADD>(
                     y,
                     lx0..rx1,
                     cx,
@@ -878,14 +1024,13 @@ impl PixelFb {
                     half_width,
                     inv_gr,
                     a_scale,
-                    additive,
                 );
             }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn ring_span(
+    fn ring_span<const ADD: bool>(
         &mut self,
         y: usize,
         xs: std::ops::Range<usize>,
@@ -896,18 +1041,20 @@ impl PixelFb {
         hw: f32,
         inv_gr: f32,
         a_scale: f32,
-        additive: bool,
     ) {
-        for x in xs {
+        if xs.is_empty() {
+            return;
+        }
+        let row = &mut self.rgba.as_chunks_mut::<4>().0[y * self.w + xs.start..y * self.w + xs.end];
+        for (px, x) in row.iter_mut().zip(xs) {
             let dx = x as f32 + 0.5 - cx;
             let dist = ((dx * dx + dy2).sqrt() - radius).abs();
             let w = (stroke_weight_fast(dist, hw, inv_gr) * a_scale) as u32;
-            self.apply_px_u8(x, y, rgb, w, additive);
+            simd_fb::blend::<ADD>(px, rgb, w);
         }
     }
 
     /// Crisp Bayer-dithered cyber-pixel matrix fill under a chart segment down to `baseline_y`.
-    /// Tiled row-major traversal keeps all 2x2 writes L1-resident (zero TLB thrashing).
     pub fn area_fill_grad(
         &mut self,
         a: (f32, f32),
@@ -916,96 +1063,80 @@ impl PixelFb {
         rgb: [u8; 3],
         top_alpha: f32,
     ) {
-        let (p0, p1) = if a.0 <= b.0 { (a, b) } else { (b, a) };
-        let span = p1.0 - p0.0;
-        if span < 0.01 || self.w == 0 || self.h == 0 {
+        self.area_fill_polyline_grad(&[a, b], baseline_y, rgb, top_alpha);
+    }
+
+    /// Fill the area between a monotonic-X polyline and the baseline.
+    /// Keep 2x2 cells aligned to the full frame, including across stripe boundaries.
+    pub fn area_fill_polyline_grad(
+        &mut self,
+        pts: &[(f32, f32)],
+        baseline_y: f32,
+        rgb: [u8; 3],
+        top_alpha: f32,
+    ) {
+        if self.is_empty() {
             return;
         }
-        // Align strictly to global 2px columns (`[x0, x1)`) so adjacent segments never double-blend.
-        let x0 = (p0.0.ceil().max(0.0) as usize + 1) & !1;
-        let x1 = (p1.0.ceil().max(0.0) as usize).min(self.w);
-        if x0 >= x1 {
-            return;
+        thread_local! {
+            static COLUMNS: std::cell::RefCell<Vec<FillColumn>> = const { std::cell::RefCell::new(Vec::new()) };
         }
-        let max_y = self.h.saturating_sub(1) as f32;
+        COLUMNS.with_borrow_mut(|cols| {
+            let (y_min, y_max) = self.fill_columns(pts, baseline_y, cols);
+            if y_min > y_max {
+                return;
+            }
+            let fill_a = (top_alpha * 1.15).clamp(0.18, 0.52) * 256.0;
+            let stride = self.w * 4;
+            let rows = &mut self.rgba[y_min * stride..(y_max + 2).min(self.h) * stride];
+            let paint = |rel_y, stripe: &mut [u8]| {
+                for (i, pair) in stripe.chunks_mut(2 * stride).enumerate() {
+                    area_fill_row_stripe(pair, stride, y_min + rel_y + 2 * i, cols, rgb, fill_a);
+                }
+            };
+            if y_max - y_min >= 32 && cols.len() >= 32 {
+                pool::par_rows_mut(rows, stride, 2, 24, paint);
+            } else {
+                paint(0, rows);
+            }
+        });
+    }
+
+    fn fill_columns(
+        &self,
+        pts: &[(f32, f32)],
+        baseline_y: f32,
+        cols: &mut Vec<FillColumn>,
+    ) -> (usize, usize) {
+        let max_y = (self.h - 1) as f32;
         let base = baseline_y.clamp(0.0, max_y);
-        let inv_span = span.recip();
-        let fill_a = (top_alpha * 1.15).clamp(0.18, 0.52) * 256.0;
-        let mut tx = x0;
-        while tx < x1 {
-            let tx_end = (tx + 128).min(x1);
-            self.area_fill_tile(tx, tx_end, p0, p1, inv_span, base, max_y, rgb, fill_a);
-            tx = tx_end;
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn area_fill_tile(
-        &mut self,
-        x0: usize,
-        x1: usize,
-        p0: (f32, f32),
-        p1: (f32, f32),
-        inv_span: f32,
-        base: f32,
-        max_y: f32,
-        rgb: [u8; 3],
-        fill_a: f32,
-    ) {
-        let mut cols = [(0.0f32, 0.0f32, 0usize, 0usize); 64];
-        let mut n = 0usize;
-        let mut y_min = self.h;
-        let mut y_max = 0usize;
-        for x in (x0..x1).step_by(2) {
-            let t = ((x as f32 - p0.0) * inv_span).clamp(0.0, 1.0);
-            let cy = (p0.1 + (p1.1 - p0.1) * t).clamp(0.0, max_y);
-            let lo = (cy.min(base).ceil() as usize) & !1;
-            let hi = cy.max(base).floor().min(max_y) as usize;
-            let inv_h = (base - cy).abs().max(1.0).recip();
-            cols[n] = (cy, inv_h, lo, hi);
-            y_min = y_min.min(lo);
-            y_max = y_max.max(hi);
-            n += 1;
-        }
-        if n == 0 || y_min > y_max {
-            return;
-        }
-        for y in (y_min..=y_max).step_by(2) {
-            self.area_fill_row(y, x0, &cols[..n], rgb, fill_a);
-        }
-    }
-
-    fn area_fill_row(
-        &mut self,
-        y: usize,
-        x0: usize,
-        cols: &[(f32, f32, usize, usize)],
-        rgb: [u8; 3],
-        fill_a: f32,
-    ) {
-        let stride = self.w * 4;
-        let by = y >> 1;
-        let yf = y as f32;
-        let has_r1 = y + 1 < self.h;
-        let (r0_off, r1_off) = (y * stride, (y + 1) * stride);
-        let (sr, sg, sb) = (u32::from(rgb[0]), u32::from(rgb[1]), u32::from(rgb[2]));
-        for (k, &(cy, inv_h, lo, hi)) in cols.iter().enumerate() {
-            if y < lo || y > hi {
+        let (mut y_min, mut y_max) = (self.h, 0);
+        cols.clear();
+        for &[a, b] in pts.array_windows::<2>() {
+            let (p0, p1) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+            let span = p1.0 - p0.0;
+            if span < 0.01 {
                 continue;
             }
-            let x = x0 + (k << 1);
-            let frac = 1.0 - ((yf - cy).abs() * inv_h).clamp(0.0, 1.0);
-            let bx = x >> 1;
-            if frac * frac * 0.92 > bayer4(bx, by) || ((bx + by) & 3 == 0 && frac > 0.25) {
-                let a = ((fill_a * (0.45 + 0.55 * frac)) as u32).min(256);
-                if a > 0 {
-                    blend_span2(&mut self.rgba[r0_off..], x, self.w, sr, sg, sb, a);
-                    if has_r1 {
-                        blend_span2(&mut self.rgba[r1_off..], x, self.w, sr, sg, sb, a);
-                    }
-                }
+            let x0 = (p0.0.ceil() as usize).min(self.w).next_multiple_of(2);
+            let x1 = (p1.0.ceil() as usize).min(self.w);
+            let inv_span = span.recip();
+            for x in (x0..x1).step_by(2) {
+                let t = ((x as f32 - p0.0) * inv_span).clamp(0.0, 1.0);
+                let cy = (p0.1 + (p1.1 - p0.1) * t).clamp(0.0, max_y);
+                let col = FillColumn {
+                    x,
+                    cy,
+                    inv_h: (base - cy).abs().max(1.0).recip(),
+                    lo: (cy.min(base).ceil() as usize) & !1,
+                    hi: cy.max(base).floor().min(max_y) as usize,
+                };
+                y_min = y_min.min(col.lo);
+                y_max = y_max.max(col.hi);
+                cols.push(col);
             }
         }
+        (y_min, y_max)
     }
 
     /// Surgical 1-pixel horizontal hairline grid (solid or crisp dashed).
@@ -1038,7 +1169,7 @@ impl PixelFb {
         }
     }
 
-    /// Crisp phosphor pixel-matrix scanline finish (4-pixel quad-skip on unchanged panel bg).
+    /// Crisp phosphor pixel-matrix scanline finish (preserves untouched panel pixels).
     pub fn apply_micro_scanlines(&mut self, strong: bool, bg: [u8; 3]) {
         let (step, mul) = if strong {
             (2usize, 204u16)
@@ -1049,30 +1180,7 @@ impl PixelFb {
         let stride = self.w * 4;
         for y in (1..self.h).step_by(step) {
             let row = y * stride;
-            let (quads, rem) = self.rgba[row..row + stride].as_chunks_mut::<16>();
-            for q in quads {
-                let p0 = u32::from_ne_bytes([q[0], q[1], q[2], q[3]]);
-                let p1 = u32::from_ne_bytes([q[4], q[5], q[6], q[7]]);
-                let p2 = u32::from_ne_bytes([q[8], q[9], q[10], q[11]]);
-                let p3 = u32::from_ne_bytes([q[12], q[13], q[14], q[15]]);
-                if ((p0 ^ bg_u32) | (p1 ^ bg_u32) | (p2 ^ bg_u32) | (p3 ^ bg_u32)) == 0 {
-                    continue;
-                }
-                for px in q.as_chunks_mut::<4>().0 {
-                    if u32::from_ne_bytes(*px) != bg_u32 {
-                        px[0] = ((u16::from(px[0]) * mul) >> 8) as u8;
-                        px[1] = ((u16::from(px[1]) * mul) >> 8) as u8;
-                        px[2] = ((u16::from(px[2]) * mul) >> 8) as u8;
-                    }
-                }
-            }
-            for px in rem.as_chunks_mut::<4>().0 {
-                if u32::from_ne_bytes(*px) != bg_u32 {
-                    px[0] = ((u16::from(px[0]) * mul) >> 8) as u8;
-                    px[1] = ((u16::from(px[1]) * mul) >> 8) as u8;
-                    px[2] = ((u16::from(px[2]) * mul) >> 8) as u8;
-                }
-            }
+            simd_fb::apply_micro_scanlines_row(&mut self.rgba[row..row + stride], bg_u32, mul);
         }
     }
 
@@ -1082,28 +1190,8 @@ impl PixelFb {
         if x >= self.w || y >= self.h || a == 0 {
             return;
         }
-        let a = a.min(256);
-        let (tr, tg, tb) = if a > 225 {
-            let hot = ((a - 225) * 313) >> 7;
-            let h = hot.min(97);
-            (
-                u32::from(rgb[0]) + (((255 - u32::from(rgb[0])) * h) >> 8),
-                u32::from(rgb[1]) + (((255 - u32::from(rgb[1])) * h) >> 8),
-                u32::from(rgb[2]) + (((255 - u32::from(rgb[2])) * h) >> 8),
-            )
-        } else {
-            (u32::from(rgb[0]), u32::from(rgb[1]), u32::from(rgb[2]))
-        };
-        let inv = 256 - a;
-        let i = (y * self.w + x) * 4;
-        let px = &mut self.rgba[i..i + 4];
-        let nr = ((u32::from(px[0]) * inv + tr * a) >> 8) as u8;
-        let ng = ((u32::from(px[1]) * inv + tg * a) >> 8) as u8;
-        let nb = ((u32::from(px[2]) * inv + tb * a) >> 8) as u8;
-        px[0] = px[0].max(nr);
-        px[1] = px[1].max(ng);
-        px[2] = px[2].max(nb);
-        px[3] = 255;
+        let px = &mut self.rgba.as_chunks_mut::<4>().0[y * self.w + x];
+        simd_fb::blend::<true>(px, rgb, a.min(256));
     }
 
     /// Seamless luminous laser blend: white-hot core at peak coverage without beading at polyline joints.
@@ -1115,6 +1203,7 @@ impl PixelFb {
         }
     }
 
+    #[cfg(test)]
     #[inline(always)]
     fn apply_px_u8(&mut self, x: usize, y: usize, rgb: [u8; 3], a: u32, additive: bool) {
         if a == 0 {
@@ -1127,6 +1216,7 @@ impl PixelFb {
         }
     }
 
+    #[cfg(test)]
     #[inline(always)]
     fn apply_px(&mut self, x: usize, y: usize, rgb: [u8; 3], w: f32, additive: bool) {
         let a = (w.clamp(0.0, 1.0) * 256.0) as u32;
@@ -1147,20 +1237,9 @@ impl PixelFb {
         if lo >= hi {
             return;
         }
-        let inv = 256 - a.min(256);
-        let (sr, sg, sb) = (
-            u32::from(rgb[0]) * a,
-            u32::from(rgb[1]) * a,
-            u32::from(rgb[2]) * a,
-        );
         let row = (y * self.w + lo) * 4;
         let len = (hi - lo) * 4;
-        for px in self.rgba[row..row + len].as_chunks_mut::<4>().0 {
-            px[0] = ((u32::from(px[0]) * inv + sr) >> 8) as u8;
-            px[1] = ((u32::from(px[1]) * inv + sg) >> 8) as u8;
-            px[2] = ((u32::from(px[2]) * inv + sb) >> 8) as u8;
-            px[3] = 255;
-        }
+        simd_fb::blend_span_over(&mut self.rgba[row..row + len], rgb, a);
     }
 
     /// Fast fixed-point rectangle alpha-over fill.
@@ -1310,15 +1389,153 @@ fn collect_poly_intersections(rings: &[&[(f32, f32)]], py: f32, xs: &mut Vec<f32
     }
 }
 
-#[inline(always)]
-fn seg_dist(p: (f32, f32), a: (f32, f32), dxy: (f32, f32), n: (f32, f32), inv_len2: f32) -> f32 {
-    let t = ((p.0 - a.0) * dxy.0 + (p.1 - a.1) * dxy.1) * inv_len2;
-    if (0.0..=1.0).contains(&t) {
-        ((p.0 - a.0) * n.0 + (p.1 - a.1) * n.1).abs()
+struct LineBand {
+    a: (f32, f32),
+    b: (f32, f32),
+    dxy: (f32, f32),
+    n: (f32, f32),
+    inv_len2: f32,
+    reach: isize,
+    pad: f32,
+    hw: f32,
+    inv_gr: f32,
+    scale: f32,
+    short: bool,
+    error: f32,
+    cutoff: f32,
+}
+
+impl LineBand {
+    fn new(
+        a: (f32, f32),
+        b: (f32, f32),
+        len2: f32,
+        hw: f32,
+        gr: f32,
+        alpha: f32,
+        short: bool,
+    ) -> Self {
+        let dxy = (b.0 - a.0, b.1 - a.1);
+        let len = len2.sqrt();
+        let inv_len = len.recip();
+        let n = (-dxy.1 * inv_len, dxy.0 * inv_len);
+        let inv_gr = if gr > 0.1 { gr.recip() } else { 0.0 };
+        let scale = if short {
+            alpha * 256.0
+        } else {
+            alpha.clamp(0.0, 1.0) * 256.0
+        };
+        let cutoff = if short {
+            glow_extent(hw, inv_gr, scale)
+        } else {
+            hw + gr.max(0.9)
+        };
+        let pad = (hw + gr + 1.0).ceil();
+        // A perpendicular distance of r can span r / |n_minor| pixels
+        // along the minor axis. The original long band was narrower.
+        let reach = if short {
+            (cutoff / n.0.abs().max(n.1.abs())).ceil()
+        } else {
+            pad
+        };
+        let coord = a.0.abs().max(a.1.abs()).max(b.0.abs()).max(b.1.abs());
+        // Allow for rounding the projected point at framebuffer coordinates,
+        // normalizing the direction and accumulating up to 2*reach additions.
+        let error = f32::EPSILON * (2.0 * coord + 16.0 * len + 4.0 * (reach + 2.0).powi(2));
+        Self {
+            a,
+            b,
+            dxy,
+            n,
+            inv_len2: len2.recip(),
+            reach: reach as isize,
+            pad,
+            hw,
+            inv_gr,
+            scale,
+            cutoff,
+            short,
+            error,
+        }
+    }
+
+    #[inline(always)]
+    fn coverage(&self, d: f32) -> u32 {
+        if d >= self.cutoff {
+            return 0;
+        }
+        ((stroke_weight_fast(d, self.hw, self.inv_gr) * self.scale) as u32).min(256)
+    }
+
+    #[inline(always)]
+    fn weight(&self, p: (f32, f32), interior: bool, d: f32) -> u32 {
+        // A finite segment cannot be closer than its infinite line.
+        if d >= self.cutoff + self.error {
+            return 0;
+        }
+        let (dx, dy) = (p.0 - self.a.0, p.1 - self.a.1);
+        if !self.short && interior {
+            // Long lines historically rounded each dot product independently.
+            return self.coverage((dx * self.n.0 + dy * self.n.1).abs());
+        }
+        let t = (dx * self.dxy.0 + dy * self.dxy.1) * self.inv_len2;
+        if !(0.0..=1.0).contains(&t) {
+            return self.coverage(self.seg_dist(p, t.clamp(0.0, 1.0)));
+        }
+        if !self.short {
+            return self.coverage((dx * self.n.0 + dy * self.n.1).abs());
+        }
+        // The old short path rounded the projection before taking its
+        // length. Only resolve that length if truncation can see the error.
+        let lo = self.coverage(d + self.error);
+        if lo == self.coverage(d - self.error) {
+            lo
+        } else {
+            self.coverage(self.seg_dist(p, t))
+        }
+    }
+
+    #[inline(always)]
+    fn seg_dist(&self, p: (f32, f32), t: f32) -> f32 {
+        let ex = p.0 - (self.a.0 + self.dxy.0 * t);
+        let ey = p.1 - (self.a.1 + self.dxy.1 * t);
+        let d2 = ex * ex + ey * ey;
+        if d2 >= self.cutoff * self.cutoff {
+            self.cutoff
+        } else {
+            d2.sqrt()
+        }
+    }
+}
+
+#[inline]
+fn glow_chord(cx: f32, dy2: f32, r_eff2: f32, width: usize) -> Option<(usize, usize)> {
+    if dy2 >= r_eff2 {
+        return None;
+    }
+    let hx = (r_eff2 - dy2).sqrt();
+    let lx = (cx - hx).floor() as usize;
+    let rx = ((cx + hx).ceil() as usize).min(width);
+    (lx < rx).then_some((lx, rx))
+}
+
+// Invert the halo at the first integer alpha. Check the actual f32
+// expression too: rounding at the cutoff can still produce exactly one.
+// Round the bound outward before squaring it for the chord calculation.
+#[inline]
+fn glow_extent(core: f32, inv_gr: f32, scale: f32) -> f32 {
+    let edge = core + 0.9;
+    if inv_gr == 0.0 || 0.22 * scale < 1.0 {
+        return edge;
+    }
+    let u = 1.0 - (0.22 * scale).recip().sqrt();
+    let radius = (core + u / inv_gr).max(edge);
+    if stroke_weight_fast(radius, core, inv_gr) * scale >= 1.0 {
+        (core + (u + 4.0 * f32::EPSILON) / inv_gr)
+            .next_up()
+            .max(edge)
     } else {
-        let tc = t.clamp(0.0, 1.0);
-        let (ex, ey) = (p.0 - (a.0 + dxy.0 * tc), p.1 - (a.1 + dxy.1 * tc));
-        (ex * ex + ey * ey).sqrt()
+        radius.next_up()
     }
 }
 
@@ -1387,24 +1604,16 @@ pub fn bayer4(x: usize, y: usize) -> f32 {
 pub fn draw_cockpit_backdrop(fb: &mut PixelFb) {
     let pal = theme::pal();
     let pal_h = super::palette_hash(pal);
-    thread_local! {
-        static CACHE: std::cell::RefCell<(usize, usize, u32, Vec<u8>)> =
-            const { std::cell::RefCell::new((0, 0, 0, Vec::new())) };
-    }
-    CACHE.with(|cell| {
-        let mut c = cell.borrow_mut();
-        let bytes = fb.w * fb.h * 4;
-        if c.0 != fb.w || c.1 != fb.h || c.2 != pal_h || c.3.len() != bytes {
-            fb.fill_bg(super::color_rgb(pal.panel));
-            render_cockpit_backdrop_fresh(fb);
-            c.0 = fb.w;
-            c.1 = fb.h;
-            c.2 = pal_h;
-            c.3.clear();
-            c.3.extend_from_slice(&fb.rgba[..bytes]);
-        } else {
-            fb.rgba[..bytes].copy_from_slice(&c.3);
-        }
+    let key = BackdropKey {
+        tag: 101,
+        w: fb.w as u16,
+        h: fb.h as u16,
+        pal_hash: pal_h,
+        params: 0,
+    };
+    cache::get_or_render(fb, key, false, |fb| {
+        fb.fill_bg(super::color_rgb(pal.panel));
+        render_cockpit_backdrop_fresh(fb);
     });
 }
 
@@ -1556,16 +1765,32 @@ fn paint_bars_rows(
     }
 }
 
-#[inline(always)]
-fn blend_span2(row: &mut [u8], x: usize, w: usize, sr: u32, sg: u32, sb: u32, a: u32) {
-    let inv = 256 - a;
-    let (ar, ag, ab) = (sr * a, sg * a, sb * a);
-    let end = (x + 2).min(w);
-    for px in row[x * 4..end * 4].as_chunks_mut::<4>().0 {
-        px[0] = ((u32::from(px[0]) * inv + ar) >> 8) as u8;
-        px[1] = ((u32::from(px[1]) * inv + ag) >> 8) as u8;
-        px[2] = ((u32::from(px[2]) * inv + ab) >> 8) as u8;
-        px[3] = 255;
+fn area_fill_row_stripe(
+    rows: &mut [u8],
+    stride: usize,
+    y: usize,
+    cols: &[FillColumn],
+    rgb: [u8; 3],
+    fill_a: f32,
+) {
+    let by = y >> 1;
+    for &FillColumn {
+        x,
+        cy,
+        inv_h,
+        lo,
+        hi,
+    } in cols
+    {
+        if y < lo || y > hi {
+            continue;
+        }
+        let frac = 1.0 - ((y as f32 - cy).abs() * inv_h).clamp(0.0, 1.0);
+        let bx = x >> 1;
+        if frac * frac * 0.92 > bayer4(bx, by) || ((bx + by) & 3 == 0 && frac > 0.25) {
+            let a = ((fill_a * (0.45 + 0.55 * frac)) as u32).min(256);
+            blend_block_rows(rows, stride, x, 2, rgb, a);
+        }
     }
 }
 
@@ -1634,4 +1859,325 @@ fn bar_grad_rgb(ratio: f32, sec: [u8; 3], pri: [u8; 3], warn: [u8; 3], alert: [u
     };
     let mix = |u: u8, v: u8| (f32::from(u) + (f32::from(v) - f32::from(u)) * t) as u8;
     [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RGB: [u8; 3] = [235, 13, 176];
+
+    fn seeded(w: usize, h: usize) -> PixelFb {
+        let mut fb = PixelFb::default();
+        fb.resize_no_clear(w, h);
+        for (i, c) in fb.rgba.iter_mut().enumerate() {
+            *c = (i * 137 + i / 11) as u8;
+        }
+        fb
+    }
+
+    fn assert_pixels(got: &PixelFb, expected: &PixelFb) {
+        if let Some(i) = got
+            .rgba
+            .iter()
+            .zip(&expected.rgba)
+            .position(|(a, b)| a != b)
+        {
+            let p = i / 4;
+            assert_eq!(
+                got.rgba[i],
+                expected.rgba[i],
+                "pixel ({}, {}), channel {}",
+                p % got.w,
+                p / got.w,
+                i % 4
+            );
+        }
+    }
+
+    fn check_dot(center: (f32, f32), core: f32, glow: f32, alpha: f32, add: bool) {
+        let (cx, cy) = center;
+        let mut got = seeded(257, 239);
+        let mut expected = seeded(257, 239);
+        got.dot_glow(cx, cy, RGB, core, glow, alpha, add);
+        let total = core + glow + 1.0;
+        for y in 0..expected.h {
+            let dy = y as f32 + 0.5 - cy;
+            for x in 0..expected.w {
+                let dx = x as f32 + 0.5 - cx;
+                let d2 = dx * dx + dy * dy;
+                if d2 < total * total {
+                    let w = stroke_weight(d2.sqrt(), core, glow) * (alpha * 256.0);
+                    expected.apply_px_u8(x, y, RGB, w as u32, add);
+                }
+            }
+        }
+        assert_pixels(&got, &expected);
+    }
+
+    #[test]
+    fn clipped_and_vector_glows_match_full_scalar_disk() {
+        for add in [false, true] {
+            for core in [0.0, 2.0] {
+                for glow in [1.5, 12.0, 120.0] {
+                    check_dot((127.5, 118.5), core, glow, 1.0, add);
+                    check_dot((5.125, 210.86), core, glow, 0.31, add);
+                }
+            }
+            check_dot((105.5, 77.25), -0.4, 120.0, 0.55, add);
+            check_dot((-3.75, 0.6), 0.0, 317.0, 0.1, add);
+            check_dot((126.3, 105.7), 0.0, 120.0, 0.01776, add);
+        }
+    }
+
+    #[test]
+    fn parallel_polyline_matches_inline_segments() {
+        // Each segment is below the 32-column cutoff. Together they cover
+        // multiple stripes, including the last unpaired row and column.
+        let mut points = [
+            (-19.3, 120.0),
+            (7.25, 8.3),
+            (7.25, 17.0),
+            (48.0, 43.8),
+            (48.005, 1.1),
+            (95.0, 21.3),
+            (137.5, -5.2),
+            (176.2, 31.0),
+            (225.4, 5.0),
+            (263.4, 62.4),
+            (300.1, 35.6),
+            (380.0, 109.0),
+        ];
+        for baseline in [-1.0, 49.5, 204.0] {
+            let mut got = seeded(319, 111);
+            let mut expected = seeded(319, 111);
+            got.area_fill_polyline_grad(&points, baseline, RGB, 0.44);
+            for &[a, b] in points.array_windows::<2>() {
+                expected.area_fill_grad(a, b, baseline, RGB, 0.44);
+            }
+            assert_pixels(&got, &expected);
+            points.reverse();
+        }
+    }
+
+    type Point = (f32, f32);
+
+    fn orient<T>((x, y): (T, T), transpose: bool) -> (T, T) {
+        if transpose { (y, x) } else { (x, y) }
+    }
+
+    fn reference_hairline(fb: &mut PixelFb, a: Point, b: Point, transpose: bool, add: bool) {
+        let (p, q) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+        let slope = (q.1 - p.1) / (q.0 - p.0);
+        let base = (0.93_f32 * 256.0) as u32;
+        // Let the checked pixel methods clip both axes independently.
+        for x in p.0.floor() as isize..=q.0.ceil() as isize {
+            let y = p.1 + (x as f32 + 0.5 - p.0) * slope - 0.5;
+            let frac = ((y - y.floor()) * 256.0) as u32;
+            let i = y.floor() as isize;
+            for (j, weight) in [(i, 256 - frac), (i + 1, frac)] {
+                let (u, v) = orient((x as usize, j as usize), transpose);
+                fb.apply_px_u8(u, v, RGB, (weight * base) >> 8, add);
+            }
+        }
+    }
+
+    #[test]
+    fn hairlines_match_reference_on_both_axes_and_clipped_edges() {
+        for (a, b) in [
+            ((3.5, 6.5), (21.5, 6.5)),
+            ((36.2, 20.6), (-4.1, -3.2)),
+            ((-2.5, 27.1), (32.4, -4.7)),
+        ] {
+            for transpose in [false, true] {
+                for add in [false, true] {
+                    let mut got = seeded(29, 23);
+                    let mut expected = seeded(29, 23);
+                    let (p, q) = (orient(a, transpose), orient(b, transpose));
+                    got.line_aa(p, q, RGB, 0.5, 0.0, 0.93, add);
+                    reference_hairline(&mut expected, a, b, transpose, add);
+                    assert_pixels(&got, &expected);
+                }
+            }
+        }
+    }
+
+    // The original small bounding box path projects onto the finite segment.
+    fn reference_short(fb: &mut PixelFb, a: Point, b: Point, add: bool) {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let inv = (dx * dx + dy * dy).recip();
+        for y in 0..fb.h {
+            for x in 0..fb.w {
+                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let t = (((fx - a.0) * dx + (fy - a.1) * dy) * inv).clamp(0.0, 1.0);
+                let ex = fx - (a.0 + dx * t);
+                let ey = fy - (a.1 + dy * t);
+                let dist = (ex * ex + ey * ey).sqrt();
+                fb.apply_px(x, y, RGB, stroke_weight(dist, 0.72, 1.6) * 0.93, add);
+            }
+        }
+    }
+
+    // Reference in major/minor coordinates. Preserve the old long-line
+    // interior test, extrapolated band center, and independent dot products.
+    fn reference_long(fb: &mut PixelFb, a: Point, b: Point, add: bool, transpose: bool) {
+        let (width, height) = orient((fb.w, fb.h), transpose);
+        let (p, q) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+        let slope = (q.1 - p.1) / (q.0 - p.0);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        let inv = len2.sqrt().recip();
+        let n = (-dy * inv, dx * inv);
+        for x in (p.0 - 4.0).floor() as usize..=((q.0 + 4.0).ceil() as usize).min(width - 1) {
+            let fx = x as f32 + 0.5;
+            let center = (p.1 + (fx - p.0) * slope).floor() as isize;
+            for y in (center - 4).max(0)..=(center + 4).min(height as isize - 1) {
+                let fy = y as f32 + 0.5;
+                let t = ((fx - a.0) * dx + (fy - a.1) * dy) * len2.recip();
+                let d = if (p.0..=q.0).contains(&fx) || (0.0..=1.0).contains(&t) {
+                    ((fx - a.0) * n.0 + (fy - a.1) * n.1).abs()
+                } else {
+                    let t = t.clamp(0.0, 1.0);
+                    let ex = fx - (a.0 + dx * t);
+                    let ey = fy - (a.1 + dy * t);
+                    (ex * ex + ey * ey).sqrt()
+                };
+                let (u, v) = orient((x, y as usize), transpose);
+                fb.apply_px(u, v, RGB, stroke_weight(d, 0.72, 1.6) * 0.93, add);
+            }
+        }
+    }
+
+    fn reference_depth(fb: &mut PixelFb, a: Point, b: Point, transpose: bool) {
+        let (width, height) = orient((fb.w, fb.h), transpose);
+        let (p, q, z0, z1) = if a.0 <= b.0 {
+            (a, b, -0.42, 0.83)
+        } else {
+            (b, a, 0.83, -0.42)
+        };
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let inv = (dx * dx + dy * dy).sqrt().recip();
+        let n = (-dy * inv, dx * inv);
+        let step = (q.0 - p.0).recip();
+        let slope = (q.1 - p.1) * step;
+        let dz = (z1 - z0) * step;
+        for x in (p.0 - 1.0).floor() as usize..=((q.0 + 1.0).ceil() as usize).min(width - 1) {
+            let fx = x as f32 + 0.5;
+            let z = z0 + (fx - p.0).clamp(0.0, q.0 - p.0) * dz + 0.06;
+            let yc = (p.1 + (fx - p.0) * slope).floor() as isize;
+            let y0 = (yc - 2).max(0);
+            let mut d = (fx - a.0) * n.0 + (y0 as f32 + 0.5 - a.1) * n.1;
+            for y in y0..=(yc + 2).min(height as isize - 1) {
+                let (u, v) = orient((x, y as usize), transpose);
+                if d.abs() < 0.6 + 0.645 {
+                    let gain = if z >= fb.z_at(u, v) { 0.88 } else { 0.12 };
+                    let cov = (0.6 + 0.65 - d.abs()).min(1.0);
+                    fb.blend_over_u8(u, v, RGB, (cov * (gain * 256.0)) as u32);
+                }
+                d += n.1;
+            }
+        }
+    }
+
+    const SEGMENTS: [(Point, Point, bool); 6] = [
+        ((7.23, 9.52), (11.1, 6.4), true),
+        ((5.5, 4.5), (4.5, 3.5), true),
+        ((-4.2, -2.6), (3.8, 2.9), true),
+        ((-2.5, -1.99), (0.05, 0.1), true),
+        ((76.24, 51.34), (9.19, 4.55), false),
+        ((-20.5, 5.7), (130.89, 82.4), false),
+    ];
+
+    #[test]
+    fn short_long_and_clipped_lines_match_reference() {
+        for (a, b, short) in SEGMENTS {
+            for transpose in [false, true] {
+                for add in [false, true] {
+                    let mut got = seeded(97, 91);
+                    let mut expected = seeded(97, 91);
+                    let (p, q) = (orient(a, transpose), orient(b, transpose));
+                    got.line_aa(p, q, RGB, 0.72, 1.6, 0.93, add);
+                    if short {
+                        reference_short(&mut expected, p, q, add);
+                    } else {
+                        reference_long(&mut expected, a, b, add, transpose);
+                    }
+                    assert_pixels(&got, &expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_stripes_match_full_frame_at_odd_boundaries() {
+        let (w, h) = (97, 91);
+        for (a, b) in SEGMENTS
+            .iter()
+            .map(|&(a, b, _)| (a, b))
+            .chain([((12.1, 5.0), (12.1, 5.0))])
+        {
+            for (hw, glow, add) in [(0.5, 0.0, false), (0.72, 1.6, true), (0.8, 2.2, false)] {
+                let mut full = seeded(w, h);
+                let mut split = seeded(w, h);
+                full.line_aa(a, b, RGB, hw, glow, 0.93, add);
+                for (i, stripe) in split.rgba.chunks_mut(5 * w * 4).enumerate() {
+                    line_aa_stripe(stripe, w, h, i * 5, a, b, RGB, hw, glow, 0.93, add);
+                }
+                assert_pixels(&split, &full);
+            }
+        }
+    }
+
+    #[test]
+    fn depth_lines_match_reference_at_odd_and_even_offsets() {
+        for (a, b, _) in SEGMENTS {
+            for transpose in [false, true] {
+                let mut got = seeded(97, 91);
+                got.clear_zbuf();
+                for (i, z) in got.zbuf.iter_mut().enumerate() {
+                    *z = (i % 17) as f32 * 0.09 - 0.4;
+                }
+                let mut expected = seeded(97, 91);
+                expected.clear_zbuf();
+                expected.zbuf.copy_from_slice(&got.zbuf);
+                let (p, q) = (orient(a, transpose), orient(b, transpose));
+                got.line_aa_z(
+                    (p.0, p.1, -0.42),
+                    (q.0, q.1, 0.83),
+                    RGB,
+                    0.6,
+                    0.88,
+                    0.06,
+                    0.12,
+                );
+                if (p.0 - q.0).abs() >= (p.1 - q.1).abs() {
+                    reference_depth(&mut expected, p, q, false);
+                } else {
+                    reference_depth(&mut expected, a, b, true);
+                }
+                assert_pixels(&got, &expected);
+                assert_eq!(got.zbuf, expected.zbuf);
+                let mut split = seeded(got.w, got.h);
+                for (i, stripe) in split.rgba.chunks_mut(5 * got.w * 4).enumerate() {
+                    let y = i * 5;
+                    let depth = &got.zbuf[(y >> 1) * got.zbuf_w..];
+                    line_aa_z_stripe(
+                        stripe,
+                        got.w,
+                        y,
+                        depth,
+                        got.zbuf_w,
+                        (p.0, p.1, -0.42),
+                        (q.0, q.1, 0.83),
+                        RGB,
+                        0.6,
+                        0.88,
+                        0.06,
+                        0.12,
+                    );
+                }
+                assert_pixels(&split, &expected);
+            }
+        }
+    }
 }

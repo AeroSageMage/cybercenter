@@ -516,8 +516,11 @@ fn draw_xy_graticule_gpu(
         false,
     );
     // 24 perimeter degree calibration ticks (15-degree steps, bolder at 45-degree marks).
-    for k in 0..24 {
-        let (s, c) = (k as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+    static TICK_UNIT: std::sync::OnceLock<[(f32, f32); 24]> = std::sync::OnceLock::new();
+    let ticks = TICK_UNIT.get_or_init(|| {
+        std::array::from_fn(|k| (k as f32 * std::f32::consts::TAU / 24.0).sin_cos())
+    });
+    for (k, &(s, c)) in ticks.iter().enumerate() {
         let major = k % 3 == 0;
         let inner = rad * if major { 0.91 } else { 0.95 };
         let col = if major { edge } else { grid };
@@ -564,13 +567,15 @@ fn stroke_xy_beam(
             cy - (ys[idx] * gain).clamp(-1.0, 1.0) * rad,
         )
     };
+    let inv_n = 1.0 / N as f32;
+    let inv_scale = 1.0 / 3.0;
     let mut prev = pt(0);
     for i in 0..(N - 1) {
         let p0 = pt(i.saturating_sub(1));
         let p1 = pt(i);
         let p2 = pt(i + 1);
         let p3 = pt((i + 2).min(N - 1));
-        let t = (i + 1) as f32 / N as f32;
+        let t = (i + 1) as f32 * inv_n;
         let rgb = [
             (f32::from(col_a[0]) + (f32::from(col_b[0]) - f32::from(col_a[0])) * t) as u8,
             (f32::from(col_a[1]) + (f32::from(col_b[1]) - f32::from(col_a[1])) * t) as u8,
@@ -578,7 +583,7 @@ fn stroke_xy_beam(
         ];
         let alpha = (0.14 + 0.86 * t * t) * peak_alpha;
         for step in 1..=3u8 {
-            let u = f32::from(step) / 3.0;
+            let u = f32::from(step) * inv_scale;
             let cur = (
                 catmull(p0.0, p1.0, p2.0, p3.0, u),
                 catmull(p0.1, p1.1, p2.1, p3.1, u),
@@ -710,9 +715,10 @@ fn trace(buf: &mut Buffer, r: Rect, lane: &Lane, gain: f32, color: Color, ascii:
         for step in 1..6 {
             pix.vline_1px((w * step as f32 / 6.0) as usize, grid, 0.18, 4);
         }
+        let x_scale = (N - 1) as f32;
         let xy = |i: usize| {
             (
-                i as f32 * w / (N - 1) as f32,
+                i as f32 * w / x_scale,
                 mid * (1.0 - (lane.samples[i] * gain).clamp(-1.0, 1.0)),
             )
         };
@@ -735,9 +741,10 @@ fn trace(buf: &mut Buffer, r: Rect, lane: &Lane, gain: f32, color: Color, ascii:
         for step in 1..6 {
             grid.grid_vline(w * step as f64 / 6.0, GRID, 4);
         }
+        let x_scale = (N - 1) as f64;
         let xy = |i: usize| {
             (
-                i as f64 * w / (N - 1) as f64,
+                i as f64 * w / x_scale,
                 mid * (1.0 - f64::from((lane.samples[i] * gain).clamp(-1.0, 1.0))),
             )
         };
@@ -759,6 +766,10 @@ fn meter(buf: &mut Buffer, r: Rect, rms: f32, peak: f32, color: Color, ascii: bo
     let level = |v: f32| ((20. * v.max(0.001).log10() + 60.) / 60.).clamp(0., 1.) * f32::from(w);
     let n = level(rms).round() as u16;
     let pk = level(peak).round() as u16;
+    let buf_w = usize::from(buf.area.width);
+    let bx = usize::from(r.x.saturating_sub(buf.area.x));
+    let by = usize::from(r.y.saturating_sub(buf.area.y));
+    let row0 = by * buf_w + bx;
     for x in 0..w {
         let (c, ink) = if peak > 0. && x == pk.saturating_sub(1) {
             ('|', MINT)
@@ -767,7 +778,7 @@ fn meter(buf: &mut Buffer, r: Rect, rms: f32, peak: f32, color: Color, ascii: bo
         } else {
             (if ascii { '-' } else { '·' }, GRID)
         };
-        buf[(r.x + x, r.y)].set_char(c).set_fg(ink);
+        buf.content[row0 + usize::from(x)].set_char(c).set_fg(ink);
     }
     theme::right(buf, r, &label, fg(MUTED));
 }

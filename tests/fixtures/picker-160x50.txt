@@ -14,28 +14,28 @@
                         │   AIR TRAFFIC                   │ Source reports and NetAPI vectors                                        │ │
                         │ ▸ NETWORK THREATS               │                                                                          │ │
                         │   GLOBAL THREATS                │SOURCES                 REPORTS                  ACTIVE IPS               │ │
-                        │   MARKET TAPE                   │6                       333                      33,849                   │ │
-                        │   SOLAR ACTIVITY                │                                                                          │ │
-                        │   LUNAR PHASE                   │SANS ISC  /  REPORT VOLUME                     NETAPI  /  ATTACK VECTORS  │ │
-                        │   SYSTEM TELEMETRY              │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━ 142  33,849 IPs   14 countries  │ │
-                        │   EVENT STREAM                  │02  198.51.100.8      ━━━━━━━━━━━━········ 87  ms17-010-exp… ━······· 6284│ │
-                        │   CIPHER STREAM                 │03  203.0.113.7       ━━━━━━━············· 53                             │ │
-                        │   BANNERS                       │04  192.0.2.21        ━━━················· 24  vpn-brutefor… ━······· 6128│ │
-                        │   PROCESS TREE                  │05  203.0.113.19      ━━━················· 18                             │ │
-                        │   MANUAL                        │06  198.51.100.4      ━···················· 9  router-rce    ━······· 3553│ │
-                        │   FILE INDEX                    │                                                                          │ │
-                        │   TRANSFERS                     │                                               ssh-brutefor… ━······· 2767│ │
-                        │   ASCII ART                     │                                                                          │ │
-                        │   STARFIELD                     │ GLOBAL THREAT VECTORS  /  INCOMING TO SAN FRANCIBALLISTIC INTERCEPT VIEW │ │
-                        │   PLASMA                        │        ⠁  ⠁  ⠈  ⢀◆⣀⣤◆⠴⠒⠒⢦⠤⣀⡀◆⠤⣄⣀⠁  ⠁  ⠈  ⠈             ORIGIN  HITS  ST  │ │
-                        │   AUDIO ANALYZER                │        ⢤⣄⡤⢀⡠⠤⠒◆◆⣔⠭⠁⠉⢆⣀⡩⠈⣷⢌⢓◆⠑⠦⣀⠵⠉⠒⠤⣀⠋⠓⠒⠢⠖⠲⠤⠤⡄          US      4759  APO │ │
-                        │   WORLD PULSE                   │        ⠁⠈⢀⠎⣔⠞◆⣶▲⢇⡒⢩⣭⠎⠁⠈⠁ ▲▲⣟⢛▲▲⠂⡄⠈⠑⢄⠉⠢⡀⢀⣿⡍⠙⠉           UA      3197  TER │ │
-                        │   CUSTOM PROBE                  │        ⠅ ⠸⡄⢿⊕⣉⣜⠇⡜⣼⣣⠌ ⠄⠈⠄⡠⠛⠉⠒⠛⢟ ⢥⠈◆▲⡀▲⣂⠈▲⠋⠌ ⠄           CN      2519  IMP │ │
-                        │   OPSEC MAINFRAME               │        ⡁ ⡀⠘⠤⢌⣉⡠⠒⠁⢦⠒⠷⣄⡀⠈⡀⠣⣠⢤⡀ ⡁⢓⠏⠁⠘⠋⠑▲⢇⣙⡀ ⡈ ⡀           AR      1801  BOO │ │
-                        │                                 │        ⠁  ⠁  ⠈  ⠈⠘⣄⠈▲⢉⠇   ⠁⡇ ⢀⣇⡄⠁  ⠁⠈⠛⣫⠬⡻⣓             IN      1692  APO │ │
-                        │                                 │        ⠃ ⠂⠁⠂ ⠊ ⠂⠈⠂◆▲⠜⠁⠈⠂ ⠂⠁⠑⠤⠋⠈⠁⠁⠂ ⠃ ⠸⠤⠤⢄⣸ ⠂⡄          RU      1497  APO │ │
-                        │                                 │        ⡁ ⡀⠁⡀ ⡈ ⡀⠈⡀⠧⠃ ⡀⠈⡀ ⡀⠁⡀ ⡁ ⡀⠁⡀ ⡁ ⡀⠈⡀ ⡈ ⠈           GB      1066  TER │ │
-                        │                                 │        ⠁ ⢀⡤⠤⠤⠤⠤⠤⠤⢤⣶⣟⣀⣀⣠⠤⠔⠒⠒⠒⠒⠒⠒⠉⠑⠒⠒⠙⠉⠉⠙⠉⠙⠒⠒⡖           BR       994  IMP │ │
+                        │   SEISMOLOGY                    │6                       333                      33,849                   │ │
+                        │   MARKET TAPE                   │                                                                          │ │
+                        │   SOLAR ACTIVITY                │SANS ISC  /  REPORT VOLUME                     NETAPI  /  ATTACK VECTORS  │ │
+                        │   LUNAR PHASE                   │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━ 142  33,849 IPs   14 countries  │ │
+                        │   SYSTEM TELEMETRY              │02  198.51.100.8      ━━━━━━━━━━━━········ 87  ms17-010-exp… ━······· 6284│ │
+                        │   EVENT STREAM                  │03  203.0.113.7       ━━━━━━━············· 53                             │ │
+                        │   CIPHER STREAM                 │04  192.0.2.21        ━━━················· 24  vpn-brutefor… ━······· 6128│ │
+                        │   BANNERS                       │05  203.0.113.19      ━━━················· 18                             │ │
+                        │   PROCESS TREE                  │06  198.51.100.4      ━···················· 9  router-rce    ━······· 3553│ │
+                        │   MANUAL                        │                                                                          │ │
+                        │   FILE INDEX                    │                                               ssh-brutefor… ━······· 2767│ │
+                        │   TRANSFERS                     │                                                                          │ │
+                        │   ASCII ART                     │ GLOBAL THREAT FLOWS  /  INGRESS TO SAN FRANCISCO   LIVE PACKET TELEMETRY │ │
+                        │   STARFIELD                     │        ⠁  ⠁  ⠈  ⢀◆⣀⣤◆⠴⠒⠒⢦⠤⣀⡀◆⠤⣄⣀⠁  ⠁  ⠈  ⠈             CC   IPS  ST      │ │
+                        │   PLASMA                        │        ⢤⣄⡤⢀⡠⠤⠒◆◆⣔⠭⠁⠉⢆⣀⡩⠈⣷⢌⢓◆⠑⠦⣀⠵⠉⠒⠤⣀⠋⠓⠒⠢⠖⠲⠤⠤⡄          US   4759 TRA     │ │
+                        │   AUDIO ANALYZER                │        ⠁⠈⢀⠎⣔⠞◆⣶▲⢇⡒⢩⣭⠎⠁⠈⠁ ▲▲⣟⢛▲▲⠂⡄⠈⠑⢄⠉⠢⡀⢀⣿⡍⠙⠉           UA   3197 INS     │ │
+                        │   WORLD PULSE                   │        ⠅ ⠸⡄⢿⊕⣉⣜⠇⡜⣼⣣⠌ ⠄⠈⠄⡠⠛⠉⠒⠛⢟ ⢥⠈◆▲⡀▲⣂⠈▲⠋⠌ ⠄           CN   2519 DRO     │ │
+                        │   CUSTOM PROBE                  │        ⡁ ⡀⠘⠤⢌⣉⡠⠒⠁⢦⠒⠷⣄⡀⠈⡀⠣⣠⢤⡀ ⡁⢓⠏⠁⠘⠋⠑▲⢇⣙⡀ ⡈ ⡀           AR   1801 SYN     │ │
+                        │   OPSEC MAINFRAME               │        ⠁  ⠁  ⠈  ⠈⠘⣄⠈▲⢉⠇   ⠁⡇ ⢀⣇⡄⠁  ⠁⠈⠛⣫⠬⡻⣓             IN   1692 TRA     │ │
+                        │                                 │        ⠃ ⠂⠁⠂ ⠊ ⠂⠈⠂◆▲⠜⠁⠈⠂ ⠂⠁⠑⠤⠋⠈⠁⠁⠂ ⠃ ⠸⠤⠤⢄⣸ ⠂⡄          RU   1497 TRA     │ │
+                        │                                 │        ⡁ ⡀⠁⡀ ⡈ ⡀⠈⡀⠧⠃ ⡀⠈⡀ ⡀⠁⡀ ⡁ ⡀⠁⡀ ⡁ ⡀⠈⡀ ⡈ ⠈           GB   1066 INS     │ │
+                        │                                 │        ⠁ ⢀⡤⠤⠤⠤⠤⠤⠤⢤⣶⣟⣀⣀⣠⠤⠔⠒⠒⠒⠒⠒⠒⠉⠑⠒⠒⠙⠉⠉⠙⠉⠙⠒⠒⡖           BR    994 DRO     │ │
                         │                                 └──────────────────────────────────────────────────────────────────────────┘ │
                         │                                                                                                              │
                         │ ↑↓ Select   Enter Replace   Esc Back                                                                         │
@@ -49,4 +49,4 @@
 
 
 
-Styled buffer FNV: 3751f9b8d554e1ef
+Styled buffer FNV: 2c26a657f2e60538

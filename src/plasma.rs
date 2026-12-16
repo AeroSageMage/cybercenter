@@ -15,6 +15,7 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use std::{
     cell::RefCell,
     f32::consts::{FRAC_PI_2, TAU},
+    rc::Rc,
     sync::OnceLock,
 };
 
@@ -110,6 +111,8 @@ struct FieldGrid {
     step: usize,
     /// Per coarse node: `[a, b, da/dx, da/dy]` with normalized height-invariant gradients.
     data: Vec<[f32; 4]>,
+    base: Vec<f32>,
+    col_data: Vec<[(f32, f32); 4]>,
 }
 
 impl FieldGrid {
@@ -118,15 +121,32 @@ impl FieldGrid {
         if self.data.len() < len {
             self.data.resize(len, [0.0; 4]);
         }
+        if self.base.len() < len {
+            self.base.resize(len, 0.0);
+        }
+        if self.col_data.len() < w {
+            self.col_data.resize(w, [(0.0, 0.0); 4]);
+        }
         self.w = w;
         self.h = h;
         self.step = step;
     }
 }
 
+type ColorLut = [[f32; 3]; LUT_LEN];
+type LutKey = (u8, u32, u64);
+
+#[derive(Default)]
+struct ModeLuts {
+    cosine: Option<Rc<ColorLut>>,
+    stops: Option<Rc<ColorLut>>,
+    metal: Option<Rc<ColorLut>>,
+}
+
 thread_local! {
     static FIELD: RefCell<FieldGrid> = RefCell::new(FieldGrid::default());
     static FALLBACK_FB: RefCell<PixelFb> = RefCell::new(PixelFb::default());
+    static LUT_CACHE: RefCell<Vec<(LutKey, Rc<ModeLuts>)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn mix64(mut x: u64) -> u64 {
@@ -195,6 +215,27 @@ fn palette_hash(pal: Palette) -> u32 {
     let [r1, g1, b1] = color_rgb(pal.alert);
     let [r2, g2, b2] = color_rgb(pal.warn);
     u32::from_le_bytes([r0 ^ r1, g0 ^ g2, b0 ^ b1, r2 ^ g1 ^ b2])
+}
+
+fn cached_mode_luts(
+    mode: PlasmaMode,
+    pal: Palette,
+    seed: u64,
+    build: impl FnOnce() -> ModeLuts,
+) -> Rc<ModeLuts> {
+    let key = (mode.index(), palette_hash(pal), seed);
+    LUT_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, luts)) = cache.iter().find(|(k, _)| *k == key) {
+            return Rc::clone(luts);
+        }
+        let luts = Rc::new(build());
+        if cache.len() >= PlasmaMode::ALL.len() {
+            cache.remove(0);
+        }
+        cache.push((key, Rc::clone(&luts)));
+        luts
+    })
 }
 
 fn sig_hash(parts: &[u64]) -> u64 {
@@ -396,11 +437,37 @@ fn stops_lut(stops: &[[f32; 3]]) -> [[f32; 3]; LUT_LEN] {
     })
 }
 
+fn metal_lut() -> ColorLut {
+    std::array::from_fn(|i| {
+        let u = i as f32 / LUT_LEN as f32;
+        let b_raw = 0.5 + 0.5 * (u * TAU).sin();
+        mix3([10.0, 12.0, 22.0], [228.0, 238.0, 252.0], b_raw * b_raw)
+    })
+}
+
 fn theme_phase_offset(pal: Palette, seed: u64) -> f32 {
     let [r, g, b] = color_rgb(pal.reticle);
     let pal_shift = (f32::from(r) * 0.0005 + f32::from(g) * 0.0008 + f32::from(b) * 0.0003) % 1.0;
     let seed_shift = unit(mix64(seed ^ 0x4a1f_92d7)) * 0.35;
     (pal_shift * 0.25 + seed_shift) % 1.0
+}
+
+fn par_data_rows(data: &mut [[f32; 4]], gw: usize, f: impl Fn(usize, &mut [[f32; 4]]) + Sync) {
+    let mut rows: Vec<&mut [[f32; 4]]> = data.chunks_mut(gw).collect();
+    holo::pool::par_slices_mut(&mut rows, |gy, row| f(gy, row));
+}
+
+fn par_field_rows_with_base(
+    grid: &mut FieldGrid,
+    f: impl Fn(usize, &mut [[f32; 4]], &mut [f32]) + Sync,
+) {
+    let (gw, gh) = (grid.w, grid.h);
+    let len = gw * gh;
+    let mut rows: Vec<(&mut [[f32; 4]], &mut [f32])> = grid.data[..len]
+        .chunks_mut(gw)
+        .zip(grid.base[..len].chunks_mut(gw))
+        .collect();
+    holo::pool::par_slices_mut(&mut rows, |gy, (row, base)| f(gy, row, base));
 }
 
 fn fill_grid(
@@ -409,7 +476,7 @@ fn fill_grid(
     fb_h: usize,
     step: usize,
     with_grad: bool,
-    mut eval: impl FnMut(f32, f32) -> [f32; 2],
+    eval: impl Fn(f32, f32) -> [f32; 2] + Sync,
 ) {
     let s = step.max(1);
     let gw = fb_w.div_ceil(s) + 3;
@@ -419,15 +486,15 @@ fn fill_grid(
     let cx = fb_w as f32 * 0.5;
     let cy = fb_h as f32 * 0.5;
     let sf = s as f32;
-    for gy in 0..gh {
+    par_field_rows_with_base(grid, |gy, row, base_row| {
         let ny = ((gy as f32 - 1.0) * sf - cy) * inv_h;
-        let row_off = gy * gw;
-        for gx in 0..gw {
+        for (gx, cell) in row.iter_mut().enumerate() {
             let nx = ((gx as f32 - 1.0) * sf - cx) * inv_h;
             let [a, b] = eval(nx, ny);
-            grid.data[row_off + gx] = [a, b, 0.0, 0.0];
+            *cell = [a, b, 0.0, 0.0];
+            base_row[gx] = a;
         }
-    }
+    });
     if with_grad {
         compute_grid_gradients(grid, fb_h);
     }
@@ -437,17 +504,24 @@ fn compute_grid_gradients(grid: &mut FieldGrid, fb_h: usize) {
     let (gw, gh) = (grid.w, grid.h);
     // Central difference over `2 * step` pixels normalized by half-height `fb_h * 0.5`.
     let scale = (fb_h.max(1) as f32 * 0.25) / (grid.step as f32);
-    for gy in 1..(gh - 1) {
+    let len = gw * gh;
+    let base = &grid.base[..len];
+    let data = &mut grid.data[..len];
+    let mut rows: Vec<&mut [[f32; 4]]> = data.chunks_mut(gw).collect();
+    holo::pool::par_slices_mut(&mut rows, |gy, row| {
+        if gy == 0 || gy + 1 >= gh {
+            return;
+        }
         let rp = (gy - 1) * gw;
         let r0 = gy * gw;
         let rn = (gy + 1) * gw;
         for gx in 1..(gw - 1) {
-            let dx = (grid.data[r0 + gx + 1][0] - grid.data[r0 + gx - 1][0]) * scale;
-            let dy = (grid.data[rn + gx][0] - grid.data[rp + gx][0]) * scale;
-            grid.data[r0 + gx][2] = dx;
-            grid.data[r0 + gx][3] = dy;
+            let dx = (base[r0 + gx + 1] - base[r0 + gx - 1]) * scale;
+            let dy = (base[rn + gx] - base[rp + gx]) * scale;
+            row[gx][2] = dx;
+            row[gx][3] = dy;
         }
-    }
+    });
 }
 
 #[inline(always)]
@@ -465,8 +539,8 @@ fn grid_step(w: usize) -> usize {
 fn upsample_ab_row<C: Copy>(
     fb: &mut PixelFb,
     grid: &FieldGrid,
-    mut row_ctx: impl FnMut(f32) -> C,
-    mut shade: impl FnMut(f32, f32, C) -> [u8; 4],
+    row_ctx: impl Fn(f32) -> C + Sync,
+    shade: impl Fn(f32, f32, C) -> [u8; 4] + Sync,
 ) {
     let (w, h, gw, step) = (fb.w, fb.h, grid.w, grid.step);
     if w == 0 || h == 0 {
@@ -476,36 +550,44 @@ fn upsample_ab_row<C: Copy>(
     let inv_s = 1.0 / step as f32;
     let data = &grid.data;
     let qx_max = w.div_ceil(step);
-    for (y, row_rgba) in fb.rgba.chunks_exact_mut(w * 4).enumerate() {
-        let ny = (y as f32 + 0.5) * inv_h - 1.0;
-        let ctx = row_ctx(ny);
-        let gy = y / step + 1;
-        let ty = (y % step) as f32 * inv_s;
-        let r0 = &data[gy * gw..];
-        let r1 = &data[(gy + 1) * gw..];
-        let pixels = row_rgba.as_chunks_mut::<4>().0;
-        for qx in 0..qx_max {
-            let gx = qx + 1;
-            let x0 = qx * step;
-            let span = step.min(w - x0);
-            let (c00, c10, c01, c11) = (r0[gx], r0[gx + 1], r1[gx], r1[gx + 1]);
-            let mut a = c00[0] + (c01[0] - c00[0]) * ty;
-            let mut b = c00[1] + (c01[1] - c00[1]) * ty;
-            let a_r = c10[0] + (c11[0] - c10[0]) * ty;
-            let b_r = c10[1] + (c11[1] - c10[1]) * ty;
-            let da = (a_r - a) * inv_s;
-            let db = (b_r - b) * inv_s;
-            for px in &mut pixels[x0..x0 + span] {
-                *px = shade(a, b, ctx);
-                a += da;
-                b += db;
+    let stride = w * 4;
+    holo::pool::par_rows_mut(&mut fb.rgba[..w * h * 4], stride, 1, 24, |y0, stripe| {
+        for (local_y, row_rgba) in stripe.chunks_exact_mut(stride).enumerate() {
+            let y = y0 + local_y;
+            let ny = (y as f32 + 0.5) * inv_h - 1.0;
+            let ctx = row_ctx(ny);
+            let gy = y / step + 1;
+            let ty = (y % step) as f32 * inv_s;
+            let r0 = &data[gy * gw..];
+            let r1 = &data[(gy + 1) * gw..];
+            let pixels = row_rgba.as_chunks_mut::<4>().0;
+            for qx in 0..qx_max {
+                let gx = qx + 1;
+                let x0 = qx * step;
+                let span = step.min(w - x0);
+                let (c00, c10, c01, c11) = (r0[gx], r0[gx + 1], r1[gx], r1[gx + 1]);
+                let mut a = c00[0] + (c01[0] - c00[0]) * ty;
+                let mut b = c00[1] + (c01[1] - c00[1]) * ty;
+                let a_r = c10[0] + (c11[0] - c10[0]) * ty;
+                let b_r = c10[1] + (c11[1] - c10[1]) * ty;
+                let da = (a_r - a) * inv_s;
+                let db = (b_r - b) * inv_s;
+                for px in &mut pixels[x0..x0 + span] {
+                    *px = shade(a, b, ctx);
+                    a += da;
+                    b += db;
+                }
             }
         }
-    }
+    });
 }
 
 /// Linear scanline 1:1 upsampler for shaders that only need `(a, b, ny)`.
-fn upsample_ab(fb: &mut PixelFb, grid: &FieldGrid, shade: impl FnMut(f32, f32, f32) -> [u8; 4]) {
+fn upsample_ab(
+    fb: &mut PixelFb,
+    grid: &FieldGrid,
+    shade: impl Fn(f32, f32, f32) -> [u8; 4] + Sync,
+) {
     upsample_ab_row(fb, grid, |ny| ny, shade);
 }
 
@@ -513,8 +595,8 @@ fn upsample_ab(fb: &mut PixelFb, grid: &FieldGrid, shade: impl FnMut(f32, f32, f
 fn upsample_grad_row<C: Copy>(
     fb: &mut PixelFb,
     grid: &FieldGrid,
-    mut row_ctx: impl FnMut(f32) -> C,
-    mut shade: impl FnMut(f32, f32, f32, f32, C) -> [u8; 4],
+    row_ctx: impl Fn(f32) -> C + Sync,
+    shade: impl Fn(f32, f32, f32, f32, C) -> [u8; 4] + Sync,
 ) {
     let (w, h, gw, step) = (fb.w, fb.h, grid.w, grid.step);
     if w == 0 || h == 0 {
@@ -524,53 +606,57 @@ fn upsample_grad_row<C: Copy>(
     let inv_s = 1.0 / step as f32;
     let data = &grid.data;
     let qx_max = w.div_ceil(step);
-    for (y, row_rgba) in fb.rgba.chunks_exact_mut(w * 4).enumerate() {
-        let ny = (y as f32 + 0.5) * inv_h - 1.0;
-        let ctx = row_ctx(ny);
-        let gy = y / step + 1;
-        let ty = (y % step) as f32 * inv_s;
-        let r0 = &data[gy * gw..];
-        let r1 = &data[(gy + 1) * gw..];
-        let pixels = row_rgba.as_chunks_mut::<4>().0;
-        for qx in 0..qx_max {
-            let gx_i = qx + 1;
-            let x0 = qx * step;
-            let span = step.min(w - x0);
-            let (c00, c10, c01, c11) = (r0[gx_i], r0[gx_i + 1], r1[gx_i], r1[gx_i + 1]);
-            let mut v = [
-                c00[0] + (c01[0] - c00[0]) * ty,
-                c00[1] + (c01[1] - c00[1]) * ty,
-                c00[2] + (c01[2] - c00[2]) * ty,
-                c00[3] + (c01[3] - c00[3]) * ty,
-            ];
-            let vr = [
-                c10[0] + (c11[0] - c10[0]) * ty,
-                c10[1] + (c11[1] - c10[1]) * ty,
-                c10[2] + (c11[2] - c10[2]) * ty,
-                c10[3] + (c11[3] - c10[3]) * ty,
-            ];
-            let dv = [
-                (vr[0] - v[0]) * inv_s,
-                (vr[1] - v[1]) * inv_s,
-                (vr[2] - v[2]) * inv_s,
-                (vr[3] - v[3]) * inv_s,
-            ];
-            for px in &mut pixels[x0..x0 + span] {
-                *px = shade(v[0], v[1], v[2], v[3], ctx);
-                v[0] += dv[0];
-                v[1] += dv[1];
-                v[2] += dv[2];
-                v[3] += dv[3];
+    let stride = w * 4;
+    holo::pool::par_rows_mut(&mut fb.rgba[..w * h * 4], stride, 1, 24, |y0, stripe| {
+        for (local_y, row_rgba) in stripe.chunks_exact_mut(stride).enumerate() {
+            let y = y0 + local_y;
+            let ny = (y as f32 + 0.5) * inv_h - 1.0;
+            let ctx = row_ctx(ny);
+            let gy = y / step + 1;
+            let ty = (y % step) as f32 * inv_s;
+            let r0 = &data[gy * gw..];
+            let r1 = &data[(gy + 1) * gw..];
+            let pixels = row_rgba.as_chunks_mut::<4>().0;
+            for qx in 0..qx_max {
+                let gx_i = qx + 1;
+                let x0 = qx * step;
+                let span = step.min(w - x0);
+                let (c00, c10, c01, c11) = (r0[gx_i], r0[gx_i + 1], r1[gx_i], r1[gx_i + 1]);
+                let mut v = [
+                    c00[0] + (c01[0] - c00[0]) * ty,
+                    c00[1] + (c01[1] - c00[1]) * ty,
+                    c00[2] + (c01[2] - c00[2]) * ty,
+                    c00[3] + (c01[3] - c00[3]) * ty,
+                ];
+                let vr = [
+                    c10[0] + (c11[0] - c10[0]) * ty,
+                    c10[1] + (c11[1] - c10[1]) * ty,
+                    c10[2] + (c11[2] - c10[2]) * ty,
+                    c10[3] + (c11[3] - c10[3]) * ty,
+                ];
+                let dv = [
+                    (vr[0] - v[0]) * inv_s,
+                    (vr[1] - v[1]) * inv_s,
+                    (vr[2] - v[2]) * inv_s,
+                    (vr[3] - v[3]) * inv_s,
+                ];
+                for px in &mut pixels[x0..x0 + span] {
+                    *px = shade(v[0], v[1], v[2], v[3], ctx);
+                    v[0] += dv[0];
+                    v[1] += dv[1];
+                    v[2] += dv[2];
+                    v[3] += dv[3];
+                }
             }
         }
-    }
+    });
 }
 
 /// Linear scanline 1:1 upsampler with smooth $C^1$ interpolated `(gx, gy)` normals.
 fn upsample_grad(
     fb: &mut PixelFb,
     grid: &FieldGrid,
-    shade: impl FnMut(f32, f32, f32, f32, f32) -> [u8; 4],
+    shade: impl Fn(f32, f32, f32, f32, f32) -> [u8; 4] + Sync,
 ) {
     upsample_grad_row(fb, grid, |ny| ny, shade);
 }
@@ -752,19 +838,18 @@ fn fill_lava_grid(
     grid.resize(gw, gh, s);
     let inv_h = 2.0 / fb_h.max(1) as f32;
     let (cx, cy, sf) = (fb_w as f32 * 0.5, fb_h as f32 * 0.5, s as f32);
-    let mut dy2 = [0.0f32; 16];
-    for gy in 0..gh {
+    par_field_rows_with_base(grid, |gy, row, base_row| {
         let ny = ((gy as f32 - 1.0) * sf - cy) * inv_h;
         let top_cap = ((-ny - 0.89) * 3.8).clamp(0.0, 0.85);
         let top_field = top_cap * top_cap * 0.40;
         let ny_warm = 0.76 + 0.24 * ((ny + 1.0) * 0.5).clamp(0.0, 1.0);
         let swirl_y = 0.14 * fast_cos(ny * 2.7 - t * 0.65);
+        let mut dy2 = [0.0f32; 16];
         for (d, &by) in dy2.iter_mut().zip(&blobs.y) {
             let dy = ny - by;
             *d = dy * dy + 0.020;
         }
-        let row_off = gy * gw;
-        for gx in 0..gw {
+        for (gx, cell) in row.iter_mut().enumerate() {
             let nx = ((gx as f32 - 1.0) * sf - cx) * inv_h;
             let bottom_wave =
                 0.045 * fast_sin(nx * 2.5 + t * 0.7) + 0.03 * fast_cos(nx * 4.0 - t * 0.5);
@@ -781,9 +866,10 @@ fn fill_lava_grid(
             }
             let swirl = swirl_y * fast_sin(nx * 3.1 + t * 0.85);
             let temp = (warm_acc / (field + 0.02) + swirl).clamp(0.0, 1.0);
-            grid.data[row_off + gx] = [field, temp, 0.0, 0.0];
+            *cell = [field, temp, 0.0, 0.0];
+            base_row[gx] = field;
         }
-    }
+    });
     compute_grid_gradients(grid, fb_h);
 }
 
@@ -847,12 +933,16 @@ fn eval_tiedye_point(nx: f32, ny: f32, t: f32, p: &WarpParams) -> [f32; 2] {
 
 fn render_tiedye_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
     let shift = theme_phase_offset(pal, seed);
-    let lut = cosine_lut(
-        [0.48, 0.44, 0.52],
-        [0.50, 0.48, 0.48],
-        [1.0, 1.0, 1.0],
-        [shift, shift + 0.33, shift + 0.67],
-    );
+    let luts = cached_mode_luts(PlasmaMode::TieDye, pal, seed, || ModeLuts {
+        cosine: Some(Rc::new(cosine_lut(
+            [0.48, 0.44, 0.52],
+            [0.50, 0.48, 0.48],
+            [1.0, 1.0, 1.0],
+            [shift, shift + 0.33, shift + 0.67],
+        ))),
+        ..ModeLuts::default()
+    });
+    let lut = luts.cosine.as_deref().unwrap();
     let p = build_warp_params(seed);
     let color_drift = t * 0.06;
     let step = grid_step(fb.w);
@@ -860,7 +950,7 @@ fn render_tiedye_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: 
         eval_tiedye_point(nx, ny, t, &p)
     });
     upsample_grad(fb, grid, |phase, curl, gx, gy, _ny| {
-        let base = lut_wrap(&lut, phase * 0.92 + color_drift);
+        let base = lut_wrap(lut, phase * 0.92 + color_drift);
         let vein = 0.5 + 0.5 * fast_sin(phase * TAU * 1.85);
         let contrast = 0.42 + 0.68 * smoothstep(0.08, 0.82, vein);
         let fold = (0.72 + 0.36 * smoothstep(0.12, 0.95, curl)).min(1.12);
@@ -916,22 +1006,26 @@ fn eval_vortex_point(nx: f32, ny: f32, t: f32, v: &VortexParams) -> [f32; 2] {
 
 fn render_vortex_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
     let shift = theme_phase_offset(pal, seed) * 0.4;
-    let base_lut = stops_lut(&[
-        [18.0, 8.0, 58.0],
-        [44.0, 24.0, 178.0],
-        [16.0, 198.0, 255.0],
-        [142.0, 42.0, 255.0],
-        [255.0, 36.0, 168.0],
-        [255.0, 164.0, 52.0],
-        [18.0, 8.0, 58.0],
-    ]);
+    let luts = cached_mode_luts(PlasmaMode::Vortex, pal, seed, || ModeLuts {
+        stops: Some(Rc::new(stops_lut(&[
+            [18.0, 8.0, 58.0],
+            [44.0, 24.0, 178.0],
+            [16.0, 198.0, 255.0],
+            [142.0, 42.0, 255.0],
+            [255.0, 36.0, 168.0],
+            [255.0, 164.0, 52.0],
+            [18.0, 8.0, 58.0],
+        ]))),
+        ..ModeLuts::default()
+    });
+    let base_lut = luts.stops.as_deref().unwrap();
     let v = build_vortex_params(seed, t);
     let step = grid_step(fb.w);
     fill_grid(grid, fb.w, fb.h, step, false, |nx, ny| {
         eval_vortex_point(nx, ny, t, &v)
     });
     upsample_ab(fb, grid, |phase, wave, _ny| {
-        let col = lut_wrap(&base_lut, phase + shift);
+        let col = lut_wrap(base_lut, phase + shift);
         let crest = smoothstep(0.18, 0.88, wave);
         let edge = 1.0 - smoothstep(0.0, 0.18, wave.abs());
         let core = smoothstep(0.95, 1.48, wave);
@@ -961,25 +1055,32 @@ fn build_aurora_params(seed: u64) -> AuroraParams {
     AuroraParams { ph, tilt, base_y }
 }
 
-#[inline(always)]
-fn eval_aurora_point(nx: f32, ny: f32, t: f32, a: &AuroraParams) -> [f32; 2] {
-    let mut glow = 0.0f32;
-    let mut alt_sum = 0.0f32;
-    for k in 0..4 {
+fn aurora_column(nx: f32, t: f32, a: &AuroraParams) -> [(f32, f32); 4] {
+    std::array::from_fn(|k| {
         let kf = k as f32;
         let fold = 0.28 * fast_sin(nx * (1.25 + kf * 0.42) + t * (0.38 + kf * 0.08) + a.ph[k])
             + 0.14 * fast_cos(nx * (2.6 + kf * 0.55) - t * (0.29 + kf * 0.07) + a.ph[k] * 1.6);
         let ribbon_y = a.base_y[k] + nx * a.tilt[k] + fold;
+        let ray_warp = fast_sin(nx * 2.2 + t * 0.48 + a.ph[k]) * 2.0;
+        let fine_rays = 0.64
+            + 0.24 * fast_sin(nx * (13.0 + kf * 5.0) + ray_warp - t * (1.0 + kf * 0.20))
+            + 0.12 * fast_cos(nx * (25.0 + kf * 7.0) - ray_warp + t * 0.82);
+        (ribbon_y, fine_rays)
+    })
+}
+
+#[inline(always)]
+fn eval_aurora_hoisted(ny: f32, col: &[(f32, f32); 4]) -> [f32; 2] {
+    let mut glow = 0.0f32;
+    let mut alt_sum = 0.0f32;
+    for (k, &(ribbon_y, fine_rays)) in col.iter().enumerate() {
+        let kf = k as f32;
         let dy = ribbon_y - ny;
         let v_env = if dy >= 0.0 {
             fast_exp_neg(dy * (2.3 + kf * 0.35))
         } else {
             fast_exp_neg(dy * dy * (58.0 + kf * 10.0))
         };
-        let ray_warp = fast_sin(nx * 2.2 + t * 0.48 + a.ph[k]) * 2.0;
-        let fine_rays = 0.64
-            + 0.24 * fast_sin(nx * (13.0 + kf * 5.0) + ray_warp - t * (1.0 + kf * 0.20))
-            + 0.12 * fast_cos(nx * (25.0 + kf * 7.0) - ray_warp + t * 0.82);
         let contrib = v_env * fine_rays * (0.72 - kf * 0.08);
         let alt = (dy * 1.25 + kf * 0.16).clamp(0.0, 1.0);
         glow += contrib;
@@ -989,19 +1090,50 @@ fn eval_aurora_point(nx: f32, ny: f32, t: f32, a: &AuroraParams) -> [f32; 2] {
     [glow, spectral]
 }
 
-fn render_aurora_hd(fb: &mut PixelFb, grid: &mut FieldGrid, _pal: Palette, seed: u64, t: f32) {
-    let lut = stops_lut(&[
-        [28.0, 255.0, 162.0],
-        [20.0, 232.0, 248.0],
-        [72.0, 132.0, 255.0],
-        [176.0, 62.0, 255.0],
-        [255.0, 58.0, 178.0],
-    ]);
+fn fill_aurora_grid(
+    grid: &mut FieldGrid,
+    fb_w: usize,
+    fb_h: usize,
+    step: usize,
+    t: f32,
+    params: &AuroraParams,
+) {
+    let s = step.max(1);
+    let gw = fb_w.div_ceil(s) + 3;
+    let gh = fb_h.div_ceil(s) + 3;
+    grid.resize(gw, gh, s);
+    let inv_h = 2.0 / fb_h.max(1) as f32;
+    let (cx, cy, sf) = (fb_w as f32 * 0.5, fb_h as f32 * 0.5, s as f32);
+    for (gx, col) in grid.col_data[..gw].iter_mut().enumerate() {
+        let nx = ((gx as f32 - 1.0) * sf - cx) * inv_h;
+        *col = aurora_column(nx, t, params);
+    }
+    let len = gw * gh;
+    let col_data = &grid.col_data[..gw];
+    par_data_rows(&mut grid.data[..len], gw, |gy, row| {
+        let ny = ((gy as f32 - 1.0) * sf - cy) * inv_h;
+        for (gx, cell) in row.iter_mut().enumerate() {
+            let [glow, spectral] = eval_aurora_hoisted(ny, &col_data[gx]);
+            *cell = [glow, spectral, 0.0, 0.0];
+        }
+    });
+}
+
+fn render_aurora_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
+    let luts = cached_mode_luts(PlasmaMode::Aurora, pal, seed, || ModeLuts {
+        stops: Some(Rc::new(stops_lut(&[
+            [28.0, 255.0, 162.0],
+            [20.0, 232.0, 248.0],
+            [72.0, 132.0, 255.0],
+            [176.0, 62.0, 255.0],
+            [255.0, 58.0, 178.0],
+        ]))),
+        ..ModeLuts::default()
+    });
+    let lut = luts.stops.as_deref().unwrap();
     let params = build_aurora_params(seed);
     let step = grid_step(fb.w);
-    fill_grid(grid, fb.w, fb.h, step, false, |nx, ny| {
-        eval_aurora_point(nx, ny, t, &params)
-    });
+    fill_aurora_grid(grid, fb.w, fb.h, step, t, &params);
     upsample_ab_row(
         fb,
         grid,
@@ -1010,7 +1142,7 @@ fn render_aurora_hd(fb: &mut PixelFb, grid: &mut FieldGrid, _pal: Palette, seed:
             mix3([3.0, 6.0, 18.0], [9.0, 28.0, 46.0], horizon * horizon)
         },
         |glow, spectral, sky| {
-            let band = lut_clamp(&lut, spectral);
+            let band = lut_clamp(lut, spectral);
             let strength = (glow * 1.32).clamp(0.0, 1.55);
             let rim = smoothstep(0.85, 1.48, strength) * 115.0;
             let out = mix3(sky, band, strength.min(1.0));
@@ -1064,17 +1196,18 @@ fn render_chrome_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: 
     let aspect = (fb.w as f32 / fb.h.max(1) as f32).clamp(0.6, 3.2);
     let poles = build_poles(seed, t, aspect);
     let shift = theme_phase_offset(pal, seed);
-    let irid = cosine_lut(
-        [0.52, 0.52, 0.56],
-        [0.46, 0.44, 0.44],
-        [1.0, 1.0, 1.0],
-        [shift, shift + 0.28, shift + 0.62],
-    );
-    let metal_lut: [[f32; 3]; LUT_LEN] = std::array::from_fn(|i| {
-        let u = i as f32 / LUT_LEN as f32;
-        let b_raw = 0.5 + 0.5 * (u * TAU).sin();
-        mix3([10.0, 12.0, 22.0], [228.0, 238.0, 252.0], b_raw * b_raw)
+    let luts = cached_mode_luts(PlasmaMode::Chrome, pal, seed, || ModeLuts {
+        cosine: Some(Rc::new(cosine_lut(
+            [0.52, 0.52, 0.56],
+            [0.46, 0.44, 0.44],
+            [1.0, 1.0, 1.0],
+            [shift, shift + 0.28, shift + 0.62],
+        ))),
+        metal: Some(Rc::new(metal_lut())),
+        ..ModeLuts::default()
     });
+    let irid = luts.cosine.as_deref().unwrap();
+    let metal = luts.metal.as_deref().unwrap();
     let step = grid_step(fb.w);
     fill_grid(grid, fb.w, fb.h, step, true, |nx, ny| {
         eval_chrome_point(nx, ny, t, &poles)
@@ -1085,8 +1218,8 @@ fn render_chrome_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: 
         let (nnx, nny, nnz) = (nx_n * inv_l, ny_n * inv_l, inv_l);
         let refl_y = (2.0 * nny * nnz).clamp(-1.0, 1.0);
         let refl_x = (2.0 * nnx * nnz).clamp(-1.0, 1.0);
-        let metal = lut_wrap(&metal_lut, refl_y * 0.828 + refl_x * 0.382 + h * 0.350);
-        let tint = lut_wrap(&irid, irid_t * 0.7 + (1.0 - nnz) * 1.2 + refl_x * 0.25);
+        let metal = lut_wrap(metal, refl_y * 0.828 + refl_x * 0.382 + h * 0.350);
+        let tint = lut_wrap(irid, irid_t * 0.7 + (1.0 - nnz) * 1.2 + refl_x * 0.25);
         let f0 = (1.0 - nnz).clamp(0.0, 1.0);
         let fresnel = f0 * (0.40 + 0.60 * f0);
         let chrome = mix3(metal, tint, (0.28 + fresnel * 0.68).min(0.88));
@@ -1142,19 +1275,23 @@ fn eval_mandala_point(nx: f32, ny: f32, t: f32, m: &MandalaParams) -> [f32; 2] {
 
 fn render_mandala_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
     let shift = theme_phase_offset(pal, seed);
-    let lut = cosine_lut(
-        [0.45, 0.38, 0.52],
-        [0.49, 0.47, 0.46],
-        [1.0, 1.0, 1.0],
-        [shift + 0.08, shift + 0.38, shift + 0.72],
-    );
+    let luts = cached_mode_luts(PlasmaMode::Mandala, pal, seed, || ModeLuts {
+        cosine: Some(Rc::new(cosine_lut(
+            [0.45, 0.38, 0.52],
+            [0.49, 0.47, 0.46],
+            [1.0, 1.0, 1.0],
+            [shift + 0.08, shift + 0.38, shift + 0.72],
+        ))),
+        ..ModeLuts::default()
+    });
+    let lut = luts.cosine.as_deref().unwrap();
     let m = build_mandala_params(seed);
     let step = grid_step(fb.w);
     fill_grid(grid, fb.w, fb.h, step, false, |nx, ny| {
         eval_mandala_point(nx, ny, t, &m)
     });
     upsample_ab(fb, grid, |phase, petal, _ny| {
-        let jewel = lut_wrap(&lut, phase);
+        let jewel = lut_wrap(lut, phase);
         let ap = petal.abs();
         let filigree = 1.0 - smoothstep(0.015, 0.16, ap);
         let halo = 1.0 - smoothstep(0.0, 0.48, ap);
@@ -1206,12 +1343,16 @@ fn eval_caustics_point(nx: f32, ny: f32, t: f32, c: &CausticParams) -> [f32; 2] 
 
 fn render_caustics_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
     let shift = theme_phase_offset(pal, seed);
-    let lut = cosine_lut(
-        [0.44, 0.56, 0.68],
-        [0.44, 0.40, 0.32],
-        [1.0, 1.0, 1.0],
-        [shift + 0.54, shift + 0.14, shift + 0.86],
-    );
+    let luts = cached_mode_luts(PlasmaMode::Caustics, pal, seed, || ModeLuts {
+        cosine: Some(Rc::new(cosine_lut(
+            [0.44, 0.56, 0.68],
+            [0.44, 0.40, 0.32],
+            [1.0, 1.0, 1.0],
+            [shift + 0.54, shift + 0.14, shift + 0.86],
+        ))),
+        ..ModeLuts::default()
+    });
+    let lut = luts.cosine.as_deref().unwrap();
     let c = build_caustic_params(seed);
     let step = if fb.w >= 480 { 3 } else { 2 };
     fill_grid(grid, fb.w, fb.h, step, true, |nx, ny| {
@@ -1228,9 +1369,9 @@ fn render_caustics_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed
             let filament = (web * web * web * 0.42).clamp(0.0, 1.55);
             let disp = ((gx - gy) * 0.045).clamp(-0.14, 0.14);
             let prism = [
-                lut_wrap(&lut, hue + disp)[0],
-                lut_wrap(&lut, hue)[1],
-                lut_wrap(&lut, hue - disp)[2],
+                lut_wrap(lut, hue + disp)[0],
+                lut_wrap(lut, hue)[1],
+                lut_wrap(lut, hue - disp)[2],
             ];
             let spark = smoothstep(0.86, 1.48, filament) * 235.0;
             let lit = mix3(abyss, prism, filament.min(1.0));
@@ -1277,15 +1418,19 @@ fn eval_nebula_point(nx: f32, ny: f32, t: f32, n: &NebulaParams) -> [f32; 2] {
     [cloud, ion]
 }
 
-fn render_nebula_hd(fb: &mut PixelFb, grid: &mut FieldGrid, _pal: Palette, seed: u64, t: f32) {
-    let lut = stops_lut(&[
-        [8.0, 6.0, 24.0],
-        [48.0, 16.0, 128.0],
-        [18.0, 186.0, 242.0],
-        [226.0, 38.0, 176.0],
-        [255.0, 162.0, 64.0],
-        [255.0, 246.0, 218.0],
-    ]);
+fn render_nebula_hd(fb: &mut PixelFb, grid: &mut FieldGrid, pal: Palette, seed: u64, t: f32) {
+    let luts = cached_mode_luts(PlasmaMode::Nebula, pal, seed, || ModeLuts {
+        stops: Some(Rc::new(stops_lut(&[
+            [8.0, 6.0, 24.0],
+            [48.0, 16.0, 128.0],
+            [18.0, 186.0, 242.0],
+            [226.0, 38.0, 176.0],
+            [255.0, 162.0, 64.0],
+            [255.0, 246.0, 218.0],
+        ]))),
+        ..ModeLuts::default()
+    });
+    let lut = luts.stops.as_deref().unwrap();
     let params = build_nebula_params(seed);
     let step = grid_step(fb.w);
     fill_grid(grid, fb.w, fb.h, step, true, |nx, ny| {
@@ -1293,7 +1438,7 @@ fn render_nebula_hd(fb: &mut PixelFb, grid: &mut FieldGrid, _pal: Palette, seed:
     });
     upsample_grad(fb, grid, |cloud, ion, gx, gy, _ny| {
         let mapped = 1.0 - fast_exp_neg(cloud * 1.15);
-        let col = lut_clamp(&lut, (ion * 0.65 + mapped * 0.35).clamp(0.0, 1.0));
+        let col = lut_clamp(lut, (ion * 0.65 + mapped * 0.35).clamp(0.0, 1.0));
         let dust = smoothstep(0.14, 0.88, mapped);
         let fil = ((gx * gx + gy * gy) * 0.032).clamp(0.0, 0.42);
         let core = smoothstep(0.76, 0.96, mapped) * 165.0;
@@ -1362,17 +1507,16 @@ fn render_halfblock(
         let mut fb = cell.borrow_mut();
         fb.resize_no_clear(w, h * 2);
         render_hd(&mut fb, mode, pal, seed, t);
+        let pixels = fb.rgba.as_chunks::<4>().0;
         for y in 0..h {
-            let top_row = (y * 2) * w * 4;
-            let bot_row = (y * 2 + 1) * w * 4;
+            let top = &pixels[(y * 2) * w..(y * 2) * w + w];
+            let bot = &pixels[(y * 2 + 1) * w..(y * 2 + 1) * w + w];
             let dst_row = (by + y) * buf_w + bx;
-            for x in 0..w {
-                let ti = top_row + x * 4;
-                let bi = bot_row + x * 4;
-                let cell = &mut buf.content[dst_row + x];
+            let dst = &mut buf.content[dst_row..dst_row + w];
+            for (x, cell) in dst.iter_mut().enumerate() {
                 cell.set_symbol("▀");
-                cell.fg = Color::Rgb(fb.rgba[ti], fb.rgba[ti + 1], fb.rgba[ti + 2]);
-                cell.bg = Color::Rgb(fb.rgba[bi], fb.rgba[bi + 1], fb.rgba[bi + 2]);
+                cell.fg = Color::Rgb(top[x][0], top[x][1], top[x][2]);
+                cell.bg = Color::Rgb(bot[x][0], bot[x][1], bot[x][2]);
             }
         }
     });
@@ -1475,6 +1619,31 @@ mod tests {
             });
             assert!(!hashes.contains(&h), "duplicate output for {:?}", mode);
             hashes.push(h);
+        }
+    }
+
+    fn render_serial_hd(mode: PlasmaMode, pal: Palette) -> PixelFb {
+        let serial = std::sync::Mutex::new(PixelFb::default());
+        holo::pool::par_for_index(1, 1, |_, _| {
+            let mut fb = serial.lock().expect("serial plasma framebuffer");
+            fb.resize_fill_bg(96, 64, [0, 0, 0]);
+            render_hd(&mut fb, mode, pal, 42, 1.5);
+        });
+        serial.into_inner().expect("serial plasma framebuffer")
+    }
+
+    #[test]
+    fn parallel_rows_match_forced_serial_execution_bit_exactly() {
+        let pal = crate::palette::ThemeId::default().palette();
+        for mode in PlasmaMode::ALL {
+            let mut parallel = PixelFb::default();
+            parallel.resize_fill_bg(96, 64, [0, 0, 0]);
+            render_hd(&mut parallel, mode, pal, 42, 1.5);
+            let serial = render_serial_hd(mode, pal);
+            assert_eq!(
+                parallel.rgba, serial.rgba,
+                "parallel divergence in {mode:?}"
+            );
         }
     }
 

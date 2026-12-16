@@ -12,12 +12,18 @@ code, binaries, or widget programs.
 Data source names and product names belong to their respective providers.
 Cybercenter is not affiliated with Yahoo Finance, Finnhub, OpenSky Network,
 adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, NetAPI, ip-api.com,
-abuse.ch, or NOAA SWPC.
+abuse.ch, NOAA SWPC, NOAA National Hurricane Center, USGS, NASA EONET, GDACS,
+or RainViewer.
 
 NetAPI Compromised IPs dataset
 https://netapi.com/compromised-ips/
 Published by NetAPI under the Creative Commons Attribution 4.0 International
 License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+Tectonic plate boundaries dataset (PB2002)
+Derived from "An updated digital model of plate boundaries" by Peter Bird
+(Geochemistry, Geophysics, Geosystems, 4(3), 1027, doi:10.1029/2001GC000252, 2003)
+and the community GeoJSON conversion (fraxen/tectonicplates).
 
 Sun and lunar coordinate formulas
 Copyright (c) 2026, Volodymyr Agafonkin

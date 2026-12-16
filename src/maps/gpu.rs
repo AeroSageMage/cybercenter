@@ -1,13 +1,14 @@
-//! Native HiDPI PixelFb renderers for Orbital Tracking Globe, World Airspace, and ICBM Threat Radar.
+//! Native HiDPI PixelFb renderers for Orbital Tracking Globe, World Airspace, and network threat ingress radar.
 use super::{
-    Camera, CoastRing, Globe, Projection, World, coasts_lod, globe_graticules, icbm_point,
+    Camera, CoastRing, Globe, Projection, World, arc_point, coasts_lod, globe_graticules,
     separate_origin, with_astro_overlays,
 };
 use crate::{
     holo::{
+        cache::{self, BackdropKey},
         color_rgb,
-        fb::{PixelFb, bayer4},
-        palette_hash, sig_hash,
+        fb::{PixelFb, bayer4, blend_block_rows},
+        palette_hash, pool, sig_hash,
     },
     map_proj::{AirProj, AirProjection},
     model::Point,
@@ -16,67 +17,24 @@ use crate::{
 };
 use std::f64::consts::TAU;
 
-#[derive(Default)]
-struct BackdropSlot {
-    w: usize,
-    h: usize,
-    key: u64,
-    pending_key: u64,
-    rgba: Vec<u8>,
-}
-
-fn evict_large_siblings(arr: &mut [BackdropSlot; 3], keep: usize) {
-    for (idx, other) in arr.iter_mut().enumerate() {
-        if idx != keep && other.rgba.capacity() > 0 {
-            other.rgba = Vec::new();
-            other.key = 0;
-        }
-    }
-}
-
 fn apply_cached_backdrop(
     fb: &mut PixelFb,
     slot: usize,
     key: u64,
     render: impl FnOnce(&mut PixelFb),
 ) {
-    const FULLSCREEN_BYTES: usize = 1024 * 1024;
-    thread_local! {
-        static CACHE: std::cell::RefCell<[BackdropSlot; 3]> =
-            std::cell::RefCell::new(Default::default());
-    }
-    let bytes = fb.w * fb.h * 4;
-    let (hit, admit) = CACHE.with(|cell| {
-        let mut arr = cell.borrow_mut();
-        let c = &mut arr[slot];
-        if c.w == fb.w && c.h == fb.h && c.key == key && c.rgba.len() == bytes {
-            fb.rgba[..bytes].copy_from_slice(&c.rgba);
-            return (true, false);
-        }
-        // 2-hit admission avoids copying 4.8 MB every frame during continuous drag/slew motion.
-        let should_store = c.pending_key == key;
-        c.pending_key = key;
-        (false, should_store)
+    let pal = theme::pal();
+    let key = BackdropKey {
+        tag: 901 + slot as u16,
+        w: fb.w as u16,
+        h: fb.h as u16,
+        pal_hash: palette_hash(pal),
+        params: key,
+    };
+    cache::get_or_render(fb, key, true, |fb| {
+        fb.fill_bg(color_rgb(pal.panel));
+        render(fb);
     });
-    if hit {
-        return;
-    }
-    fb.fill_bg(color_rgb(theme::pal().panel));
-    render(fb);
-    if admit {
-        CACHE.with(|cell| {
-            let mut arr = cell.borrow_mut();
-            if bytes > FULLSCREEN_BYTES {
-                evict_large_siblings(&mut arr, slot);
-            }
-            let c = &mut arr[slot];
-            c.w = fb.w;
-            c.h = fb.h;
-            c.key = key;
-            c.rgba.clear();
-            c.rgba.extend_from_slice(&fb.rgba[..bytes]);
-        });
-    }
 }
 
 #[inline(always)]
@@ -97,8 +55,8 @@ pub(super) fn render_orbital_gpu(
 ) {
     let mut globe = Globe::new_dims(fb.w as f64, fb.h as f64, c);
     if let Some(o) = &points[i].orbit {
-        let apogee = o.semilatus_km / (1.0 - crate::orbit::norm(o.eccentricity)).max(0.001);
-        globe.radius /= (apogee / (1.15 * EARTH_KM)).max(1.0);
+        let orbit_ceiling = o.semilatus_km / (1.0 - crate::orbit::norm(o.eccentricity)).max(0.001);
+        globe.radius /= (orbit_ceiling / (1.15 * EARTH_KM)).max(1.0);
     }
     globe.focus(scale(
         direction(c.lat, c.lon),
@@ -185,6 +143,58 @@ pub(crate) fn render_orbital_backdrop_gpu(
     fb.draw_hud_ticks(color_rgb(pal.edge));
 }
 
+#[derive(Clone, Copy)]
+struct OrbitalShade {
+    cx: f32,
+    cy: f32,
+    inv_r: f32,
+    half: f32,
+    de: f64,
+    dn: f64,
+    df: f64,
+    night: [u8; 3],
+    rim: [u8; 3],
+    step: usize,
+    stride: usize,
+}
+
+impl OrbitalShade {
+    fn row(&self, stripe: &mut [u8], y: usize, ri: usize, x0: usize, x1: usize) {
+        let ny = (self.cy - (y as f32 + self.half)) * self.inv_r;
+        let ny2 = ny * ny;
+        if ny2 >= 1.0 {
+            return;
+        }
+        for x in (x0..x1).step_by(self.step) {
+            self.block(stripe, x, ri, x0, ny, ny2);
+        }
+    }
+
+    fn block(&self, stripe: &mut [u8], x: usize, ri: usize, x0: usize, ny: f32, ny2: f32) {
+        let ci = (x - x0) / self.step;
+        let nx = (x as f32 + self.half - self.cx) * self.inv_r;
+        let r2 = nx * nx + ny2;
+        if r2 >= 1.0 {
+            return;
+        }
+        let nz = (1.0 - r2).sqrt();
+        let sun_dot = f64::from(ny) * self.dn + f64::from(nx) * self.de + f64::from(nz) * self.df;
+        let b = bayer4(ci, ri);
+        if sun_dot < 0.06 {
+            let night_t = ((0.06 - sun_dot) * 6.0).clamp(0.0, 1.0) as f32;
+            if night_t > b * 0.85 {
+                blend_block_rows(stripe, self.stride, x, self.step, self.night, 215);
+            }
+        }
+        let f = 1.0 - nz;
+        let fres = f * f * f.sqrt() * 0.45;
+        if fres > b * 0.38 {
+            let a = (fres.min(0.42) * 256.0) as u32;
+            blend_block_rows(stripe, self.stride, x, self.step, self.rim, a);
+        }
+    }
+}
+
 pub(crate) fn shade_orbital_sphere(
     fb: &mut PixelFb,
     globe: &Globe,
@@ -204,40 +214,42 @@ pub(crate) fn shade_orbital_sphere(
         globe.radius as f32,
     );
     let step = if fb.w >= 720 { 3usize } else { 2usize };
-    let half = step as f32 * 0.5;
     let x0 = (cx - rad - 1.0).floor().max(0.0) as usize;
     let x1 = ((cx + rad + 1.0).ceil() as usize).min(fb.w);
     let y0 = (cy - rad - 1.0).floor().max(0.0) as usize;
     let y1 = ((cy + rad + 1.0).ceil() as usize).min(fb.h);
-    let inv_r = rad.recip();
-    for (ri, y) in (y0..y1).step_by(step).enumerate() {
-        let ny = (cy - (y as f32 + half)) * inv_r;
-        let ny2 = ny * ny;
-        if ny2 >= 1.0 {
-            continue;
-        }
-        for (ci, x) in (x0..x1).step_by(step).enumerate() {
-            let nx = (x as f32 + half - cx) * inv_r;
-            let r2 = nx * nx + ny2;
-            if r2 >= 1.0 {
-                continue;
-            }
-            let nz = (1.0 - r2).sqrt();
-            let sun_dot = f64::from(ny) * dn + f64::from(nx) * de + f64::from(nz) * df;
-            let b = bayer4(ci, ri);
-            if sun_dot < 0.06 {
-                let night_t = ((0.06 - sun_dot) * 6.0).clamp(0.0, 1.0) as f32;
-                if night_t > b * 0.85 {
-                    fb.blend_block_u8(x, y, step, night, 215);
+    let stride = fb.w * 4;
+    let slice_y1 = (y1 + step - 1).min(fb.h);
+    let shade = OrbitalShade {
+        cx,
+        cy,
+        inv_r: rad.recip(),
+        half: step as f32 * 0.5,
+        de,
+        dn,
+        df,
+        night,
+        rim,
+        step,
+        stride,
+    };
+    if y0 < y1 {
+        pool::par_rows_mut(
+            &mut fb.rgba[y0 * stride..slice_y1 * stride],
+            stride,
+            step,
+            24,
+            |stripe_y0, stripe| {
+                let stripe_rows = stripe.len() / stride;
+                for local_y in (0..stripe_rows).step_by(step) {
+                    let y = y0 + stripe_y0 + local_y;
+                    if y >= y1 {
+                        break;
+                    }
+                    shade.row(&mut stripe[local_y * stride..], y, (y - y0) / step, x0, x1);
                 }
-            }
-            let f = 1.0 - nz;
-            let fres = f * f * f.sqrt() * 0.45;
-            if fres > b * 0.38 {
-                let a = (fres.min(0.42) * 256.0) as u32;
-                fb.blend_block_u8(x, y, step, rim, a);
-            }
-        }
+            },
+        );
     }
     fb.ring_aa(cx, cy, rad, rim, 0.85, 2.4, 0.88, true);
 }
@@ -636,7 +648,7 @@ pub(super) fn render_threats_gpu(
         let (olat, olon) = separate_origin(*lat, *lon, host.0, host.1);
         let start = world.xy(olat, olon);
         let phase = (tick as f64 * 0.015 + idx as f64 * 0.27) % 1.24;
-        draw_icbm_arc_gpu(fb, start, host_xy, phase);
+        draw_ingress_arc_gpu(fb, start, host_xy, phase);
     }
     let white = color_rgb(pal.text);
     fb.pixel_blip(host_xy.0 as f32, host_xy.1 as f32, mint, white, 3);
@@ -650,7 +662,7 @@ pub(super) fn render_threats_gpu(
     );
 }
 
-fn draw_icbm_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), phase: f64) {
+fn draw_ingress_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), phase: f64) {
     let pal = theme::pal();
     let edge = color_rgb(pal.edge);
     let alert = color_rgb(pal.alert);
@@ -659,8 +671,8 @@ fn draw_icbm_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), ph
     let steps = 40usize;
     let h = fb.h as f64;
     for step in (0..steps).step_by(2) {
-        let p0 = icbm_point(start, target, step as f64 / steps as f64, h);
-        let p1 = icbm_point(start, target, (step + 1) as f64 / steps as f64, h);
+        let p0 = arc_point(start, target, step as f64 / steps as f64, h);
+        let p1 = arc_point(start, target, (step + 1) as f64 / steps as f64, h);
         fb.line_aa(
             (p0.0 as f32, p0.1 as f32),
             (p1.0 as f32, p1.1 as f32),
@@ -678,7 +690,7 @@ fn draw_icbm_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), ph
         if t > head {
             break;
         }
-        let next = icbm_point(start, target, t, h);
+        let next = arc_point(start, target, t, h);
         let age = head - t;
         let (rgb, hw, glow, alpha) = if age < 0.09 {
             (white, 1.0, 3.2, 0.98)
@@ -702,9 +714,17 @@ fn draw_icbm_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), ph
     }
     fb.pixel_blip(start.0 as f32, start.1 as f32, alert, warn, 3);
     if phase <= 1.0 {
-        let wh = icbm_point(start, target, phase, h);
-        fb.dot_glow(wh.0 as f32, wh.1 as f32, warn, 1.4, 5.2, 0.78, true);
-        fb.pixel_blip(wh.0 as f32, wh.1 as f32, warn, white, 2);
+        let packet_head = arc_point(start, target, phase, h);
+        fb.dot_glow(
+            packet_head.0 as f32,
+            packet_head.1 as f32,
+            warn,
+            1.4,
+            5.2,
+            0.78,
+            true,
+        );
+        fb.pixel_blip(packet_head.0 as f32, packet_head.1 as f32, warn, white, 2);
     }
     if phase > 0.90 {
         let u = ((phase - 0.90) / 0.34).clamp(0.0, 1.0) as f32;
@@ -720,5 +740,94 @@ fn draw_icbm_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64), ph
             (1.0 - u) * 0.95,
             true,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(clippy::too_many_arguments)]
+    fn shade_orbital_reference(
+        fb: &mut PixelFb,
+        globe: &Globe,
+        utc: u64,
+        night: [u8; 3],
+        rim: [u8; 3],
+    ) {
+        let sun = crate::astro::subsolar_vec(utc);
+        let (de, dn, df) = (
+            dot(globe.east, sun),
+            dot(globe.north, sun),
+            dot(globe.front, sun),
+        );
+        let (cx, cy, rad) = (
+            globe.center.0 as f32,
+            globe.center.1 as f32,
+            globe.radius as f32,
+        );
+        let step = if fb.w >= 720 { 3usize } else { 2usize };
+        let half = step as f32 * 0.5;
+        let x0 = (cx - rad - 1.0).floor().max(0.0) as usize;
+        let x1 = ((cx + rad + 1.0).ceil() as usize).min(fb.w);
+        let y0 = (cy - rad - 1.0).floor().max(0.0) as usize;
+        let y1 = ((cy + rad + 1.0).ceil() as usize).min(fb.h);
+        let inv_r = rad.recip();
+        for (ri, y) in (y0..y1).step_by(step).enumerate() {
+            let ny = (cy - (y as f32 + half)) * inv_r;
+            let ny2 = ny * ny;
+            if ny2 >= 1.0 {
+                continue;
+            }
+            for (ci, x) in (x0..x1).step_by(step).enumerate() {
+                let nx = (x as f32 + half - cx) * inv_r;
+                let r2 = nx * nx + ny2;
+                if r2 >= 1.0 {
+                    continue;
+                }
+                let nz = (1.0 - r2).sqrt();
+                let sun_dot = f64::from(ny) * dn + f64::from(nx) * de + f64::from(nz) * df;
+                let b = bayer4(ci, ri);
+                if sun_dot < 0.06 {
+                    let night_t = ((0.06 - sun_dot) * 6.0).clamp(0.0, 1.0) as f32;
+                    if night_t > b * 0.85 {
+                        fb.blend_block_u8(x, y, step, night, 215);
+                    }
+                }
+                let f = 1.0 - nz;
+                let fres = f * f * f.sqrt() * 0.45;
+                if fres > b * 0.38 {
+                    let a = (fres.min(0.42) * 256.0) as u32;
+                    fb.blend_block_u8(x, y, step, rim, a);
+                }
+            }
+        }
+        fb.ring_aa(cx, cy, rad, rim, 0.85, 2.4, 0.88, true);
+    }
+
+    #[test]
+    fn orbital_sphere_parallel_matches_serial_reference_bit_exactly() {
+        for (w, h) in [(321usize, 181usize), (722, 240)] {
+            let globe = Globe::centered(w as f64, h as f64, 18.0, -42.0, 1.0);
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(w, h, [9, 10, 11]);
+            expected.resize_fill_bg(w, h, [9, 10, 11]);
+            shade_orbital_sphere(
+                &mut actual,
+                &globe,
+                1_700_000_000,
+                [2, 8, 16],
+                [90, 180, 160],
+            );
+            shade_orbital_reference(
+                &mut expected,
+                &globe,
+                1_700_000_000,
+                [2, 8, 16],
+                [90, 180, 160],
+            );
+            assert_eq!(actual.rgba, expected.rgba, "{w}x{h}");
+        }
     }
 }

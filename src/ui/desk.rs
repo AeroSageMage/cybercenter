@@ -7,190 +7,92 @@ use ratatui::text::Span;
 
 pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hits: &mut HitMap) {
     let area = frame.area();
-    if area.width < 20 || area.height < 8 {
-        if matches!(state.screen, Screen::Opsec) {
-            opsec_pane(frame, area, state, hits);
-        } else {
-            pane(
-                frame,
-                area,
-                state,
-                state.selected,
-                &instance_snapshots(state, state.selected, raw),
-                hits,
-            );
-        }
+    let enabled = state.enabled_widget_indices();
+    if enabled.is_empty() {
+        write(
+            frame.buffer_mut(),
+            area,
+            "No enabled channels. G Configurations   R Replace",
+            fg(AMBER),
+        );
         return;
     }
-    let header_height = if area.width >= 112 && area.height >= 32 {
-        let top = u16::from(area.height >= 40);
-        masthead(
-            frame,
-            Rect {
-                y: area.y + top,
-                ..area
-            },
-            state,
-        );
-        4 + top
+    let selected = if enabled.contains(&state.selected) {
+        state.selected
     } else {
-        header(frame, area, state);
-        2
+        enabled[0]
     };
+    if area.width < 20 || area.height < 8 {
+        pane(
+            frame,
+            area,
+            state,
+            selected,
+            &instance_snapshots(state, selected, raw),
+            hits,
+        );
+        return;
+    }
+    let header_height = top_bar::render(frame, area, state, hits);
     let pad = u16::from(area.width >= 64);
     let body = Rect::new(
         area.x + pad,
         area.y + header_height,
         area.width - pad * 2,
-        area.height - header_height - 2,
+        area.height.saturating_sub(header_height + 2),
     );
     let count = capacity(area.width, area.height);
-    if matches!(state.screen, Screen::Opsec) {
-        opsec_pane(frame, body, state, hits);
-    } else if count == 1 || matches!(state.screen, Screen::Fullscreen) {
+    if count == 1 || matches!(state.screen, Screen::Fullscreen) {
         pane(
             frame,
             body,
             state,
-            state.selected,
-            &instance_snapshots(state, state.selected, raw),
+            selected,
+            &instance_snapshots(state, selected, raw),
             hits,
         );
     } else {
-        wall(frame, body, state, raw, count, hits);
+        wall(frame, body, state, raw, &enabled, hits);
     }
     footer(frame, area, state, count, hits);
 }
 
-fn header(frame: &mut Frame, area: Rect, state: &ViewState) {
-    let line = row(area, 0);
-    let buf = frame.buffer_mut();
-    theme::fill(buf, line, BAR);
-    write(buf, line, " ▞▞ ", bold(BASE).bg(MINT));
-    let brand = Rect::new(line.x + 4, line.y, 12, 1);
-    write(buf, brand, " CYBERCENTER", bold(TEXT).bg(BAR));
-    let mode = match state.mode {
-        Mode::Demo => "DEMO",
-        Mode::Default => "AUTO",
-        Mode::Live => "LIVE",
-    };
-    let stamp = clock_string(state.clock());
-    let mut status = format!(" {mode} ");
-    if area.width >= 58 {
-        status.push_str(&format!("   {stamp} "));
-    }
-    let status_width = status.len() as u16;
-    let right_x = line.right().saturating_sub(status_width).max(brand.right());
-    let status_rect = Rect::new(right_x, line.y, line.right().saturating_sub(right_x), 1);
-    write(buf, status_rect, &status, fg(MUTED));
-    write(
-        buf,
-        status_rect,
-        &format!(" {mode} "),
-        bold(if state.mode == Mode::Demo {
-            AMBER
-        } else {
-            TEAL
-        })
-        .bg(BAR),
-    );
-    if right_x > brand.right() + 4 {
-        let w = right_x - brand.right() - 1;
-        let r = Rect::new(brand.right() + 1, line.y, w, 1);
-        let name = &state.config.dashboards[state.dashboard].name;
-        let prefix = format!(
-            " /  {:02}/{:02}  ",
-            state.dashboard + 1,
-            state.config.dashboards.len()
-        );
-        write(buf, r, &format!("{prefix}{name}"), fg(TEXT));
-        write(buf, r, &prefix, fg(MUTED));
-    }
+struct SnapshotCache {
+    entries: Vec<(usize, std::sync::Arc<Sources>)>,
 }
 
-fn masthead(frame: &mut Frame, area: Rect, state: &ViewState) {
-    let buf = frame.buffer_mut();
-    let strip = Rect { height: 3, ..area };
-    theme::fill(buf, strip, BAR);
-    if state.ascii {
-        write(buf, row(strip, 1), "  // CYBERCENTER", bold(MINT));
-    } else {
-        wordmark(buf, strip);
-    }
-    let left = if state.ascii { 23 } else { 60 };
-    let end = strip.right() - 36;
-    let context = Rect::new(strip.x + left, strip.y, end - strip.x - left, 3);
-    write(
-        buf,
-        context,
-        &format!(
-            "DASHBOARD  {:02} / {:02}",
-            state.dashboard + 1,
-            state.config.dashboards.len()
-        ),
-        fg(MUTED),
-    );
-    write(
-        buf,
-        row(context, 1),
-        &state.config.dashboards[state.dashboard].name,
-        bold(TEXT),
-    );
-    if state.config.ticker
-        && !state.signals.ticker_line.is_empty()
-        && strip.right() > context.x + 16
-    {
-        let tick_r = Rect::new(
-            context.x,
-            row(strip, 2).y,
-            strip.right().saturating_sub(context.x + 1),
-            1,
-        );
-        theme::ellipsize(buf, tick_r, &state.signals.ticker_line, fg(TEAL));
-    }
-    let feeds = Rect::new(end, strip.y, 17, 3);
-    let mode = match state.mode {
-        Mode::Demo => "OFFLINE DEMO",
-        Mode::Live => "LIVE",
-        Mode::Default => "AUTO",
-    };
-    write(buf, feeds, "FEED MODE", fg(MUTED));
-    write(
-        buf,
-        row(feeds, 1),
-        mode,
-        bold(if state.mode == Mode::Demo {
-            AMBER
-        } else {
-            TEAL
-        }),
-    );
-    let clock = Rect::new(feeds.right(), strip.y, 18, 3);
-    write(buf, clock, "CLOCK", fg(MUTED));
-    write(buf, row(clock, 1), &clock_string(state.clock()), bold(TEXT));
-}
-
-fn wordmark(buf: &mut ratatui::buffer::Buffer, strip: Rect) {
-    // Four pixels across, six high. Two scan lines share one terminal cell.
-    const C: [u8; 6] = [15, 8, 8, 8, 8, 15];
-    const Y: [u8; 6] = [9, 9, 9, 6, 2, 2];
-    const B: [u8; 6] = [14, 9, 14, 9, 9, 14];
-    const E: [u8; 6] = [15, 8, 14, 8, 8, 15];
-    const R: [u8; 6] = [14, 9, 14, 12, 10, 9];
-    const N: [u8; 6] = [9, 13, 13, 11, 11, 9];
-    const T: [u8; 6] = [15, 2, 2, 2, 2, 2];
-    for (i, glyph) in [C, Y, B, E, R, C, E, N, T, E, R].iter().enumerate() {
-        for y in 0..3 {
-            for x in 0..4 {
-                let bit = 8 >> x;
-                let k = usize::from(glyph[2 * y] & bit != 0)
-                    + 2 * usize::from(glyph[2 * y + 1] & bit != 0);
-                let color = if i < 5 { MINT } else { TEAL };
-                buf[(strip.x + 2 + (i * 5 + x) as u16, strip.y + y as u16)]
-                    .set_char([' ', '▀', '▄', '█'][k])
-                    .set_fg(color);
-            }
+impl SnapshotCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::with_capacity(22),
         }
+    }
+
+    fn insert(&mut self, index: usize, sources: std::sync::Arc<Sources>) {
+        self.entries.push((index, sources));
+    }
+
+    fn get_or_insert_with(
+        &mut self,
+        index: usize,
+        make: impl FnOnce() -> std::sync::Arc<Sources>,
+    ) -> &std::sync::Arc<Sources> {
+        let pos = match self.entries.iter().position(|(i, _)| *i == index) {
+            Some(pos) => pos,
+            None => {
+                self.entries.push((index, make()));
+                self.entries.len() - 1
+            }
+        };
+        &self.entries[pos].1
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (usize, &std::sync::Arc<Sources>)> {
+        self.entries.iter().map(|(i, sources)| (*i, sources))
     }
 }
 
@@ -199,36 +101,27 @@ fn wall(
     area: Rect,
     state: &ViewState,
     raw: &Sources,
-    count: usize,
+    enabled: &[usize],
     hits: &mut HitMap,
 ) {
-    let plan = crate::layout::solve(
-        state.layout(),
-        area,
-        state.selected,
-        state.secondary,
-        state.widgets().len(),
-        count,
-    );
-    let start = state.selected / count * count;
-    let rail_data: Option<Vec<_>> = plan.rail.map(|rail| {
-        let end = (start + count).min(state.widgets().len());
-        let data: Vec<_> = (start..end)
-            .map(|i| instance_snapshots(state, i, raw))
-            .collect();
-        directory(frame, rail, state, start, &data, hits);
-        data
-    });
-    for slot in plan.panes_slice().iter().flatten() {
-        if let Some(cached) = rail_data
-            .as_ref()
-            .and_then(|d| slot.index.checked_sub(start).and_then(|k| d.get(k)))
-        {
-            pane(frame, slot.rect, state, slot.index, cached, hits);
-        } else {
-            let data = instance_snapshots(state, slot.index, raw);
-            pane(frame, slot.rect, state, slot.index, &data, hits);
+    let count = capacity(frame.area().width, frame.area().height);
+    let plan = state.layout_plan(area, count, enabled);
+    let position = enabled
+        .iter()
+        .position(|&i| i == state.selected)
+        .unwrap_or(0);
+    let start = position / count * count;
+    let mut cached = SnapshotCache::new();
+    if let Some(rail) = plan.rail {
+        for &index in enabled.iter().skip(start).take(count) {
+            cached.insert(index, instance_snapshots(state, index, raw));
         }
+        directory(frame, rail, state, start, &cached, hits);
+    }
+    for slot in plan.panes.iter().flatten() {
+        let data =
+            cached.get_or_insert_with(slot.index, || instance_snapshots(state, slot.index, raw));
+        pane(frame, slot.rect, state, slot.index, data, hits);
     }
 }
 
@@ -237,7 +130,7 @@ fn directory(
     rect: Rect,
     state: &ViewState,
     start: usize,
-    data: &[std::sync::Arc<Sources>],
+    data: &SnapshotCache,
     hits: &mut HitMap,
 ) {
     let tag = format!("{:02}–{:02}", start + 1, start + data.len());
@@ -247,8 +140,7 @@ fn directory(
     }
     let stride = ((inner.height.saturating_sub(1) as usize / data.len()).clamp(1, 3)) as u16;
     let top = u16::from(inner.height as usize > data.len() * stride as usize + 1);
-    for (n, sources) in data.iter().enumerate() {
-        let i = start + n;
+    for (n, (i, sources)) in data.iter().enumerate() {
         let y = top + n as u16 * stride;
         let line = row(inner, y);
         hits.push(
@@ -273,9 +165,10 @@ fn directory(
     }
     let used = top + data.len() as u16 * stride;
     if used < inner.height {
-        let pages = state.widgets().len().div_ceil(data.len());
+        let size = capacity(frame.area().width, frame.area().height);
+        let pages = panel_count(state).div_ceil(size);
         let status = if pages > 1 {
-            format!(" PgUp/Dn  {}/{}", start / data.len() + 1, pages)
+            format!(" PgUp/Dn  {}/{}", start / size + 1, pages)
         } else {
             format!(" {} channels", data.len())
         };
@@ -295,7 +188,7 @@ fn directory_entry(frame: &mut Frame, r: Rect, state: &ViewState, i: usize) {
     let style = if active { theme::selected() } else { fg(TEXT) };
     buf.set_style(r, style);
     let marker = if active { "▸" } else { " " };
-    let index = format!("{marker}{:02} ", i + 1);
+    let index = format!("{marker}{:02} ", state.channel_number(i));
     theme::ellipsize(buf, r, &format!("{index}{}", w.label()), style);
     if !active {
         write(buf, r, &index, fg(TEAL));
@@ -355,6 +248,16 @@ fn summary(widget: &Widget, sources: &Sources) -> String {
                 format!("{city} {temp}")
             })
             .unwrap_or_default(),
+        Kind::Seismology => s
+            .seismic
+            .as_ref()
+            .map(|r| format!("{} events · M{:.1}", r.events.len(), r.max_magnitude))
+            .unwrap_or_default(),
+        Kind::WeatherRadar => s
+            .radar
+            .as_ref()
+            .map(|r| format!("{} storms · {} active", r.cyclones.len(), r.active_count))
+            .unwrap_or_default(),
         Kind::Flights => format!("{} aircraft", s.points.len()),
         Kind::System => system_summary(s),
         _ => s
@@ -372,20 +275,6 @@ fn system_summary(s: &Snapshot) -> String {
     };
     cpu.map(|v| format!("CPU  {v:.1}%"))
         .unwrap_or_else(|| "CPU sampling".into())
-}
-
-pub(super) fn supporting(selected: usize, widget_count: usize) -> impl Iterator<Item = usize> {
-    let order = if widget_count >= 14 {
-        [9, 13, 0, 5, 3, 8]
-    } else if widget_count >= 13 {
-        [8, 12, 0, 5, 3, 9]
-    } else {
-        [8, 9, 0, 5, 3, 7]
-    };
-    order
-        .into_iter()
-        .filter(move |&i| i != selected && i < widget_count)
-        .take(5)
 }
 
 pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
@@ -424,24 +313,6 @@ pub(super) fn origin(kind: Kind, data: &Sources, mode: Mode) -> &'static str {
     }
 }
 
-fn opsec_pane(frame: &mut Frame, r: Rect, state: &ViewState, hits: &mut HitMap) {
-    let mut widget = Widget::new(Kind::Opsec, &state.config);
-    widget.id = "__opsec__".into();
-    let empty = Sources::new();
-    let scene = scene(state, &widget, &empty);
-    let inner = crate::holo::hud::plate(
-        frame,
-        r,
-        Kind::Opsec.title(),
-        "OPSEC",
-        scene.accent,
-        true,
-        state.ascii,
-    );
-    scenes::render(frame.buffer_mut(), inner, Kind::Opsec, &scene);
-    register_pane_tabs(Kind::Opsec, inner, true, &scene, hits);
-}
-
 fn pane(
     frame: &mut Frame,
     r: Rect,
@@ -453,7 +324,7 @@ fn pane(
     hits.push(r, HitTarget::Pane(index));
     let widget = &state.widgets()[index];
     let scene = scene(state, widget, data);
-    let title = format!("{:02} {}", index + 1, widget.label());
+    let title = format!("{:02} {}", state.channel_number(index), widget.label());
     let accent = if state.selected == index {
         scene.accent
     } else {
@@ -469,27 +340,54 @@ fn pane(
         state.ascii,
     );
     scenes::render(frame.buffer_mut(), inner, widget.kind, &scene);
-    register_pane_tabs(widget.kind, inner, index == state.selected, &scene, hits);
-    if index == state.selected
-        && widget.kind == Kind::Wireframe
-        && inner.width >= 27
-        && inner.height >= 9
-    {
+    if index != state.selected {
+        return;
+    }
+    hits.focused_inner = Some(inner);
+    if widget.kind == Kind::Flights {
+        if state.flight_search.active {
+            dialogs::flights(frame, inner, &state.flight_search, data);
+            return;
+        }
+        flight_controls(frame, inner, &scene, hits);
+    }
+    register_pane_tabs(widget.kind, inner, &scene, hits);
+    register_track_hits(widget.kind, inner, &scene, hits);
+    if widget.kind == Kind::Wireframe && inner.width >= 27 && inner.height >= 9 {
         let line = row(theme::inset(inner, 1, 0), inner.height - 1);
         write(frame.buffer_mut(), line, "D  Change model", fg(MUTED));
     }
 }
 
-fn register_pane_tabs(
-    kind: Kind,
-    inner: Rect,
-    selected: bool,
-    scene: &scenes::SceneState<'_>,
-    hits: &mut HitMap,
-) {
-    if !selected {
+fn flight_controls(frame: &mut Frame, inner: Rect, scene: &SceneState, hits: &mut HitMap) {
+    if inner.width < 23 || inner.is_empty() {
         return;
     }
+    let flights = scene.snapshots.get("flights");
+    // The scene reserves the first row for feed errors above the map.
+    let offset = u16::from(flights.is_some_and(|s| s.error.is_some()) && inner.height > 1);
+    let map = Rect::new(
+        inner.x,
+        inner.y + offset,
+        inner.width,
+        inner.height - offset,
+    );
+    if flights.is_some_and(|s| !s.points.is_empty()) && !scene.tracking.is_some_and(|t| t.table) {
+        push_tabs(
+            hits,
+            &crate::map_proj::tab_rects(map, scene.air_projection),
+            HitTarget::AirProjTab,
+        );
+    }
+    let line = row(map, 0);
+    if line.width >= 48 {
+        let pill = Rect::new(line.right() - 23, line.y, 10, line.height);
+        write(frame.buffer_mut(), pill, "[F] SEARCH", bold(BASE).bg(TEAL));
+        hits.push(pill, HitTarget::FlightSearch);
+    }
+}
+
+fn register_pane_tabs(kind: Kind, inner: Rect, scene: &scenes::SceneState<'_>, hits: &mut HitMap) {
     match kind {
         Kind::Scope => push_tabs(
             hits,
@@ -516,16 +414,30 @@ fn register_pane_tabs(
             &crate::matrix::tab_rects(inner, scene.matrix_mode),
             HitTarget::MatrixTab,
         ),
-        Kind::Flights if !scene.tracking.is_some_and(|t| t.table) => push_tabs(
-            hits,
-            &crate::map_proj::tab_rects(inner, scene.air_projection),
-            HitTarget::AirProjTab,
-        ),
         Kind::GlobalThreats => push_tabs(
             hits,
             &crate::global_threats::tab_rects(inner, scene.global_threat_ctrl.view),
             HitTarget::GlobalThreatTab,
         ),
+        Kind::Seismology => push_tabs(
+            hits,
+            &crate::seismology::tab_rects(inner, scene.seismic_ctrl.view),
+            HitTarget::SeismicTab,
+        ),
+        Kind::WeatherRadar => {
+            push_tabs(
+                hits,
+                &crate::radar_view::tab_rects(inner, scene.radar_ctrl.view),
+                HitTarget::RadarTab,
+            );
+            if scene.radar_ctrl.view == crate::radar_view::RadarView::Cyclone {
+                push_tabs(
+                    hits,
+                    &crate::radar_view::proj_tab_rects(inner, scene.radar_ctrl.projection),
+                    HitTarget::RadarProjTab,
+                );
+            }
+        }
         Kind::Opsec => {
             push_tabs(
                 hits,
@@ -541,6 +453,63 @@ fn register_pane_tabs(
     }
 }
 
+fn register_track_hits(kind: Kind, inner: Rect, scene: &scenes::SceneState<'_>, hits: &mut HitMap) {
+    let (tour, items) = match kind {
+        Kind::WeatherRadar => crate::radar_view::interactive_rects(
+            inner,
+            scene
+                .snapshots
+                .get("radar")
+                .and_then(|s| s.radar.as_deref()),
+            scene.radar_ctrl,
+            scene.tick,
+            scene.observer,
+            scene.ascii,
+        ),
+        Kind::Flights | Kind::Satellites => crate::scenes::tracked_list_hits(inner, kind, scene),
+        Kind::Seismology => {
+            let pill = crate::seismology::tour_pill_rect(
+                inner,
+                scene
+                    .snapshots
+                    .get("seismology")
+                    .and_then(|s| s.seismic.as_deref()),
+                scene.seismic_ctrl,
+                scene.tick,
+                scene.ascii,
+            );
+            ((!pill.is_empty()).then_some(pill), Vec::new())
+        }
+        Kind::GlobalThreats => {
+            let pill = crate::global_threats::tour_pill_rect(inner);
+            ((!pill.is_empty()).then_some(pill), Vec::new())
+        }
+        Kind::Weather => scene
+            .snapshots
+            .get("weather")
+            .map_or((None, Vec::new()), |s| {
+                crate::weather_view::interactive_rects(inner, s)
+            }),
+        Kind::Stocks => scene
+            .snapshots
+            .get("stocks")
+            .map_or((None, Vec::new()), |s| {
+                crate::stocks_view::interactive_rects(inner, s)
+            }),
+        _ => (None, Vec::new()),
+    };
+    if let Some(rect) = tour
+        && !rect.is_empty()
+    {
+        hits.push(rect, HitTarget::ToggleTour);
+    }
+    for (rect, idx) in items {
+        if !rect.is_empty() {
+            hits.push(rect, HitTarget::SelectTrackItem(idx));
+        }
+    }
+}
+
 fn push_tabs(hits: &mut HitMap, tabs: &[(Rect, u8)], target: fn(u8) -> HitTarget) {
     for &(rect, tab) in tabs {
         if !rect.is_empty() {
@@ -549,17 +518,38 @@ fn push_tabs(hits: &mut HitMap, tabs: &[(Rect, u8)], target: fn(u8) -> HitTarget
     }
 }
 
+fn write_rule(buf: &mut ratatui::buffer::Buffer, r: Rect, style: ratatui::style::Style) {
+    const RULE_CHUNK: &str = "────────────────────────────────────────────────────────────────";
+    if r.is_empty() {
+        return;
+    }
+    let chunk_width = RULE_CHUNK.chars().count() as u16;
+    let mut x = r.x;
+    let mut remaining = r.width;
+    while remaining > 0 {
+        let width = remaining.min(chunk_width);
+        let bytes = usize::from(width) * '─'.len_utf8();
+        write(
+            buf,
+            Rect::new(x, r.y, width, r.height),
+            &RULE_CHUNK[..bytes],
+            style,
+        );
+        x = x.saturating_add(width);
+        remaining -= width;
+    }
+}
+
 fn footer(frame: &mut Frame, area: Rect, state: &ViewState, count: usize, hits: &mut HitMap) {
     let top = row(area, area.height - 2);
     let line = row(area, area.height - 1);
     let buf = frame.buffer_mut();
-    let rule = "─".repeat(area.width as usize);
-    write(buf, top, &rule, fg(EDGE));
+    write_rule(buf, top, fg(EDGE));
     if !state.notice.is_empty() {
         write(buf, top, &format!(" {} ", state.notice), fg(AMBER).bg(BASE));
     }
     theme::fill(buf, line, BAR);
-    let focus = if matches!(state.screen, Screen::Fullscreen | Screen::Opsec) {
+    let focus = if matches!(state.screen, Screen::Fullscreen) {
         ("Esc", "Back")
     } else {
         ("Enter", "Focus")
@@ -675,4 +665,68 @@ fn motion_status(state: &ViewState, width: u16, keys_width: u16) -> String {
         return compact;
     }
     format!(" {motion} ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    fn control_desk_state(widget_count: usize, selected: usize) -> ViewState {
+        let mut config = crate::config::Config::default();
+        config.ensure_dashboards();
+        let template = config.clone();
+        let widgets = &mut config.dashboards[0].widgets;
+        while widgets.len() < widget_count {
+            widgets.push(crate::config::Widget::new(
+                crate::scenes::Kind::PulseLog,
+                &template,
+            ));
+        }
+        ViewState {
+            flight_search: Default::default(),
+            tick: 30,
+            seed: 1,
+            selected,
+            secondary: selected,
+            paused: false,
+            ascii: false,
+            reduced_color: false,
+            mode: Mode::Live,
+            config,
+            dashboard: 0,
+            capacity: 16,
+            screen: Screen::Dashboard,
+            notice: String::new(),
+            telemetry_pages: Default::default(),
+            telemetry_ctrls: Default::default(),
+            scope_modes: Default::default(),
+            plasma_modes: Default::default(),
+            plasma_salts: Default::default(),
+            starfield_modes: Default::default(),
+            starfield_salts: Default::default(),
+            matrix_modes: Default::default(),
+            matrix_salts: Default::default(),
+            air_projections: Default::default(),
+            opsec_ctrls: Default::default(),
+            global_threat_ctrls: Default::default(),
+            seismic_ctrls: Default::default(),
+            radar_ctrls: Default::default(),
+            orbit_cameras: Default::default(),
+            tracking: Default::default(),
+            audio: Default::default(),
+            signals: Default::default(),
+            ai_usage: Default::default(),
+        }
+    }
+
+    #[test]
+    fn control_desk_page_two_with_28_widgets_does_not_overflow_snapshot_cache() {
+        let state = control_desk_state(28, 20);
+        assert_eq!(state.enabled_widget_indices().len(), 28);
+        let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &state, &Sources::new()))
+            .unwrap();
+    }
 }

@@ -7,7 +7,7 @@ use crate::{
         braille::{self, BrailleGrid},
         kitty, palette_hash, sig_hash,
     },
-    model::{Point, Snapshot},
+    model::{Indicators, Point, Snapshot, ThreatIp},
     orbit::{EARTH_KM, Vec3, add, cross, direction, dot, scale},
     scenes::{Kind, SceneState},
     theme::{self, AMBER, BAR, CORAL, EDGE, GRID, MINT, MUTED, TEAL, TEXT, bold, fg, row, write},
@@ -414,8 +414,8 @@ fn orbital(grid: &mut BrailleGrid, points: &[Point], i: usize, c: Camera) -> Opt
 fn make_globe(grid: &BrailleGrid, points: &[Point], i: usize, c: Camera) -> Globe {
     let mut globe = Globe::new(grid, c);
     if let Some(o) = &points[i].orbit {
-        let apogee = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
-        globe.radius /= (apogee / (1.15 * EARTH_KM)).max(1.);
+        let orbit_ceiling = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
+        globe.radius /= (orbit_ceiling / (1.15 * EARTH_KM)).max(1.);
     }
     globe.focus(scale(
         direction(c.lat, c.lon),
@@ -572,6 +572,41 @@ fn air_overlays(
     Some(anchor)
 }
 
+fn map_layout(r: Rect, top_rows: u16, orbital_view: bool) -> (Rect, u16, bool, bool) {
+    let side = if orbital_view {
+        r.width >= 90 && r.height >= 12
+    } else {
+        r.width >= 74 && r.height >= 15
+    };
+    let hint = r.width >= 38 && r.height >= 10;
+    let bottom = if side { 0 } else { 2 };
+    let body = Rect::new(
+        r.x,
+        r.y + top_rows,
+        r.width,
+        r.height.saturating_sub(top_rows + bottom + u16::from(hint)),
+    );
+    let abridged = orbital_view && !side && body.width >= 34 && body.height >= 6;
+    let side_w = detail_width(side, abridged, orbital_view, body);
+    (body, side_w, side, hint)
+}
+
+fn detail_width(side: bool, abridged: bool, orbital_view: bool, body: Rect) -> u16 {
+    if side {
+        if !orbital_view {
+            37
+        } else if body.width >= 96 {
+            32
+        } else {
+            30
+        }
+    } else if abridged {
+        ((u32::from(body.width) * 38) / 100).clamp(14, 19) as u16
+    } else {
+        0
+    }
+}
+
 pub(crate) fn render(buf: &mut Buffer, r: Rect, kind: Kind, state: &SceneState, s: &Snapshot) {
     let track = state.tracking.cloned().unwrap_or_default();
     let (i, locked) = track.selection(s, state.tick);
@@ -589,59 +624,31 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, kind: Kind, state: &SceneState, 
         crate::map_proj::draw_tabs(buf, row(r, 1), state.air_projection, state.ascii);
     }
     let top_rows = 1 + u16::from(show_proj_tabs);
-    let side = r.width >= 90 && r.height >= 12;
-    let hint = r.width >= 38 && r.height >= 10;
-    let bottom = if side { 0 } else { 2 };
-    let body = Rect::new(
-        r.x,
-        r.y + top_rows,
-        r.width,
-        r.height.saturating_sub(top_rows + bottom + u16::from(hint)),
-    );
-    let abridged = orbital_view && !side && body.width >= 34 && body.height >= 6;
-    let side_w = if side {
-        if orbital_view && body.width >= 96 {
-            32
-        } else {
-            30
-        }
-    } else if abridged {
-        ((u32::from(body.width) * 38) / 100).clamp(14, 19) as u16
-    } else {
-        0
-    };
+    let (body, side_w, side, hint) = map_layout(r, top_rows, orbital_view);
     let map = Rect {
         width: body.width.saturating_sub(side_w),
         ..body
     };
     draw_map_plot(buf, map, orbital_view, state, &s.points, i, camera, slew);
-    if side {
+    if side_w > 0 {
         let side_r = Rect::new(
             map.right() + 1,
             body.y,
             side_w.saturating_sub(1),
             body.height,
         );
-        if orbital_view {
-            crate::sat_card::render(buf, side_r, p, state);
-        } else {
-            details(buf, side_r, p, kind);
+        match (orbital_view, side) {
+            (false, _) => details(buf, side_r, p, state.observer),
+            (true, true) => crate::sat_card::render(buf, side_r, p, state),
+            (true, false) => crate::sat_card::render_abridged(buf, side_r, p, state),
         }
-    } else {
-        if abridged {
-            let abr_r = Rect::new(
-                map.right() + 1,
-                body.y,
-                side_w.saturating_sub(1),
-                body.height,
-            );
-            crate::sat_card::render_abridged(buf, abr_r, p, state);
-        }
+    }
+    if !side {
         let comp_r = Rect::new(
             r.x,
             body.bottom(),
             r.width,
-            bottom.min(r.height.saturating_sub(top_rows)),
+            2.min(r.height.saturating_sub(top_rows)),
         );
         compact(buf, comp_r, p, kind);
     }
@@ -841,8 +848,9 @@ fn compute_anchor_only(
     let xy = if orbital_view {
         let mut globe = Globe::new_dims(w, h, camera);
         if let Some(o) = &points[i].orbit {
-            let apogee = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
-            globe.radius /= (apogee / (1.15 * EARTH_KM)).max(1.);
+            let orbit_ceiling =
+                o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
+            globe.radius /= (orbit_ceiling / (1.15 * EARTH_KM)).max(1.);
         }
         globe.focus(scale(
             direction(camera.lat, camera.lon),
@@ -869,25 +877,165 @@ fn compute_anchor_only(
 
 fn draw_map_hint(buf: &mut Buffer, r: Rect, orbital_view: bool, ascii: bool) {
     let arrows = if ascii { "</>" } else { "←/→" };
-    let guide = if r.width >= 58 {
+    let guide = if r.width >= 66 {
         if orbital_view {
-            format!("{arrows} Target   +/- Zoom   V Radar/List   T Tour")
+            format!("{arrows}/Click Target   +/- Zoom   V Radar/List   T Lock/Tour")
         } else {
-            format!("{arrows} Target   +/- Zoom   M Proj   V List   T Tour")
+            format!("{arrows}/Click Target  +/- Zoom  F Search  D Proj  V List  T Lock/Tour")
         }
     } else if orbital_view {
-        format!("{arrows} Pick  +/- Zoom  V View  T Tour")
+        format!("{arrows} Pick  +/- Zoom  V View  T Lock/Tour")
     } else {
-        format!("{arrows} Pick  +/-  M Proj  V List  T Tour")
+        format!("{arrows} Pick  F Search  D Proj  V List  T Lock/Tour")
     };
     write(buf, row(r, r.height - 1), &guide, fg(MUTED));
 }
-pub(crate) struct ThreatTrajectory {
+
+pub(crate) fn tour_pill_rect(r: Rect) -> Rect {
+    if r.is_empty() || r.width < 37 {
+        return Rect::default();
+    }
+    let line = theme::row(r, 0);
+    Rect::new(line.right().saturating_sub(12), line.y, 6, 1)
+}
+
+pub(crate) fn pick_point_at(
+    col: u16,
+    row_y: u16,
+    r: Rect,
+    kind: Kind,
+    state: &SceneState,
+    s: &Snapshot,
+) -> Option<usize> {
+    if s.points.is_empty() || r.is_empty() {
+        return None;
+    }
+    let track = state.tracking.cloned().unwrap_or_default();
+    if track.table || track.radar {
+        return None;
+    }
+    let (i, locked) = track.selection(s, state.tick);
+    let orbital_view = kind == Kind::Satellites;
+    let use_mercator_slew =
+        !orbital_view && state.air_projection == crate::map_proj::AirProjection::Mercator;
+    let (cam, _) = camera(&s.points, i, state.tick, &track, locked, use_mercator_slew);
+    let show_proj_tabs = !orbital_view && r.width >= 34 && r.height >= 10;
+    let top_rows = 1 + u16::from(show_proj_tabs);
+    let (body, side_w, _, _) = map_layout(r, top_rows, orbital_view);
+    let map = Rect {
+        width: body.width.saturating_sub(side_w),
+        ..body
+    };
+    if col < map.x || col >= map.right() || row_y < map.y || row_y >= map.bottom() {
+        return None;
+    }
+    let w = f64::from(map.width) * 2.0;
+    let h = f64::from(map.height) * 4.0;
+    if orbital_view {
+        pick_orbital_point((col, row_y), map, (w, h), &s.points, i, cam)
+    } else {
+        pick_air_point(
+            (col, row_y),
+            map,
+            (w, h),
+            &s.points,
+            cam,
+            state.air_projection,
+        )
+    }
+}
+
+fn pick_orbital_point(
+    click: (u16, u16),
+    map: Rect,
+    dims: (f64, f64),
+    points: &[Point],
+    i: usize,
+    cam: Camera,
+) -> Option<usize> {
+    let mut globe = Globe::new_dims(dims.0, dims.1, cam);
+    if let Some(o) = &points[i].orbit {
+        let orbit_ceiling = o.semilatus_km / (1. - crate::orbit::norm(o.eccentricity)).max(0.001);
+        globe.radius /= (orbit_ceiling / (1.15 * EARTH_KM)).max(1.);
+    }
+    globe.focus(scale(
+        direction(cam.lat, cam.lon),
+        1. + points[i].value / EARTH_KM,
+    ));
+    let mut best: Option<(usize, f64)> = None;
+    for (idx, p) in points.iter().enumerate() {
+        let pos = scale(direction(p.lat, p.lon), 1. + p.value / EARTH_KM);
+        let Some((px, py)) = globe.project(pos) else {
+            continue;
+        };
+        let d = (f64::from(map.x) + px / 2.0 - f64::from(click.0))
+            .hypot(f64::from(map.y) + py / 4.0 - f64::from(click.1));
+        if d <= 4.5 && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((idx, d));
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+fn pick_air_point(
+    click: (u16, u16),
+    map: Rect,
+    dims: (f64, f64),
+    points: &[Point],
+    cam: Camera,
+    air_proj: crate::map_proj::AirProjection,
+) -> Option<usize> {
+    let proj = crate::map_proj::AirProj::new(dims.0, dims.1, cam.lat, cam.lon, cam.zoom, air_proj);
+    let mut best: Option<(usize, f64)> = None;
+    for (idx, p) in points.iter().enumerate() {
+        let Some((px, py)) = proj.project(p.lat, p.lon) else {
+            continue;
+        };
+        let d = (f64::from(map.x) + px / 2.0 - f64::from(click.0))
+            .hypot(f64::from(map.y) + py / 4.0 - f64::from(click.1));
+        if d <= 4.5 && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((idx, d));
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+pub(crate) struct ThreatFlow {
     pub code: String,
     pub count: usize,
     pub phase: f64,
     pub status: &'static str,
+    pub proto: &'static str,
+    pub src_ip: String,
+    pub vector: String,
+    pub asn: u64,
+    pub sensors: u32,
+    pub pkt_bytes: u16,
 }
+
+struct FlowTelemetry {
+    proto: &'static str,
+    src_ip: String,
+    vector: String,
+    asn: u64,
+    sensors: u32,
+    pkt_bytes: u16,
+}
+
+const PROTOCOL_RULES: &[(&str, &str, u16)] = &[
+    ("ms17", "TCP/445", 1024),
+    ("smb", "TCP/445", 1024),
+    ("vpn", "UDP/500", 496),
+    ("ike", "UDP/500", 496),
+    ("router", "TCP/80", 736),
+    ("http", "TCP/80", 736),
+    ("ssh", "TCP/22", 312),
+    ("shell", "TCP/22", 288),
+    ("malware", "TCP/443", 1380),
+    ("c2", "TCP/443", 1024),
+    ("telnet", "TCP/23", 160),
+    ("rdp", "TCP/3389", 916),
+    ("dns", "UDP/53", 1232),
+];
 
 pub(crate) fn aspect_locked_map_rect(area: Rect) -> Rect {
     if area.width < 8 || area.height < 4 {
@@ -908,11 +1056,11 @@ pub(crate) fn aspect_locked_map_rect(area: Rect) -> Rect {
 pub(crate) fn threat_attack_map(
     buf: &mut Buffer,
     area: Rect,
-    countries: &std::collections::BTreeMap<String, usize>,
+    s: &Indicators,
     host: (&str, f64, f64),
     tick: u64,
     ascii: bool,
-) -> Vec<ThreatTrajectory> {
+) -> Vec<ThreatFlow> {
     if area.is_empty() {
         return Vec::new();
     }
@@ -922,7 +1070,7 @@ pub(crate) fn threat_attack_map(
         lon: 0.0,
         zoom: 1.0,
     };
-    let origins = sorted_origins(countries);
+    let origins = sorted_origins(&s.countries);
     let sig = sig_hash(&[
         303,
         tick,
@@ -938,22 +1086,29 @@ pub(crate) fn threat_attack_map(
     let vh = f64::from(map_rect.height) * 4.0;
     let world = World::new_dims(vw, vh, cam, Projection::Geographic);
     let host_xy = world.xy(host.1, host.2);
-    let mut trajectories = Vec::with_capacity(origins.len());
-    let mut warheads = Vec::new();
+    let mut flows = Vec::with_capacity(origins.len());
+    let mut packet_heads = Vec::new();
     let mut origin_pins = Vec::new();
     for (idx, (code, count, lat, lon)) in origins.iter().enumerate() {
         let (olat, olon) = separate_origin(*lat, *lon, host.1, host.2);
         let start = world.xy(olat, olon);
         let phase = (tick as f64 * 0.015 + idx as f64 * 0.27) % 1.24;
         if phase <= 1.0 {
-            warheads.push(icbm_point(start, host_xy, phase, vh));
+            packet_heads.push(arc_point(start, host_xy, phase, vh));
         }
         origin_pins.push((start, code.clone()));
-        trajectories.push(ThreatTrajectory {
+        let telemetry = flow_telemetry(s, code, idx, tick);
+        flows.push(ThreatFlow {
             code: code.clone(),
             count: *count,
             phase: phase.min(1.0),
-            status: icbm_status(phase),
+            status: flow_status(phase),
+            proto: telemetry.proto,
+            src_ip: telemetry.src_ip,
+            vector: telemetry.vector,
+            asn: telemetry.asn,
+            sensors: telemetry.sensors,
+            pkt_bytes: telemetry.pkt_bytes,
         });
     }
     if gpu_drawn {
@@ -964,7 +1119,7 @@ pub(crate) fn threat_attack_map(
             world.base(grid);
             for (idx, (start, _)) in origin_pins.iter().enumerate() {
                 let phase = (tick as f64 * 0.015 + idx as f64 * 0.27) % 1.24;
-                draw_icbm_arc_braille(grid, *start, host_xy, phase);
+                draw_ingress_arc_braille(grid, *start, host_xy, phase);
             }
             grid.ring(host_xy, 3.0, MINT, 3);
         });
@@ -974,11 +1129,100 @@ pub(crate) fn threat_attack_map(
             host_xy,
             host.0,
             &origin_pins,
-            &warheads,
+            &packet_heads,
             ascii,
         );
     }
-    trajectories
+    flows
+}
+
+fn flow_telemetry(s: &Indicators, code: &str, idx: usize, tick: u64) -> FlowTelemetry {
+    if let Some(rec) = pick_record(&s.records, code, tick, idx) {
+        return record_telemetry(rec);
+    }
+    fallback_telemetry(s, idx)
+}
+
+fn pick_record<'a>(
+    records: &'a [ThreatIp],
+    code: &str,
+    tick: u64,
+    idx: usize,
+) -> Option<&'a ThreatIp> {
+    let matches: Vec<_> = records
+        .iter()
+        .filter(|rec| rec.country.eq_ignore_ascii_case(code))
+        .collect();
+    if matches.is_empty() {
+        return None;
+    }
+    let cycle = ((tick as f64 * 0.015 + idx as f64 * 0.27) / 1.24).floor() as usize;
+    Some(matches[cycle % matches.len()])
+}
+
+fn record_telemetry(rec: &ThreatIp) -> FlowTelemetry {
+    let (proto, pkt_bytes) = protocol_for(&rec.top_threat, &rec.category);
+    FlowTelemetry {
+        proto,
+        src_ip: rec.ip.clone(),
+        vector: rec.top_threat.clone(),
+        asn: rec.asn,
+        sensors: rec.sensors,
+        pkt_bytes,
+    }
+}
+
+fn fallback_telemetry(s: &Indicators, idx: usize) -> FlowTelemetry {
+    let vector = fallback_vector(s, idx);
+    let (proto, pkt_bytes) = protocol_for(&vector, "");
+    FlowTelemetry {
+        proto,
+        src_ip: "-".into(),
+        vector,
+        asn: 0,
+        sensors: 0,
+        pkt_bytes,
+    }
+}
+
+fn fallback_vector(s: &Indicators, idx: usize) -> String {
+    let mut items: Vec<_> = s.families.iter().collect();
+    items.sort_by_key(|(name, count)| (std::cmp::Reverse(**count), *name));
+    if items.is_empty() {
+        return "unclassified-scan".into();
+    }
+    items[idx % items.len()].0.clone()
+}
+
+fn protocol_for(vector: &str, category: &str) -> (&'static str, u16) {
+    let text = vector.to_ascii_lowercase();
+    for &(keyword, proto, pkt_bytes) in PROTOCOL_RULES {
+        if text.contains(keyword) {
+            return (proto, pkt_bytes);
+        }
+    }
+    category_protocol(category)
+}
+
+fn category_protocol(category: &str) -> (&'static str, u16) {
+    match category.as_bytes().first() {
+        Some(b'A') => ("TCP/SYN", 64),
+        Some(b'B') => ("TCP/80", 512),
+        Some(b'C') => ("TCP/445", 640),
+        _ => ("TCP/SYN", 64),
+    }
+}
+
+fn flow_status(phase: f64) -> &'static str {
+    if phase >= 0.92 {
+        "DROP!"
+    } else if phase >= 0.65 {
+        "INSPECT"
+    } else if phase >= 0.28 {
+        "TRANSIT"
+    } else {
+        "SYN"
+    }
 }
 
 fn sorted_origins(
@@ -1004,7 +1248,7 @@ pub(super) fn separate_origin(lat: f64, lon: f64, hlat: f64, hlon: f64) -> (f64,
     }
 }
 
-pub(super) fn icbm_point(a: (f64, f64), b: (f64, f64), t: f64, max_h: f64) -> (f64, f64) {
+pub(super) fn arc_point(a: (f64, f64), b: (f64, f64), t: f64, max_h: f64) -> (f64, f64) {
     let dist = (b.0 - a.0).hypot(b.1 - a.1);
     let mid_y = 0.5 * (a.1 + b.1);
     let headroom = (mid_y - max_h * 0.04).max(4.0);
@@ -1015,19 +1259,7 @@ pub(super) fn icbm_point(a: (f64, f64), b: (f64, f64), t: f64, max_h: f64) -> (f
     (x, y)
 }
 
-fn icbm_status(phase: f64) -> &'static str {
-    if phase >= 0.92 {
-        "IMPACT!"
-    } else if phase >= 0.65 {
-        "TERMINAL"
-    } else if phase >= 0.28 {
-        "APOGEE"
-    } else {
-        "BOOST"
-    }
-}
-
-fn draw_icbm_arc_braille(
+fn draw_ingress_arc_braille(
     grid: &mut BrailleGrid,
     start: (f64, f64),
     target: (f64, f64),
@@ -1036,7 +1268,7 @@ fn draw_icbm_arc_braille(
     let steps = 28usize;
     let h = grid.height();
     for step in (0..=steps).step_by(2) {
-        let p = icbm_point(start, target, step as f64 / steps as f64, h);
+        let p = arc_point(start, target, step as f64 / steps as f64, h);
         grid.dot(p.0, p.1, EDGE, 1);
     }
     let head = phase.min(1.0);
@@ -1046,7 +1278,7 @@ fn draw_icbm_arc_braille(
         if t > head {
             break;
         }
-        let next = icbm_point(start, target, t, h);
+        let next = arc_point(start, target, t, h);
         let age = head - t;
         let (ink, pri) = if age < 0.14 {
             (AMBER, 4)
@@ -1107,11 +1339,11 @@ fn stamp_threat_markers(
     host_xy: (f64, f64),
     host_name: &str,
     origins: &[((f64, f64), String)],
-    warheads: &[(f64, f64)],
+    packet_heads: &[(f64, f64)],
     ascii: bool,
 ) {
     stamp_threat_origins(buf, r, origins, ascii);
-    stamp_threat_warheads(buf, r, warheads, ascii);
+    stamp_threat_packet_heads(buf, r, packet_heads, ascii);
     stamp_threat_host(buf, r, host_xy, host_name, ascii);
 }
 
@@ -1129,10 +1361,10 @@ fn stamp_threat_origins(buf: &mut Buffer, r: Rect, origins: &[((f64, f64), Strin
     }
 }
 
-fn stamp_threat_warheads(buf: &mut Buffer, r: Rect, warheads: &[(f64, f64)], ascii: bool) {
+fn stamp_threat_packet_heads(buf: &mut Buffer, r: Rect, packet_heads: &[(f64, f64)], ascii: bool) {
     let glyph = if ascii { '*' } else { '◆' };
     let warn = theme::pal().warn;
-    for &xy in warheads {
+    for &xy in packet_heads {
         if let Some((cx, cy)) = plot_to_cell(r, xy) {
             buf[(cx, cy)].set_char(glyph).set_style(bold(warn));
         }
@@ -1161,9 +1393,7 @@ fn header(buf: &mut Buffer, r: Rect, kind: Kind, i: usize, total: usize, locked:
     } else {
         "WORLD AIRSPACE"
     };
-    let mode = if locked { "LOCK" } else { "TOUR" };
     let line = theme::row(r, 0);
-    let status = format!("{mode}  {:.1}x ", zoom);
     theme::fill(buf, line, BAR);
     write(
         buf,
@@ -1172,7 +1402,15 @@ fn header(buf: &mut Buffer, r: Rect, kind: Kind, i: usize, total: usize, locked:
         bold(TEAL),
     );
     if r.width >= 37 {
-        theme::right(buf, line, &status, fg(TEXT));
+        let pill = tour_pill_rect(r);
+        let (tag, style) = if locked {
+            ("[LOCK]", bold(theme::BASE).bg(AMBER))
+        } else {
+            ("[TOUR]", bold(TEAL).bg(BAR))
+        };
+        buf.set_style(pill, style);
+        write(buf, pill, tag, style);
+        theme::right(buf, line, &format!(" {:.1}x ", zoom), fg(TEXT));
     }
 }
 fn compact(buf: &mut Buffer, r: Rect, p: &Point, kind: Kind) {
@@ -1226,53 +1464,122 @@ pub(crate) fn number(value: Option<f64>, digits: usize) -> String {
         .map(|v| format!("{v:.digits$}"))
         .unwrap_or_else(|| "—".into())
 }
-fn details(buf: &mut Buffer, r: Rect, p: &Point, kind: Kind) {
-    write(buf, row(r, 1), "TRACKED OBJECT", fg(MUTED));
-    theme::ellipsize(buf, row(r, 2), &p.label, bold(AMBER));
-    let mut pairs = vec![
-        ("Latitude", format!("{:+.2}°", p.lat)),
-        ("Longitude", format!("{:+.2}°", p.lon)),
-    ];
-    if kind == Kind::Satellites {
-        pairs.push(("Altitude", format!("{:.1} km", p.value)));
-        if let Some(o) = &p.orbit {
-            pairs.extend([
-                ("NORAD", o.norad.to_string()),
-                (
-                    "Inclination",
-                    format!("{:.1}°", o.normal[2].clamp(-1., 1.).acos().to_degrees()),
-                ),
-                ("Period", format!("{:.1} min", o.period_min)),
-                ("Path", "Osculating orbit".into()),
-            ]);
-        } else {
-            pairs.push(("Path", "Unavailable".into()));
-        }
+fn observer_range(p: &Point, lat: f64, lon: f64) -> (f64, f64) {
+    let observer = direction(lat, lon);
+    let target = direction(p.lat, p.lon);
+    let east = direction(0., lon + 90.);
+    let north = cross(observer, east);
+    let distance = EARTH_KM * dot(observer, target).clamp(-1., 1.).acos();
+    let bearing = dot(target, east)
+        .atan2(dot(target, north))
+        .to_degrees()
+        .rem_euclid(360.);
+    (distance, bearing)
+}
+
+fn known(text: &str) -> &str {
+    if text.trim().is_empty() {
+        "—"
     } else {
-        pairs.push(("Speed", format!("{} m/s", speed(p))));
-        if let Some(a) = &p.aircraft {
-            pairs.extend([
-                ("ICAO24", a.icao.to_uppercase()),
-                ("Altitude", format!("{} m", number(a.altitude_m, 0))),
-                ("Heading", format!("{}°", number(a.heading, 0))),
-                ("Origin", a.country.clone()),
-                (
-                    "State",
-                    match a.on_ground {
-                        Some(true) => "On ground",
-                        Some(false) => "Airborne",
-                        None => "Unknown",
-                    }
-                    .into(),
-                ),
-            ]);
-        }
+        text.trim()
     }
-    let stride = if r.height >= 21 { 2 } else { 1 };
-    for (j, (label, value)) in pairs.iter().enumerate() {
-        let line = row(r, 4 + j as u16 * stride);
+}
+
+fn details(buf: &mut Buffer, r: Rect, p: &Point, observer: (&str, f64, f64)) {
+    let fallback = crate::model::Aircraft {
+        speed_ms: Some(p.value),
+        ..Default::default()
+    };
+    let a = p.aircraft.as_deref().unwrap_or(&fallback);
+    let (distance, bearing) = observer_range(p, observer.1, observer.2);
+    let emergency = matches!(a.squawk.trim(), "7500" | "7600" | "7700");
+    let status = match a.on_ground {
+        Some(true) => "ON GROUND",
+        Some(false) => "AIRBORNE",
+        None => "UNKNOWN",
+    };
+    let rate = a
+        .baro_rate_fpm
+        .map_or_else(|| "—".into(), |v| format!("{v:+.0} fpm"));
+    let squawk = if emergency {
+        format!("{} EMERGENCY", a.squawk)
+    } else {
+        known(&a.squawk).to_string()
+    };
+    // Combine shorter fields before sacrificing coordinates or observer range.
+    let callsign = if r.height < 13 {
+        format!("{}  {status}", known(&p.label))
+    } else {
+        known(&p.label).to_string()
+    };
+    let mut fields = vec![
+        ("CALLSIGN", callsign),
+        ("ICAO24 HEX", known(&a.icao).to_uppercase()),
+        ("SQUAWK", squawk),
+        (
+            "TYPE / REG",
+            format!("{} / {}", known(&a.aircraft_type), known(&a.registration)),
+        ),
+    ];
+    if r.height < 14 {
+        fields.push((
+            "OP / CTY",
+            format!("{} / {}", known(&a.operator), known(&a.country)),
+        ));
+    } else {
+        fields.push(("OPERATOR", known(&a.operator).into()));
+        fields.push(("COUNTRY", known(&a.country).into()));
+    }
+    fields.extend([
+        (
+            "BARO ALT",
+            format!(
+                "{} ft / {} m",
+                number(a.altitude_m.map(|v| v / 0.3048), 0),
+                number(a.altitude_m, 0)
+            ),
+        ),
+        ("CLIMB/DESC", rate),
+        (
+            "GND SPEED",
+            format!(
+                "{} kt / {} km/h",
+                number(a.speed_ms.map(|v| v * 3.6 / 1.852), 0),
+                number(a.speed_ms.map(|v| v * 3.6), 0)
+            ),
+        ),
+        ("HEADING", format!("{}°", number(a.heading, 0))),
+    ]);
+    if r.height >= 13 {
+        fields.push(("STATUS", status.into()));
+    }
+    fields.extend([
+        ("LAT / LON", format!("{:+.4}° {:+.4}°", p.lat, p.lon)),
+        ("DIST / BRG", format!("{distance:.1} km / {bearing:05.1}°")),
+        ("OBSERVER", observer.0.into()),
+    ]);
+    draw_dossier(buf, r, &fields, emergency);
+}
+
+fn draw_dossier(buf: &mut Buffer, r: Rect, fields: &[(&str, String)], emergency: bool) {
+    write(buf, row(r, 0), "FLIGHT TELEMETRY DOSSIER", bold(MINT));
+    let step = if r.height >= 32 { 2 } else { 1 };
+    for (i, (label, value)) in fields.iter().enumerate() {
+        let line = row(r, (i as u16 + 1) * step);
+        let ink = match *label {
+            "SQUAWK" if emergency => bold(CORAL),
+            "CALLSIGN" => bold(AMBER),
+            "STATUS" => bold(TEAL),
+            _ => fg(TEXT),
+        };
         write(buf, line, label, fg(MUTED));
-        theme::right(buf, line, value, fg(TEXT));
+        let value_area = Rect::new(
+            line.x + 11,
+            line.y,
+            line.width.saturating_sub(11),
+            line.height,
+        );
+        theme::ellipsize(buf, value_area, value, ink);
     }
 }
 
@@ -1298,6 +1605,58 @@ pub(crate) fn country_position(country: &str) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_dossier_keeps_status_coordinates_and_observer_range() {
+        let r = Rect::new(0, 0, 36, 12);
+        let mut buf = Buffer::empty(r);
+        let point = Point {
+            label: "JET123".into(),
+            aircraft: Some(
+                crate::model::Aircraft {
+                    on_ground: Some(false),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+            ..Default::default()
+        };
+        details(&mut buf, r, &point, ("Origin", 1.0, 0.0));
+        let text: String = buf.content.iter().map(|c| c.symbol()).collect();
+        for field in ["JET123", "AIRBORNE", "LAT / LON", "DIST / BRG"] {
+            assert!(text.contains(field));
+        }
+    }
+
+    #[test]
+    fn dossier_highlights_emergency_and_converts_units() {
+        let r = Rect::new(0, 0, 36, 18);
+        for code in ["7500", "7600", "7700"] {
+            let mut buf = Buffer::empty(r);
+            let point = Point {
+                lon: 1.0,
+                aircraft: Some(
+                    crate::model::Aircraft {
+                        squawk: code.into(),
+                        altitude_m: Some(3048.0),
+                        speed_ms: Some(100.0),
+                        baro_rate_fpm: Some(-250.0),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            };
+            details(&mut buf, r, &point, ("Origin", 0.0, 0.0));
+            let text: String = buf.content.iter().map(|c| c.symbol()).collect();
+            assert!(text.contains("EMERGENCY"));
+            assert_eq!(buf[(11, 3)].fg, CORAL);
+            assert!(text.contains("10000 ft / 3048 m"));
+            assert!(text.contains("-250 fpm"));
+            assert!(text.contains("194 kt / 360 km/h"));
+            assert!(text.contains("111.2 km / 090.0°"));
+        }
+    }
 
     #[test]
     fn tracking_keeps_the_object_at_map_center_across_zoom_and_resize() {
@@ -1345,24 +1704,63 @@ mod tests {
         assert!((o.semilatus_km / (1. + dot(o.eccentricity, d)) - EARTH_KM - p.value).abs() < 1e-6);
     }
 
+    fn threat_fixture(records: Vec<ThreatIp>) -> Indicators {
+        Indicators {
+            countries: std::collections::BTreeMap::from([
+                ("RU".into(), 14usize),
+                ("CN".into(), 9),
+                ("DE".into(), 6),
+                ("BR".into(), 4),
+            ]),
+            families: std::collections::BTreeMap::from([
+                ("dns-amplification".into(), 30usize),
+                ("ssh-bruteforce".into(), 20),
+            ]),
+            total: 50,
+            online: 50,
+            records,
+            ..Indicators::default()
+        }
+    }
+
+    fn threat_record(ip: &str, country: &str, vector: &str, asn: u64, sensors: u32) -> ThreatIp {
+        ThreatIp {
+            ip: ip.into(),
+            country: country.into(),
+            category: "B".into(),
+            top_threat: vector.into(),
+            asn,
+            sensors,
+            ..ThreatIp::default()
+        }
+    }
+
+    fn flows_at(indicators: &Indicators, tick: u64) -> Vec<ThreatFlow> {
+        let area = Rect::new(0, 0, 80, 20);
+        let mut buf = Buffer::empty(area);
+        threat_attack_map(
+            &mut buf,
+            area,
+            indicators,
+            ("Denver", 39.74, -104.99),
+            tick,
+            true,
+        )
+    }
+
     #[test]
-    fn threat_attack_map_locks_ultrawide_aspect_and_moves_warheads() {
+    fn threat_attack_map_locks_ultrawide_aspect_and_animates_flows() {
         let locked = aspect_locked_map_rect(Rect::new(0, 0, 280, 30));
         assert!(locked.width < 140, "ultrawide map must stay aspect-locked");
         assert!(locked.x > 60, "locked map must be horizontally centered");
-        let counts = std::collections::BTreeMap::from([
-            ("RU".into(), 14usize),
-            ("CN".into(), 9),
-            ("DE".into(), 6),
-            ("BR".into(), 4),
-        ]);
+        let indicators = threat_fixture(Vec::new());
         for (w, h, ascii) in [(1, 1, false), (80, 20, true), (240, 40, false)] {
             let area = Rect::new(0, 0, w, h);
             let mut buf = Buffer::empty(area);
             let a = threat_attack_map(
                 &mut buf,
                 area,
-                &counts,
+                &indicators,
                 ("Denver", 39.74, -104.99),
                 20,
                 ascii,
@@ -1370,7 +1768,7 @@ mod tests {
             let b = threat_attack_map(
                 &mut buf,
                 area,
-                &counts,
+                &indicators,
                 ("Denver", 39.74, -104.99),
                 50,
                 ascii,
@@ -1381,6 +1779,68 @@ mod tests {
             if w >= 40 {
                 assert_eq!(a.len(), 4);
                 assert_ne!(a[0].phase, b[0].phase);
+                assert!(a.iter().all(|flow| (0.0..=1.0).contains(&flow.phase)));
+                assert!(a.iter().all(|flow| {
+                    matches!(flow.status, "SYN" | "TRANSIT" | "INSPECT" | "DROP!")
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn threat_flows_extract_packet_metadata_and_rotate_sources() {
+        let indicators = threat_fixture(vec![
+            threat_record("203.0.113.7", "RU", "ms17-010-exploit", 12389, 5),
+            threat_record("198.51.100.24", "RU", "ssh-bruteforce", 45090, 2),
+        ]);
+        let first = flows_at(&indicators, 20);
+        let second = flows_at(&indicators, 100);
+        assert_eq!(first[0].code, "RU");
+        assert_eq!(first[0].src_ip, "203.0.113.7");
+        assert_eq!(first[0].proto, "TCP/445");
+        assert_eq!(first[0].pkt_bytes, 1024);
+        assert_eq!(first[0].vector, "ms17-010-exploit");
+        assert_eq!(first[0].asn, 12389);
+        assert_eq!(first[0].sensors, 5);
+        assert_eq!(second[0].src_ip, "198.51.100.24");
+        assert_eq!(second[0].proto, "TCP/22");
+        assert_eq!(second[0].pkt_bytes, 312);
+    }
+
+    #[test]
+    fn threat_flows_fall_back_to_family_vectors_without_records() {
+        let indicators = threat_fixture(Vec::new());
+        let flows = flows_at(&indicators, 20);
+        assert_eq!(flows[0].vector, "dns-amplification");
+        assert_eq!(flows[0].proto, "UDP/53");
+        assert_eq!(flows[0].pkt_bytes, 1232);
+        assert_eq!(flows[0].src_ip, "-");
+        assert_eq!(flows[0].asn, 0);
+        assert_eq!(flows[0].sensors, 0);
+        assert_eq!(flows[1].vector, "ssh-bruteforce");
+        assert_eq!(flows[1].proto, "TCP/22");
+    }
+
+    #[test]
+    fn network_flow_names_stay_operational() {
+        let sources = [
+            include_str!("maps.rs"),
+            include_str!("maps/gpu.rs"),
+            include_str!("threat_view.rs"),
+        ];
+        let retired = [
+            concat!("ball", "istic"),
+            concat!("apo", "gee"),
+            concat!("term", "inal"),
+            concat!("imp", "act!"),
+            concat!("bo", "ost"),
+            concat!("war", "head"),
+            concat!("ic", "bm"),
+        ];
+        for source in sources {
+            let lower = source.to_ascii_lowercase();
+            for word in retired {
+                assert!(!lower.contains(word), "retired term present: {word}");
             }
         }
     }

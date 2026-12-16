@@ -6,6 +6,7 @@ use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
+use std::time::Duration;
 
 const VECTOR_LIMIT: usize = 4000;
 const FEET_TO_METERS: f64 = 0.3048;
@@ -74,6 +75,66 @@ fn opensky_acquired(
         satellite_json: None,
         min_delay: Some(delay.max(retry.unwrap_or(0))),
     })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LookupKind {
+    Hex,
+    Squawk,
+    Aircraft,
+}
+
+/// Looks up one flight, registration, transponder id, or squawk through adsb.lol.
+pub(crate) fn lookup_flight(query: &str) -> Result<Vec<Point>, String> {
+    let query = lookup_query(query)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(6)))
+        .user_agent("cybercenter/1.5 (personal terminal dashboard)")
+        .build()
+        .into();
+    match lookup_kind(&query) {
+        LookupKind::Hex => lookup_endpoint(&agent, "hex", &query),
+        LookupKind::Squawk => lookup_endpoint(&agent, "squawk", &query),
+        LookupKind::Aircraft => {
+            let callsign = lookup_endpoint(&agent, "callsign", &query);
+            if matches!(&callsign, Ok(points) if !points.is_empty()) {
+                callsign
+            } else {
+                lookup_endpoint(&agent, "reg", &query)
+            }
+        }
+    }
+}
+
+fn lookup_query(query: &str) -> Result<String, String> {
+    let query: String = query
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if !(2..=12).contains(&query.len()) || !query.bytes().any(|b| b.is_ascii_alphanumeric()) {
+        return Err("flight lookup needs 2-12 letters, digits, or hyphens".into());
+    }
+    Ok(query)
+}
+
+fn lookup_kind(query: &str) -> LookupKind {
+    if query.len() == 6 && query.bytes().all(|b| b.is_ascii_hexdigit()) {
+        LookupKind::Hex
+    } else if query.len() == 4 && query.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        LookupKind::Squawk
+    } else {
+        LookupKind::Aircraft
+    }
+}
+
+fn lookup_endpoint(agent: &ureq::Agent, kind: &str, query: &str) -> Result<Vec<Point>, String> {
+    let url = format!("https://api.adsb.lol/v2/{kind}/{query}");
+    let (raw, _, _) = get(agent, &url, 1024 * 1024).map_err(|error| error.message)?;
+    parse_adsb(&raw)
+        .map(|(points, _)| points)
+        .map_err(|error| error.message)
 }
 
 fn adsb_fallback(
@@ -194,10 +255,24 @@ fn adsb_point(row: &Value) -> Option<Point> {
             on_ground: Some(on_ground),
             registration,
             aircraft_type,
-            ..Aircraft::default()
+            description: sanitize(row["desc"].as_str().unwrap_or("").trim()),
+            operator: sanitize(row["ownOp"].as_str().unwrap_or("").trim()),
+            squawk: sanitize(row["squawk"].as_str().unwrap_or("").trim()),
+            baro_rate_fpm: row["baro_rate"].as_f64(),
+            category: sanitize(row["category"].as_str().unwrap_or("").trim()),
+            emergency: adsb_emergency(row),
         })),
         ..Point::default()
     })
+}
+
+fn adsb_emergency(row: &Value) -> String {
+    let emergency = sanitize(row["emergency"].as_str().unwrap_or("").trim());
+    if emergency.eq_ignore_ascii_case("none") {
+        String::new()
+    } else {
+        emergency
+    }
 }
 
 fn aircraft_details(registration: &str, aircraft_type: &str) -> String {
@@ -440,6 +515,8 @@ fn opensky_point(row: &Value) -> Option<Point> {
             heading: row[10].as_f64(),
             speed_ms,
             on_ground: row[8].as_bool(),
+            squawk: sanitize(row[14].as_str().unwrap_or("").trim()),
+            baro_rate_fpm: row[11].as_f64().map(|ms| ms * 196.8504),
             ..Aircraft::default()
         })),
         ..Point::default()
@@ -471,13 +548,15 @@ mod tests {
 
     #[test]
     fn blank_callsign_and_missing_speed_keep_identity_and_units() {
-        let snap=parse(r#"{"time":1,"states":[["42aa10","  ","France",null,null,2.3,48.8,9900,false,null,135,null,null,10075]]}"#).unwrap();
+        let snap=parse(r#"{"time":1,"states":[["42aa10","  ","France",null,null,2.3,48.8,9900,false,null,135,5.1,null,10075,"4520"]]}"#).unwrap();
         let p = &snap.points[0];
         let a = p.aircraft.as_ref().unwrap();
         assert_eq!(p.label, "42aa10");
         assert_eq!(a.speed_ms, None);
         assert_eq!(a.altitude_m, Some(10075.));
         assert_eq!(a.heading, Some(135.));
+        assert_eq!(a.squawk, "4520");
+        assert!((a.baro_rate_fpm.unwrap() - 5.1 * 196.8504).abs() < 0.001);
     }
 
     #[test]
@@ -497,6 +576,8 @@ mod tests {
     fn adsb_fixture_converts_units_and_preserves_aircraft_details() {
         let raw = r#"{"now":1700000000000,"ac":[{
             "hex":"abc123","flight":"UAL123  ","r":"N123UA","t":"B738",
+            "desc":"Boeing 737-824","ownOp":"United Airlines","squawk":"2411",
+            "baro_rate":-768.0,"category":"A3","emergency":"none",
             "lat":39.8,"lon":-104.8,"alt_baro":33000,"gs":450.0,"track":270.5
         },{
             "hex":"ground","flight":"GND","lat":39.7,"lon":-104.9,"alt_baro":"ground","gs":2.0
@@ -513,7 +594,34 @@ mod tests {
         assert!((aircraft.speed_ms.unwrap() - 231.5).abs() < 0.1);
         assert_eq!(aircraft.heading, Some(270.5));
         assert_eq!(aircraft.on_ground, Some(false));
+        assert_eq!(aircraft.registration, "N123UA");
+        assert_eq!(aircraft.aircraft_type, "B738");
+        assert_eq!(aircraft.description, "Boeing 737-824");
+        assert_eq!(aircraft.operator, "United Airlines");
+        assert_eq!(aircraft.squawk, "2411");
+        assert_eq!(aircraft.baro_rate_fpm, Some(-768.0));
+        assert_eq!(aircraft.category, "A3");
+        assert_eq!(aircraft.emergency, "");
         assert_eq!(points[1].aircraft.as_ref().unwrap().on_ground, Some(true));
+    }
+
+    #[test]
+    fn adsb_emergency_is_preserved_unless_none() {
+        let raw = r#"{"now":1,"ac":[{"hex":"abc123","flight":"MEDEVAC1","lat":1.0,"lon":2.0,"emergency":"general"}]}"#;
+        let (points, _) = parse_adsb(raw).unwrap();
+        assert_eq!(points[0].aircraft.as_ref().unwrap().emergency, "general");
+    }
+
+    #[test]
+    fn lookup_query_is_sanitized_and_classified() {
+        assert_eq!(lookup_query(" n738cc ").unwrap(), "N738CC");
+        assert_eq!(lookup_kind("ABC123"), LookupKind::Hex);
+        assert_eq!(lookup_kind("1200"), LookupKind::Squawk);
+        assert_eq!(lookup_kind("1290"), LookupKind::Aircraft);
+        assert_eq!(lookup_kind("UAL123"), LookupKind::Aircraft);
+        assert_eq!(lookup_kind("G-NEXA"), LookupKind::Aircraft);
+        assert!(lookup_query("a").is_err());
+        assert!(lookup_query("ABCDEF1234567").is_err());
     }
 
     #[test]

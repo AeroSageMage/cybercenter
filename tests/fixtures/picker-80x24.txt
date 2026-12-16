@@ -6,21 +6,21 @@
 │   AIR TRAFFIC             │ Source reports and NetAPI vectors              │ │
 │ ▸ NETWORK THREATS         │                                                │ │
 │   GLOBAL THREATS          │SOURCES         REPORTS         ACTIVE IPS      │ │
-│   MARKET TAPE             │6               333             33,849          │ │
-│   SOLAR ACTIVITY          │                                                │ │
-│   LUNAR PHASE             │SANS ISC  /  REPORT VOLUME                      │ │
-│   SYSTEM TELEMETRY        │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━━━ 142│ │
-│   EVENT STREAM            │02  198.51.100.8      ━━━━━━━━━━━━━━········· 87│ │
-│   CIPHER STREAM           │03  203.0.113.7       ━━━━━━━━━·············· 53│ │
-│   BANNERS                 │04  192.0.2.21        ━━━━··················· 24│ │
-│   PROCESS TREE            │05  203.0.113.19      ━━━···················· 18│ │
-│   MANUAL                  │NETAPI  /  ATTACK VECTORS                       │ │
-│   FILE INDEX              │33,849 IPs   14 countries                       │ │
-│   TRANSFERS               │ms17-010-exploit     ━━━━·················· 6284│ │
-│   ASCII ART               │vpn-bruteforce       ━━━━·················· 6128│ │
-│   STARFIELD               └────────────────────────────────────────────────┘ │
+│   SEISMOLOGY              │6               333             33,849          │ │
+│   MARKET TAPE             │                                                │ │
+│   SOLAR ACTIVITY          │SANS ISC  /  REPORT VOLUME                      │ │
+│   LUNAR PHASE             │01  192.0.2.10        ━━━━━━━━━━━━━━━━━━━━━━ 142│ │
+│   SYSTEM TELEMETRY        │02  198.51.100.8      ━━━━━━━━━━━━━━········· 87│ │
+│   EVENT STREAM            │03  203.0.113.7       ━━━━━━━━━·············· 53│ │
+│   CIPHER STREAM           │04  192.0.2.21        ━━━━··················· 24│ │
+│   BANNERS                 │05  203.0.113.19      ━━━···················· 18│ │
+│   PROCESS TREE            │NETAPI  /  ATTACK VECTORS                       │ │
+│   MANUAL                  │33,849 IPs   14 countries                       │ │
+│   FILE INDEX              │ms17-010-exploit     ━━━━·················· 6284│ │
+│   TRANSFERS               │vpn-bruteforce       ━━━━·················· 6128│ │
+│   ASCII ART               └────────────────────────────────────────────────┘ │
 │                                                                              │
 │ ↑↓ Select   Enter Replace   Esc Back                                         │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: efc670df15c85e9c
+Styled buffer FNV: 7addf066e01f011b

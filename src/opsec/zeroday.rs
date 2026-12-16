@@ -1,5 +1,5 @@
 //! Holographic Kernel Memory Manifold, Ring-0 Privilege Torus & Polymorphic ROP-Chain Cascades.
-use super::{BattlePhase, BattleSnap, OpsecColors, lerp_rgb, sim};
+use super::{BattlePhase, BattleSnap, OpsecColors, breach::spinning_ring, lerp_rgb, sim};
 use crate::{
     holo::fb::{PixelFb, bayer4},
     scenes::SceneState,
@@ -109,8 +109,11 @@ impl Cam3D {
     }
 }
 
-#[derive(Clone, Copy)]
 struct SceneParams {
+    corruption: [[f32; GRID_COLS]; GRID_ROWS],
+    roll: P2,
+    tilt: P2,
+    gadget_ticks: [P2; 4],
     aslr_u: f32,
     aslr_x: f32,
     wave_prog: f32,
@@ -140,7 +143,11 @@ impl SceneParams {
         };
         let wave_seed = sim::mix64(snap.seed ^ u64::from(snap.wave));
         let hotspots = build_hotspots(wave_seed);
-        Self {
+        let mut params = Self {
+            corruption: [[0.0; GRID_COLS]; GRID_ROWS],
+            roll: (0.14 * (snap.time * 0.45).cos()).sin_cos(),
+            tilt: (0.44 + 0.06 * (snap.time * 0.65).sin()).sin_cos(),
+            gadget_ticks: spinning_ring(snap.time * 1.4),
             aslr_u,
             aslr_x: (aslr_u - 0.5) * MANIFOLD_W,
             wave_prog,
@@ -151,7 +158,11 @@ impl SceneParams {
             wave_seed,
             aslr_col,
             hotspots,
-        }
+        };
+        params.corruption = std::array::from_fn(|row| {
+            std::array::from_fn(|col| cell_corruption(col, row, &params))
+        });
+        params
     }
 }
 
@@ -242,14 +253,17 @@ fn manifold_xz(u: f32, v: f32) -> (f32, f32) {
 fn manifold_y(u: f32, v: f32, p: &SceneParams, time: f32) -> f32 {
     let (x, z) = manifold_xz(u, v);
     let ripple = 0.036 * (u * 7.2 + time * 1.15).sin() * (v * 5.4 - time * 0.85).cos();
-    let wave_lift = if p.wave_active {
+    ripple + wave_lift(x, z, p)
+}
+
+fn wave_lift(x: f32, z: f32, p: &SceneParams) -> f32 {
+    if p.wave_active {
         let dist = x.hypot(z - 0.24);
         let band = (1.0 - ((dist - p.wave_r).abs() / 0.24)).clamp(0.0, 1.0);
         band * band * 0.075 * (1.0 - p.wave_prog * 0.6)
     } else {
         0.0
-    };
-    ripple + wave_lift
+    }
 }
 
 fn hotspot_proximity(u: f32, v: f32, hotspots: &[(f32, f32); 4]) -> f32 {
@@ -297,7 +311,7 @@ fn draw_scene(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors) {
     draw_backdrop(fb, &cam, snap, cols);
     let verts = build_manifold_verts(&cam, &params, snap.time);
     draw_manifold_cells(fb, &verts, &params, snap, cols);
-    draw_manifold_wireframe(fb, &verts, &cam, &params, snap.time, cols);
+    draw_manifold_wireframe(fb, &verts, cols);
     draw_kernel_pins(fb, &cam, &params, snap, cols);
     draw_canary_fence(fb, &cam, &params, snap, cols);
     let apexes = draw_heap_spires(fb, &cam, &params, snap, cols);
@@ -338,22 +352,18 @@ fn draw_void_crosses(fb: &mut PixelFb, step: usize, col: Rgb) {
     let max_y = (fb.h * 56) / 100;
     for y in (step / 2..max_y).step_by(step) {
         for x in (step / 2..fb.w).step_by(step) {
-            for d in -2isize..=2 {
-                if let Ok(ux) = usize::try_from(x as isize + d) {
-                    fb.blend_over(ux, y, col, 0.22);
-                }
-                if let Ok(uy) = usize::try_from(y as isize + d) {
-                    fb.blend_over(x, uy, col, 0.22);
-                }
+            let alpha = (0.22 * 256.0) as u32;
+            fb.blend_span_u8(y, x.saturating_sub(2), x + 3, col, alpha);
+            // The center pixel gets both strokes.
+            for uy in y.saturating_sub(2)..y + 3 {
+                fb.blend_over_u8(x, uy, col, alpha);
             }
         }
     }
 }
 
 fn draw_compass_ticks(fb: &mut PixelFb, ctr: P2, rad: f32, time: f32, col: Rgb) {
-    for i in 0..24 {
-        let ang = i as f32 * TAU / 24.0 + time * 0.05;
-        let (s, c) = ang.sin_cos();
+    for (i, (s, c)) in spinning_ring::<24>(time * 0.05).into_iter().enumerate() {
         let len = if i % 6 == 0 { 7.0 } else { 3.5 };
         let a = (ctr.0 + c * (rad - len), ctr.1 + s * (rad - len));
         let b = (ctr.0 + c * (rad + 2.0), ctr.1 + s * (rad + 2.0));
@@ -363,15 +373,29 @@ fn draw_compass_ticks(fb: &mut PixelFb, ctr: P2, rad: f32, time: f32, col: Rgb) 
 
 // ── 2. SWEEPING 16×10 TRANSLUCENT HOLOGRAPHIC VIRTUAL MEMORY MANIFOLD ────────
 
-fn build_manifold_verts(cam: &Cam3D, p: &SceneParams, time: f32) -> [(P2, f32); VERTS] {
-    let mut out = [((0.0, 0.0), 1.0); VERTS];
+#[derive(Clone, Copy, Default)]
+struct ManifoldVertex {
+    top: P2,
+    bottom: P2,
+}
+
+fn build_manifold_verts(cam: &Cam3D, p: &SceneParams, time: f32) -> [ManifoldVertex; VERTS] {
+    let mut out = [ManifoldVertex::default(); VERTS];
+    let columns: [(f32, f32); VERT_COLS] = std::array::from_fn(|c| {
+        let u = c as f32 / GRID_COLS as f32;
+        (manifold_xz(u, 0.0).0, 0.036 * (u * 7.2 + time * 1.15).sin())
+    });
     for r in 0..VERT_ROWS {
         let v = r as f32 / GRID_ROWS as f32;
-        for c in 0..VERT_COLS {
-            let u = c as f32 / GRID_COLS as f32;
-            let (x, z) = manifold_xz(u, v);
-            let y = manifold_y(u, v, p, time);
-            out[r * VERT_COLS + c] = cam.project((x, y, z));
+        let z = manifold_xz(0.0, v).1;
+        let row_wave = (v * 5.4 - time * 0.85).cos();
+        for (c, &(x, col_wave)) in columns.iter().enumerate() {
+            let y = col_wave * row_wave + wave_lift(x, z, p);
+            let vertex = &mut out[r * VERT_COLS + c];
+            vertex.top = cam.project((x, y, z)).0;
+            if r == GRID_ROWS || c == 0 || c == GRID_COLS {
+                vertex.bottom = cam.project((x, y - 0.11, z)).0;
+            }
         }
     }
     out
@@ -379,16 +403,23 @@ fn build_manifold_verts(cam: &Cam3D, p: &SceneParams, time: f32) -> [(P2, f32); 
 
 fn draw_manifold_cells(
     fb: &mut PixelFb,
-    verts: &[(P2, f32); VERTS],
+    verts: &[ManifoldVertex; VERTS],
     p: &SceneParams,
     snap: &BattleSnap,
     cols: &OpsecColors,
 ) {
     for row in 0..GRID_ROWS {
+        let base = if row < CANARY_ROW {
+            lerp_rgb(cols.secondary, cols.primary, 0.48)
+        } else if snap.phase == BattlePhase::Patched {
+            cols.patch
+        } else {
+            lerp_rgb(cols.grid, cols.secondary, 0.55)
+        };
         for col in 0..GRID_COLS {
             let quad = cell_quad(verts, col, row);
-            let hot = cell_corruption(col, row, p);
-            let (tint, alpha) = cell_tint(col, row, hot, p, snap, cols);
+            let hot = p.corruption[row][col];
+            let (tint, alpha) = cell_tint(col, row, hot, p, base, cols);
             fb.fill_quad_over(quad, tint, alpha);
             if hot > 0.22 || row < CANARY_ROW {
                 draw_cell_hatch(fb, quad, tint, alpha * 1.05);
@@ -398,10 +429,15 @@ fn draw_manifold_cells(
 }
 
 #[inline(always)]
-fn cell_quad(verts: &[(P2, f32); VERTS], col: usize, row: usize) -> [P2; 4] {
+fn cell_quad(verts: &[ManifoldVertex; VERTS], col: usize, row: usize) -> [P2; 4] {
     let i0 = row * VERT_COLS + col;
     let i1 = (row + 1) * VERT_COLS + col;
-    [verts[i0].0, verts[i0 + 1].0, verts[i1 + 1].0, verts[i1].0]
+    [
+        verts[i0].top,
+        verts[i0 + 1].top,
+        verts[i1 + 1].top,
+        verts[i1].top,
+    ]
 }
 
 fn cell_tint(
@@ -409,31 +445,24 @@ fn cell_tint(
     row: usize,
     hot: f32,
     p: &SceneParams,
-    snap: &BattleSnap,
+    base: Rgb,
     cols: &OpsecColors,
 ) -> (Rgb, f32) {
     let bayer = bayer4(col, row);
+    if hot > 0.06 {
+        let col_rgb = lerp_rgb(cols.danger_dim, cols.danger, (hot * 1.15).min(1.0));
+        return (col_rgb, 0.11 + 0.16 * hot + 0.03 * bayer);
+    }
     let (x, z) = manifold_xz(
         (col as f32 + 0.5) / GRID_COLS as f32,
         (row as f32 + 0.5) / GRID_ROWS as f32,
     );
     let swept = p.wave_active && x.hypot(z - 0.24) < p.wave_r;
-    if hot > 0.06 {
-        let col_rgb = lerp_rgb(cols.danger_dim, cols.danger, (hot * 1.15).min(1.0));
-        return (col_rgb, 0.11 + 0.16 * hot + 0.03 * bayer);
-    }
     if swept {
         let fade = (1.0 - p.wave_prog * 0.52).max(0.28);
         return (cols.patch, (0.12 + 0.08 * bayer) * fade);
     }
     let kernel = row < CANARY_ROW;
-    let base = if kernel {
-        lerp_rgb(cols.secondary, cols.primary, 0.48)
-    } else if snap.phase == BattlePhase::Patched {
-        cols.patch
-    } else {
-        lerp_rgb(cols.grid, cols.secondary, 0.55)
-    };
     let alpha = if kernel {
         0.10 + 0.06 * bayer
     } else {
@@ -448,23 +477,21 @@ fn draw_cell_hatch(fb: &mut PixelFb, q: [P2; 4], col: Rgb, alpha: f32) {
     fb.line_aa(m0, m1, col, 0.45, 0.0, alpha.clamp(0.06, 0.28), false);
 }
 
-fn draw_manifold_wireframe(
-    fb: &mut PixelFb,
-    verts: &[(P2, f32); VERTS],
-    cam: &Cam3D,
-    p: &SceneParams,
-    time: f32,
-    cols: &OpsecColors,
-) {
+fn draw_manifold_wireframe(fb: &mut PixelFb, verts: &[ManifoldVertex; VERTS], cols: &OpsecColors) {
     let grid_col = lerp_rgb(cols.grid, cols.secondary, 0.65);
     let edge_col = lerp_rgb(cols.secondary, cols.primary, 0.70);
     draw_manifold_rows(fb, verts, grid_col, edge_col);
     draw_manifold_cols(fb, verts, grid_col, edge_col);
-    draw_manifold_skirt_front(fb, cam, p, time, edge_col);
-    draw_manifold_skirt_sides(fb, cam, p, time, edge_col);
+    draw_manifold_skirt_front(fb, verts, edge_col);
+    draw_manifold_skirt_sides(fb, verts, edge_col);
 }
 
-fn draw_manifold_rows(fb: &mut PixelFb, verts: &[(P2, f32); VERTS], grid_col: Rgb, edge_col: Rgb) {
+fn draw_manifold_rows(
+    fb: &mut PixelFb,
+    verts: &[ManifoldVertex; VERTS],
+    grid_col: Rgb,
+    edge_col: Rgb,
+) {
     for r in 0..VERT_ROWS {
         let border = r == 0 || r == GRID_ROWS;
         let col = if border { edge_col } else { grid_col };
@@ -474,69 +501,62 @@ fn draw_manifold_rows(fb: &mut PixelFb, verts: &[(P2, f32); VERTS], grid_col: Rg
             0.28 + 0.24 * (r as f32 / GRID_ROWS as f32)
         };
         for c in 0..GRID_COLS {
-            let a = verts[r * VERT_COLS + c].0;
-            let b = verts[r * VERT_COLS + c + 1].0;
+            let a = verts[r * VERT_COLS + c].top;
+            let b = verts[r * VERT_COLS + c + 1].top;
             fb.line_aa(a, b, col, 0.5, 0.0, alpha, border);
         }
     }
 }
 
-fn draw_manifold_cols(fb: &mut PixelFb, verts: &[(P2, f32); VERTS], grid_col: Rgb, edge_col: Rgb) {
+fn draw_manifold_cols(
+    fb: &mut PixelFb,
+    verts: &[ManifoldVertex; VERTS],
+    grid_col: Rgb,
+    edge_col: Rgb,
+) {
     for c in 0..VERT_COLS {
         let border = c == 0 || c == GRID_COLS;
         let col = if border { edge_col } else { grid_col };
         let alpha = if border { 0.76 } else { 0.36 };
         for r in 0..GRID_ROWS {
-            let a = verts[r * VERT_COLS + c].0;
-            let b = verts[(r + 1) * VERT_COLS + c].0;
+            let a = verts[r * VERT_COLS + c].top;
+            let b = verts[(r + 1) * VERT_COLS + c].top;
             fb.line_aa(a, b, col, 0.5, 0.0, alpha, border);
         }
     }
 }
 
-fn draw_manifold_skirt_front(
-    fb: &mut PixelFb,
-    cam: &Cam3D,
-    p: &SceneParams,
-    time: f32,
-    edge_col: Rgb,
-) {
-    let mut prev = (0.0, 0.0);
-    for c in 0..VERT_COLS {
-        let u = c as f32 / GRID_COLS as f32;
-        let (x, z) = manifold_xz(u, 1.0);
-        let y = manifold_y(u, 1.0, p, time);
-        let (top, _) = cam.project((x, y, z));
-        let (bot, _) = cam.project((x, y - 0.11, z));
-        fb.line_aa(top, bot, edge_col, 0.45, 0.0, 0.38, false);
-        if c > 0 {
-            fb.line_aa(prev, bot, edge_col, 0.45, 0.0, 0.30, false);
-        }
-        prev = bot;
+fn draw_manifold_skirt_front(fb: &mut PixelFb, verts: &[ManifoldVertex; VERTS], edge_col: Rgb) {
+    let front = &verts[GRID_ROWS * VERT_COLS..];
+    draw_skirt(fb, front.iter(), edge_col, 0.38, 0.30);
+}
+
+fn draw_manifold_skirt_sides(fb: &mut PixelFb, verts: &[ManifoldVertex; VERTS], edge_col: Rgb) {
+    for c in [0, GRID_COLS] {
+        draw_skirt(
+            fb,
+            verts[c..].iter().step_by(VERT_COLS),
+            edge_col,
+            0.24,
+            0.22,
+        );
     }
 }
 
-fn draw_manifold_skirt_sides(
+fn draw_skirt<'a>(
     fb: &mut PixelFb,
-    cam: &Cam3D,
-    p: &SceneParams,
-    time: f32,
+    vertices: impl Iterator<Item = &'a ManifoldVertex>,
     edge_col: Rgb,
+    vertical: f32,
+    horizontal: f32,
 ) {
-    for u in [0.0_f32, 1.0] {
-        let mut prev = (0.0, 0.0);
-        for r in 0..VERT_ROWS {
-            let v = r as f32 / GRID_ROWS as f32;
-            let (x, z) = manifold_xz(u, v);
-            let y = manifold_y(u, v, p, time);
-            let (top, _) = cam.project((x, y, z));
-            let (bot, _) = cam.project((x, y - 0.11, z));
-            fb.line_aa(top, bot, edge_col, 0.45, 0.0, 0.24, false);
-            if r > 0 {
-                fb.line_aa(prev, bot, edge_col, 0.45, 0.0, 0.22, false);
-            }
-            prev = bot;
+    let mut prev = None;
+    for &ManifoldVertex { top, bottom } in vertices {
+        fb.line_aa(top, bottom, edge_col, 0.45, 0.0, vertical, false);
+        if let Some(last) = prev {
+            fb.line_aa(last, bottom, edge_col, 0.45, 0.0, horizontal, false);
         }
+        prev = Some(bottom);
     }
 }
 
@@ -575,6 +595,11 @@ fn draw_canary_fence(
 ) {
     let v = CANARY_ROW as f32 / GRID_ROWS as f32;
     let base_h = 0.15 + 0.11 * (snap.integrity * 0.01);
+    let tint = lerp_rgb(
+        cols.warn,
+        cols.danger_hot,
+        (p.breach_stress * 0.42).min(0.42),
+    );
     let samples = 36usize;
     let mut prev_b = (0.0, 0.0);
     let mut prev_t = (0.0, 0.0);
@@ -590,11 +615,6 @@ fn draw_canary_fence(
         let (pt, _) = cam.project((x, crest, z));
         let (pw, _) = cam.project((x, wave, z));
         if i > 0 {
-            let tint = lerp_rgb(
-                cols.warn,
-                cols.danger_hot,
-                (p.breach_stress * 0.42).min(0.42),
-            );
             fb.fill_quad_over(
                 [prev_t, pt, pb, prev_b],
                 tint,
@@ -642,7 +662,7 @@ fn draw_canary_nodes(
         fb.dot_glow(pt.0, pt.1, cols.warn, 1.15 * s, 3.4 * s, 0.94, true);
         fb.pixel_blip(pt.0, pt.1, cols.warn, cols.white, 0);
         let near_col = (k * (GRID_COLS - 1)) / 8;
-        if cell_corruption(near_col, CANARY_ROW, p) > 0.30 || p.breach_stress > 0.72 && k % 2 == 1 {
+        if p.corruption[CANARY_ROW][near_col] > 0.30 || p.breach_stress > 0.72 && k % 2 == 1 {
             draw_micro_sparks(
                 fb,
                 pt,
@@ -667,11 +687,14 @@ fn draw_heap_spires(
     let mut apexes = [ApexSpire::default(); 4];
     for row in CANARY_ROW..GRID_ROWS {
         for col in 0..GRID_COLS {
+            let hot = p.corruption[row][col];
+            if hot <= 0.05 && !(col + row).is_multiple_of(2) {
+                continue;
+            }
             let u = (col as f32 + 0.5) / GRID_COLS as f32;
             let v = (row as f32 + 0.5) / GRID_ROWS as f32;
             let (x, z) = manifold_xz(u, v);
             let y0 = manifold_y(u, v, p, snap.time);
-            let hot = cell_corruption(col, row, p);
             if hot > 0.05 {
                 let height = 0.12 + hot * hot * 0.56 + hot * 0.16 * v;
                 let base = (x, y0, z);
@@ -680,7 +703,7 @@ fn draw_heap_spires(
                 draw_energy_spire(fb, cam, base, tip, hot, phase, cols);
                 record_apex(&mut apexes, col * 4 / GRID_COLS, tip, hot);
             } else {
-                draw_calm_lattice_node(fb, cam, (x, y0, z), col, row, p, snap, cols);
+                draw_calm_lattice_node(fb, cam, (x, y0, z), p, snap, cols);
             }
         }
     }
@@ -749,33 +772,24 @@ fn draw_spire_strata(fb: &mut PixelFb, pb: P2, pt: P2, half_w: f32, phase: f32, 
 }
 
 fn draw_ground_ellipse(fb: &mut PixelFb, cam: &Cam3D, center: P3, rad: f32, col: Rgb, alpha: f32) {
-    let segs = 12usize;
     let (mut prev, _) = cam.project((center.0 + rad, center.1, center.2));
-    for i in 1..=segs {
-        let (s, c) = (i as f32 * TAU / segs as f32).sin_cos();
+    for &(s, c) in &unit_circle!(12)[1..] {
         let (cur, _) = cam.project((center.0 + c * rad, center.1, center.2 + s * rad));
         fb.line_aa(prev, cur, col, 0.45, 0.0, alpha, true);
         prev = cur;
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_calm_lattice_node(
     fb: &mut PixelFb,
     cam: &Cam3D,
     pos: P3,
-    col: usize,
-    row: usize,
     p: &SceneParams,
     snap: &BattleSnap,
     cols: &OpsecColors,
 ) {
-    if !(col + row).is_multiple_of(2) {
-        return;
-    }
     let (pt, _) = cam.project(pos);
-    let dist = pos.0.hypot(pos.2 - 0.24);
-    let fresh_collapse = p.wave_active && (dist - p.wave_r).abs() < 0.24;
+    let fresh_collapse = p.wave_active && (pos.0.hypot(pos.2 - 0.24) - p.wave_r).abs() < 0.24;
     if fresh_collapse {
         let (top, _) = cam.project((pos.0, pos.1 + 0.16, pos.2));
         fb.line_aa(pt, top, cols.patch, 0.52, 1.5, 0.88, true);
@@ -803,15 +817,13 @@ fn draw_containment_floor_wave(
         return;
     }
     let fade = (1.0 - p.wave_prog * 0.80).clamp(0.16, 1.0);
-    let segs = 40usize;
     let r_outer = p.wave_r;
     let r_inner = (p.wave_r - 0.28).max(0.05);
     let mut prev_o = (0.0, 0.0);
     let mut prev_i = (0.0, 0.0);
     let mut prev_in = false;
-    for k in 0..=segs {
-        let ang = k as f32 * TAU / segs as f32;
-        let (po, pi, inside) = wave_ring_pts(cam, ang, r_outer, r_inner, p, snap.time);
+    for (k, &dir) in unit_circle!(40).iter().enumerate() {
+        let (po, pi, inside) = wave_ring_pts(cam, dir, r_outer, r_inner, p, snap.time);
         if k > 0 && (inside || prev_in) {
             fb.fill_quad_over([prev_o, po, pi, prev_i], cols.patch, 0.24 * fade);
             fb.line_aa(
@@ -833,13 +845,12 @@ fn draw_containment_floor_wave(
 
 fn wave_ring_pts(
     cam: &Cam3D,
-    ang: f32,
+    (s, c): P2,
     r_out: f32,
     r_in: f32,
     p: &SceneParams,
     time: f32,
 ) -> (P2, P2, bool) {
-    let (s, c) = ang.sin_cos();
     let rx = c * r_out;
     let rz = 0.24 + s * r_out;
     let half_w = MANIFOLD_W * 0.52;
@@ -861,15 +872,15 @@ fn wave_ring_pts(
 
 // ── 6. RING-0 KERNEL PRIVILEGE TORUS / TWISTED PHASE-RIBBON MANIFOLD ─────────
 
-fn torus_world(u: f32, v: f32, r_maj: f32, r_min: f32, time: f32) -> P3 {
-    let (su, cu) = u.sin_cos();
-    let (sv, cv) = v.sin_cos();
+const ZERO_ANGLE: P2 = (0.0, 1.0);
+
+fn torus_world((su, cu): P2, (sv, cv): P2, r_maj: f32, r_min: f32, p: &SceneParams) -> P3 {
     let ring = r_maj + r_min * cv;
     let lx = ring * cu;
     let ly = r_min * sv;
     let lz = ring * su;
-    let (sr, cr) = (0.14 * (time * 0.45).cos()).sin_cos();
-    let (st, ct) = (0.44 + 0.06 * (time * 0.65).sin()).sin_cos();
+    let (sr, cr) = p.roll;
+    let (st, ct) = p.tilt;
     let rx = lx * cr - ly * sr;
     let ry = lx * sr + ly * cr;
     let ty = ry * ct + lz * st;
@@ -892,7 +903,7 @@ fn draw_ring0_torus(
     draw_torus_packets(fb, cam, p, snap, cols);
     draw_mitigation_gates(fb, cam, p, snap, cols);
     if p.wave_active {
-        draw_torus_shockwave(fb, cam, p, snap.time, cols);
+        draw_torus_shockwave(fb, cam, p, cols);
     }
 }
 
@@ -905,26 +916,24 @@ fn draw_torus_meridians(
 ) {
     let ring_col = lerp_rgb(cols.secondary, cols.danger, p.breach_stress * 0.42);
     let r_min = TORUS_MIN * (1.0 + p.breach_stress * 0.14);
-    for m in 0..16 {
-        let u = m as f32 * TAU / 16.0 + time * 0.22;
-        let (mut prev, mut pd) = cam.project(torus_world(u, 0.0, TORUS_MAJ, r_min, time));
-        for k in 1..=16 {
-            let v = k as f32 * TAU / 16.0;
-            let (cur, cd) = cam.project(torus_world(u, v, TORUS_MAJ, r_min, time));
+    for u in spinning_ring::<16>(time * 0.22) {
+        let (mut prev, mut pd) = cam.project(torus_world(u, ZERO_ANGLE, TORUS_MAJ, r_min, p));
+        for &v in &unit_circle!(16)[1..] {
+            let (cur, cd) = cam.project(torus_world(u, v, TORUS_MAJ, r_min, p));
             let depth_fade = ((4.6 - (pd + cd) * 0.5) * 0.22).clamp(0.09, 0.30);
             fb.line_aa(prev, cur, ring_col, 0.45, 0.0, depth_fade, true);
             prev = cur;
             pd = cd;
         }
     }
-    draw_torus_guide_rings(fb, cam, time, ring_col);
+    draw_torus_guide_rings(fb, cam, p, ring_col);
 }
 
-fn draw_torus_guide_rings(fb: &mut PixelFb, cam: &Cam3D, time: f32, col: Rgb) {
+fn draw_torus_guide_rings(fb: &mut PixelFb, cam: &Cam3D, p: &SceneParams, col: Rgb) {
     for r in [TORUS_MAJ - TORUS_MIN * 0.78, TORUS_MAJ + TORUS_MIN * 0.78] {
-        let (mut prev, _) = cam.project(torus_world(0.0, 0.0, r, 0.0, time));
-        for k in 1..=48 {
-            let (cur, _) = cam.project(torus_world(k as f32 * TAU / 48.0, 0.0, r, 0.0, time));
+        let (mut prev, _) = cam.project(torus_world(ZERO_ANGLE, ZERO_ANGLE, r, 0.0, p));
+        for &u in &unit_circle!(48)[1..] {
+            let (cur, _) = cam.project(torus_world(u, ZERO_ANGLE, r, 0.0, p));
             fb.line_aa(prev, cur, col, 0.45, 0.0, 0.34, true);
             prev = cur;
         }
@@ -948,6 +957,7 @@ fn draw_torus_phase_ribbons(
         let r_maj = TORUS_MAJ + split;
         let r_min = TORUS_MIN * (1.0 + p.breach_stress * 0.22 * (strand % 2) as f32);
         let col = strand_color(strand, p, snap, cols);
+        let highlight = lerp_rgb(col, cols.white, 0.50);
         let mut prev_a = (0.0, 0.0);
         let mut prev_b = (0.0, 0.0);
         for s in 0..=steps {
@@ -955,8 +965,9 @@ fn draw_torus_phase_ribbons(
             let u = f * TAU + snap.time * (0.46 + strand as f32 * 0.04);
             let harmonic = strand_harmonic(strand, u, p, snap.time);
             let v = f * TAU * 2.0 + strand as f32 * (TAU * 0.25) + snap.time * 1.35 + harmonic;
-            let (pa, da) = cam.project(torus_world(u, v, r_maj, r_min, snap.time));
-            let (pb, _) = cam.project(torus_world(u, v + 0.18, r_maj, r_min, snap.time));
+            let u = u.sin_cos();
+            let (pa, da) = cam.project(torus_world(u, v.sin_cos(), r_maj, r_min, p));
+            let (pb, _) = cam.project(torus_world(u, (v + 0.18).sin_cos(), r_maj, r_min, p));
             if s > 0 {
                 let front = ((4.5 - da) * 0.52).clamp(0.24, 0.96);
                 fb.fill_quad_over([prev_a, pa, pb, prev_b], col, 0.13 * front);
@@ -969,15 +980,7 @@ fn draw_torus_phase_ribbons(
                     0.88 * front,
                     true,
                 );
-                fb.line_aa(
-                    prev_b,
-                    pb,
-                    lerp_rgb(col, cols.white, 0.50),
-                    0.42,
-                    0.5,
-                    0.62 * front,
-                    true,
-                );
+                fb.line_aa(prev_b, pb, highlight, 0.42, 0.5, 0.62 * front, true);
             }
             prev_a = pa;
             prev_b = pb;
@@ -1025,8 +1028,8 @@ fn draw_torus_breach_arcs(
         let seed = sim::mix64(snap.seed ^ (snap.tick / 2) ^ (k as u64 * 0x9e37));
         let u0 = sim::unit_f32(seed) * TAU;
         let u1 = u0 + PI + (sim::unit_f32(seed >> 16) - 0.5) * 1.1;
-        let a3 = torus_world(u0, 0.0, TORUS_MAJ - TORUS_MIN, 0.0, snap.time);
-        let b3 = torus_world(u1, 0.0, TORUS_MAJ - TORUS_MIN, 0.0, snap.time);
+        let a3 = torus_world(u0.sin_cos(), ZERO_ANGLE, TORUS_MAJ - TORUS_MIN, 0.0, p);
+        let b3 = torus_world(u1.sin_cos(), ZERO_ANGLE, TORUS_MAJ - TORUS_MIN, 0.0, p);
         draw_jagged_arc3d(fb, cam, a3, b3, seed, cols.danger, cols.danger_hot);
     }
 }
@@ -1071,11 +1074,11 @@ fn draw_torus_packets(
         let v_head = f * TAU * 2.0 + strand as f32 * (TAU * 0.25) + snap.time * 1.35;
         let mut prev = cam
             .project(torus_world(
-                u_head - 0.18,
-                v_head - 0.36,
+                (u_head - 0.18).sin_cos(),
+                (v_head - 0.36).sin_cos(),
                 TORUS_MAJ,
                 TORUS_MIN,
-                snap.time,
+                p,
             ))
             .0;
         let mut head = prev;
@@ -1083,11 +1086,11 @@ fn draw_torus_packets(
         for step in 1..=3 {
             let back = (3 - step) as f32 * 0.06;
             let (cur, d) = cam.project(torus_world(
-                u_head - back,
-                v_head - back * 2.0,
+                (u_head - back).sin_cos(),
+                (v_head - back * 2.0).sin_cos(),
                 TORUS_MAJ,
                 TORUS_MIN,
-                snap.time,
+                p,
             ));
             fb.line_aa(
                 prev,
@@ -1117,21 +1120,21 @@ fn draw_mitigation_gates(
 ) {
     let mut prev = (0.0, 0.0);
     let ring_col = lerp_rgb(cols.grid, cols.primary, 0.55);
-    for k in 0..=48 {
-        let u = k as f32 * TAU / 48.0;
-        let (pt, _) = cam.project(torus_world(u, 0.0, GATE_ORBIT, 0.0, snap.time));
+    for (k, &u) in unit_circle!(48).iter().enumerate() {
+        let (pt, _) = cam.project(torus_world(u, ZERO_ANGLE, GATE_ORBIT, 0.0, p));
         if k > 0 && k % 2 == 0 {
             fb.line_aa(prev, pt, ring_col, 0.45, 0.0, 0.34, true);
         }
         prev = pt;
     }
-    for i in 0..MITIGATIONS.len() {
-        let u = i as f32 * TAU / MITIGATIONS.len() as f32 + snap.time * 0.16;
-        let pos3 = torus_world(u, 0.0, GATE_ORBIT, 0.0, snap.time);
+    let ticks = spinning_ring::<4>(snap.time * 0.6);
+    let gates = spinning_ring::<{ MITIGATIONS.len() }>(snap.time * 0.16);
+    for (i, u) in gates.into_iter().enumerate() {
+        let pos3 = torus_world(u, ZERO_ANGLE, GATE_ORBIT, 0.0, p);
         let (pt, d) = cam.project(pos3);
         let s = cam.scale_at(d);
         let bad = compromised(snap, i);
-        draw_gate_node(fb, pt, s, i, bad, p.wave_active, snap.time, cols);
+        draw_gate_node(fb, pt, s, i, bad, p.wave_active, snap.time, &ticks, cols);
     }
 }
 
@@ -1144,6 +1147,7 @@ fn draw_gate_node(
     bad: bool,
     surge: bool,
     time: f32,
+    ticks: &[P2; 4],
     cols: &OpsecColors,
 ) {
     let col = if bad {
@@ -1172,29 +1176,21 @@ fn draw_gate_node(
         fb.dot_glow(pt.0, pt.1, col, 1.3 * s, 3.2 * s, 0.92, true);
     }
     fb.pixel_blip(pt.0, pt.1, col, cols.white, 1);
-    for tick in 0..4 {
-        let (st, ct) = (tick as f32 * PI * 0.5 + time * 0.6).sin_cos();
+    for &(st, ct) in ticks {
         let a = (pt.0 + ct * (r1 + 1.0), pt.1 + st * (r1 + 1.0));
         let b = (pt.0 + ct * (r1 + 3.6 * s), pt.1 + st * (r1 + 3.6 * s));
         fb.line_aa(a, b, col, 0.45, 0.0, 0.68, true);
     }
 }
 
-fn draw_torus_shockwave(
-    fb: &mut PixelFb,
-    cam: &Cam3D,
-    p: &SceneParams,
-    time: f32,
-    cols: &OpsecColors,
-) {
+fn draw_torus_shockwave(fb: &mut PixelFb, cam: &Cam3D, p: &SceneParams, cols: &OpsecColors) {
     let fade = (1.0 - p.wave_prog).clamp(0.14, 1.0);
     let r = TORUS_MAJ * 0.85 + p.wave_prog * 1.35;
     let mut prev_o = (0.0, 0.0);
     let mut prev_i = (0.0, 0.0);
-    for k in 0..=36 {
-        let u = k as f32 * TAU / 36.0;
-        let (po, _) = cam.project(torus_world(u, 0.0, r, 0.0, time));
-        let (pi, _) = cam.project(torus_world(u, 0.0, r * 0.86, 0.0, time));
+    for (k, &u) in unit_circle!(36).iter().enumerate() {
+        let (po, _) = cam.project(torus_world(u, ZERO_ANGLE, r, 0.0, p));
+        let (pi, _) = cam.project(torus_world(u, ZERO_ANGLE, r * 0.86, 0.0, p));
         if k > 0 {
             fb.line_aa(
                 prev_o,
@@ -1226,19 +1222,20 @@ fn draw_aslr_curtain(
     let y_near = manifold_y(p.aslr_u, 1.0, p, snap.time);
     let boost = 0.03 * snap.auto_pulse;
     let bands = [
-        (0.0, 0.24, 0.14 + boost),
-        (0.24, 0.50, 0.085),
-        (0.50, 0.76, 0.042),
-        (0.76, 1.0, 0.016),
+        (0.24, 0.14 + boost),
+        (0.50, 0.085),
+        (0.76, 0.042),
+        (1.0, 0.016),
     ];
-    for (lo_f, hi_f, a) in bands {
-        let (fb0, _) = cam.project((p.aslr_x, y_far + lo_f * ASLR_TOP_Y, MANIFOLD_Z_FAR));
-        let (nb0, _) = cam.project((p.aslr_x, y_near + lo_f * ASLR_TOP_Y, MANIFOLD_Z_NEAR));
+    let (near_b, _) = cam.project((p.aslr_x, y_near, MANIFOLD_Z_NEAR));
+    let (mut fb0, _) = cam.project((p.aslr_x, y_far, MANIFOLD_Z_FAR));
+    let mut nb0 = near_b;
+    for (hi_f, a) in bands {
         let (fb1, _) = cam.project((p.aslr_x, y_far + hi_f * ASLR_TOP_Y, MANIFOLD_Z_FAR));
         let (nb1, _) = cam.project((p.aslr_x, y_near + hi_f * ASLR_TOP_Y, MANIFOLD_Z_NEAR));
         fb.fill_quad_over([fb1, nb1, nb0, fb0], p.aslr_col, a);
+        (fb0, nb0) = (fb1, nb1);
     }
-    let (near_b, _) = cam.project((p.aslr_x, y_near, MANIFOLD_Z_NEAR));
     let (near_t, _) = cam.project((p.aslr_x, y_near + ASLR_TOP_Y * 0.65, MANIFOLD_Z_NEAR));
     fb.line_aa(near_b, near_t, p.aslr_col, 0.55, 1.3, 0.44, true);
     draw_aslr_floor_beam(fb, cam, p, snap.time, cols);
@@ -1314,14 +1311,14 @@ fn draw_rop_cascades(
         if !spire.active {
             continue;
         }
-        let waypoints = rop_waypoints(spire.tip, bank, snap);
+        let waypoints = rop_waypoints(spire.tip, bank, snap, p);
         draw_rop_chain(fb, cam, p, &waypoints, bank, snap, cols);
     }
 }
 
-fn rop_waypoints(origin: P3, bank: usize, snap: &BattleSnap) -> [P3; 4] {
+fn rop_waypoints(origin: P3, bank: usize, snap: &BattleSnap, p: &SceneParams) -> [P3; 4] {
     let gate_ang = (bank as f32 * 0.25 + 0.12) * TAU + snap.time * 0.16;
-    let target = torus_world(gate_ang, 0.0, TORUS_MAJ, 0.0, snap.time);
+    let target = torus_world(gate_ang.sin_cos(), ZERO_ANGLE, TORUS_MAJ, 0.0, p);
     let bob = 0.055 * (snap.time * 2.1 + bank as f32 * 1.7).sin();
     let sway = (bank as f32 - 1.5) * 0.22;
     let g1 = (
@@ -1353,7 +1350,7 @@ fn draw_rop_chain(
         }
         severed = draw_rop_arc_hop(fb, cam, p, pts[hop], pts[hop + 1], bank, hop, snap, cols);
         if !severed && hop < 2 {
-            draw_gadget_reticle(fb, cam, pts[hop + 1], bank * 2 + hop, snap.time, cols);
+            draw_gadget_reticle(fb, cam, pts[hop + 1], bank * 2 + hop, &p.gadget_ticks, cols);
         }
     }
 }
@@ -1465,7 +1462,7 @@ fn draw_gadget_reticle(
     cam: &Cam3D,
     pos: P3,
     idx: usize,
-    time: f32,
+    ticks: &[P2; 4],
     cols: &OpsecColors,
 ) {
     let (pt, d) = cam.project(pos);
@@ -1480,8 +1477,7 @@ fn draw_gadget_reticle(
     fb.ring_aa(pt.0, pt.1, rad * 1.55, accent, 0.42, 0.0, 0.34, true);
     fb.dot_glow(pt.0, pt.1, cols.danger, 1.2 * s, 3.0 * s, 0.94, true);
     fb.pixel_blip(pt.0, pt.1, accent, cols.white, 1);
-    for k in 0..4 {
-        let (st, ct) = (k as f32 * PI * 0.5 + time * 1.4).sin_cos();
+    for &(st, ct) in ticks {
         let a = (pt.0 + ct * (rad * 0.65), pt.1 + st * (rad * 0.65));
         let b = (pt.0 + ct * (rad + 3.4 * s), pt.1 + st * (rad + 3.4 * s));
         fb.line_aa(a, b, accent, 0.45, 0.0, 0.74, true);
@@ -1815,6 +1811,86 @@ mod tests {
         fb.resize_fill_bg(w, h, cols.bg);
         draw_scene(&mut fb, snap, &cols);
         fb
+    }
+
+    #[test]
+    fn crosses_and_compass_match_scalar_strokes() {
+        let mut actual = PixelFb::default();
+        let mut expected = PixelFb::default();
+        let col = [227, 193, 53];
+        let (ctr, rad, time) = ((92.2, 53.7), 41.3, 3.51);
+        actual.resize_fill_bg(196, 111, [4, 7, 16]);
+        expected.resize_fill_bg(196, 111, [4, 7, 16]);
+        draw_void_crosses(&mut actual, 26, col);
+        draw_compass_ticks(&mut actual, ctr, rad, time, col);
+        for y in (13..expected.h * 56 / 100).step_by(26) {
+            for x in (13..expected.w).step_by(26) {
+                for d in 0..5 {
+                    expected.blend_over(x + d - 2, y, col, 0.22);
+                    expected.blend_over(x, y + d - 2, col, 0.22);
+                }
+            }
+        }
+        for i in 0..24 {
+            let (s, c) = (i as f32 * TAU / 24.0 + time * 0.05).sin_cos();
+            let len = if i % 6 == 0 { 7.0 } else { 3.5 };
+            let point = |r: f32| (ctr.0 + c * r, ctr.1 + s * r);
+            expected.line_aa(
+                point(rad - len),
+                point(rad + 2.0),
+                col,
+                0.45,
+                0.0,
+                0.30,
+                false,
+            );
+        }
+        assert!(actual.rgba == expected.rgba);
+    }
+
+    #[test]
+    fn projected_skirts_match_independent_edge_projections() {
+        let cols = OpsecColors::from_palette(crate::palette::ThemeId::PhosphorMint.palette());
+        for tick in [96, 150] {
+            let snap = sim::sample(42, tick, true, Default::default());
+            let p = SceneParams::new(&snap, &cols);
+            let cam = Cam3D::new(403.0, 243.0, snap.time);
+            let verts = build_manifold_verts(&cam, &p, snap.time);
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(403, 243, cols.bg);
+            expected.resize_fill_bg(403, 243, cols.bg);
+            draw_manifold_skirt_front(&mut actual, &verts, cols.primary);
+            draw_manifold_skirt_sides(&mut actual, &verts, cols.primary);
+            for (edge, count, vertical, horizontal) in [
+                (0, GRID_COLS, 0.38, 0.30),
+                (1, GRID_ROWS, 0.24, 0.22),
+                (2, GRID_ROWS, 0.24, 0.22),
+            ] {
+                let mut prev = None;
+                for i in 0..=count {
+                    let t = i as f32 / count as f32;
+                    let (u, v) = if edge == 0 {
+                        (t, 1.0)
+                    } else {
+                        ((edge - 1) as f32, t)
+                    };
+                    let (x, z) = manifold_xz(u, v);
+                    let y = manifold_y(u, v, &p, snap.time);
+                    let top = cam.project((x, y, z)).0;
+                    let bottom = cam.project((x, y - 0.11, z)).0;
+                    expected.line_aa(top, bottom, cols.primary, 0.45, 0.0, vertical, false);
+                    if let Some(last) = prev {
+                        expected.line_aa(last, bottom, cols.primary, 0.45, 0.0, horizontal, false);
+                    }
+                    prev = Some(bottom);
+                }
+            }
+            assert!(actual.rgba == expected.rgba);
+            for (k, &dir) in p.gadget_ticks.iter().enumerate() {
+                assert_eq!(dir, (k as f32 * PI * 0.5 + snap.time * 1.4).sin_cos());
+            }
+        }
     }
 
     #[test]

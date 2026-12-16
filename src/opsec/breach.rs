@@ -189,8 +189,26 @@ fn quad_bezier3(a: P3, c: P3, b: P3, t: f32) -> P3 {
 
 #[inline(always)]
 fn cyl(r: f32, ang: f32, y: f32) -> P3 {
-    let (s, c) = ang.sin_cos();
+    radial(r, ang.sin_cos(), y)
+}
+
+#[inline]
+fn radial(r: f32, (s, c): P2, y: f32) -> P3 {
     (r * c, y, r * s)
+}
+
+// Rotating rings must add the phase before sin_cos to preserve f32 rounding.
+pub(super) fn spinning_ring<const N: usize>(phase: f32) -> [P2; N] {
+    let angles = const {
+        let mut out = [0.0; N];
+        let mut k = 0;
+        while k < N {
+            out[k] = TAU * k as f32 / N as f32;
+            k += 1;
+        }
+        out
+    };
+    angles.map(|a| (phase + a).sin_cos())
 }
 
 #[inline(always)]
@@ -239,8 +257,11 @@ fn fill_scan_tri(fb: &mut PixelFb, a: P2, b: P2, c: P2, rgb: Rgb, al: u32) {
         let xa = v0.0 + (v2.0 - v0.0) * ((py - v0.1) * inv_total).clamp(0.0, 1.0);
         let xb = scan_short_x(v0, v1, v2, py);
         let lo = xa.min(xb).ceil().max(0.0) as usize;
-        let hi = (xa.max(xb).floor().max(0.0) as usize + 1).min(fb.w);
-        fb.blend_span_u8(y, lo, hi, rgb, al);
+        let hi = xa.max(xb).floor().max(0.0) as usize + 1;
+        // Thin, nearly vertical facets frequently cover no pixel centers.
+        if lo < hi {
+            fb.blend_span_u8(y, lo, hi, rgb, al);
+        }
     }
 }
 
@@ -296,6 +317,32 @@ struct Gibson<'a> {
     patch_y: Option<f32>,
 }
 
+#[derive(Clone, Copy)]
+struct Facet {
+    a0: f32,
+    a1: f32,
+    mid: P2,
+    depth: f32,
+}
+
+type Firewall = [[Facet; SEGMENTS]; LAYERS.len()];
+
+fn firewall_geometry(cam: &Cam, time: f32) -> Firewall {
+    let step = TAU / SEGMENTS as f32;
+    std::array::from_fn(|layer| {
+        let spec = LAYERS[layer];
+        let base = time * spec.spin + layer as f32 * 0.52;
+        std::array::from_fn(|k| {
+            let a0 = base + k as f32 * step;
+            // Preserve the original rounding of the far edge at each seam.
+            let a1 = a0 + step;
+            let mid = ((a0 + a1) * 0.5).sin_cos();
+            let depth = cam.view(radial(spec.radius, mid, spec.band_y)).2;
+            Facet { a0, a1, mid, depth }
+        })
+    })
+}
+
 fn compute_emp(snap: &BattleSnap) -> (f32, f32, f32) {
     let surge = if snap.phase == BattlePhase::CounterSurge {
         (1.0 - snap.phase_t * 0.70).clamp(0.0, 1.0)
@@ -318,31 +365,15 @@ fn draw_gibson(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors) {
     if fb.w < 8 || fb.h < 8 {
         return;
     }
-    let cam = Cam::new(fb, snap);
-    let (emp, emp_prog, emp_r) = compute_emp(snap);
-    let patch_y = if snap.phase == BattlePhase::Patched {
-        Some(-0.84 + snap.phase_t * 1.76)
-    } else {
-        None
-    };
-    let mut g = Gibson {
-        edge: lerp_rgb(cols.grid, cols.primary, 0.46),
-        glass: lerp_rgb(cols.secondary, cols.primary, 0.34),
-        emp,
-        emp_prog,
-        emp_r,
-        patch_y,
-        fb,
-        snap,
-        cols,
-        cam,
-    };
+    let mut g = Gibson::new(fb, snap, cols);
     g.datum_field();
-    g.firewall_hemisphere(false);
-    g.monolith_ring(false);
+    let firewall = firewall_geometry(&g.cam, snap.time);
+    g.firewall_hemisphere(&firewall, false);
+    let blades = g.sorted_blades();
+    g.monolith_ring(&blades, false);
     g.central_well();
-    g.monolith_ring(true);
-    g.firewall_hemisphere(true);
+    g.monolith_ring(&blades, true);
+    g.firewall_hemisphere(&firewall, true);
     let tendrils = g.build_tendrils();
     g.draw_intrusion_siege(&tendrils);
     g.draw_ice_defense(&tendrils);
@@ -351,7 +382,29 @@ fn draw_gibson(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors) {
     g.fb.draw_hud_ticks(g.edge);
 }
 
-impl Gibson<'_> {
+impl<'a> Gibson<'a> {
+    fn new(fb: &'a mut PixelFb, snap: &'a BattleSnap, cols: &'a OpsecColors) -> Self {
+        let cam = Cam::new(fb, snap);
+        let (emp, emp_prog, emp_r) = compute_emp(snap);
+        let patch_y = if snap.phase == BattlePhase::Patched {
+            Some(-0.84 + snap.phase_t * 1.76)
+        } else {
+            None
+        };
+        Gibson {
+            edge: lerp_rgb(cols.grid, cols.primary, 0.46),
+            glass: lerp_rgb(cols.secondary, cols.primary, 0.34),
+            emp,
+            emp_prog,
+            emp_r,
+            patch_y,
+            fb,
+            snap,
+            cols,
+            cam,
+        }
+    }
+
     fn hairline(&mut self, a: P2, b: P2, rgb: Rgb, alpha: f32, add: bool) {
         let a_eff = (alpha * self.cam.low_boost).min(1.0);
         self.fb.line_aa(a, b, rgb, 0.52, 0.0, a_eff, add);
@@ -375,11 +428,10 @@ impl Gibson<'_> {
         fill_scan_tri(self.fb, q[0], q[2], q[3], rgb, al);
     }
 
-    fn ring3d(&mut self, r: f32, y: f32, segs: usize, rgb: Rgb, alpha: f32, add: bool) {
-        let mut prev = self.cam.project(cyl(r, 0.0, y));
-        for k in 1..=segs {
-            let ang = TAU * k as f32 / segs as f32;
-            let cur = self.cam.project(cyl(r, ang, y));
+    fn ring3d(&mut self, r: f32, y: f32, circle: &[P2], rgb: Rgb, alpha: f32, add: bool) {
+        let mut prev = self.cam.project(radial(r, circle[0], y));
+        for &dir in &circle[1..] {
+            let cur = self.cam.project(radial(r, dir, y));
             let fade = self.cam.depth_fade((prev.z + cur.z) * 0.5);
             self.hairline(prev.xy, cur.xy, rgb, alpha * fade, add);
             prev = cur;
@@ -395,7 +447,11 @@ impl Gibson<'_> {
             self.datum_crosshairs();
         }
         let deck_y = -0.84;
-        let segs = if self.cam.hi_res { 52 } else { 26 };
+        let circle: &[P2] = if self.cam.hi_res {
+            unit_circle!(52)
+        } else {
+            unit_circle!(26)
+        };
         for (i, &r) in [0.74_f32, 1.14, 1.54, 1.94].iter().enumerate() {
             let col = if i == 3 {
                 self.edge
@@ -403,7 +459,7 @@ impl Gibson<'_> {
                 self.cols.secondary
             };
             let alpha = if i == 3 { 0.32 } else { 0.22 };
-            self.ring3d(r, deck_y, segs, col, alpha, true);
+            self.ring3d(r, deck_y, circle, col, alpha, true);
         }
         self.datum_spokes(deck_y);
         self.recon_scan_wedge(deck_y);
@@ -422,24 +478,22 @@ impl Gibson<'_> {
     }
 
     fn draw_cross_px(&mut self, cx: usize, cy: usize, col: Rgb) {
-        for d in -2isize..=2 {
-            if let Ok(ux) = usize::try_from(cx as isize + d) {
-                self.fb.blend_over(ux, cy, col, 0.30);
-            }
-            if let Ok(uy) = usize::try_from(cy as isize + d) {
-                self.fb.blend_over(cx, uy, col, 0.30);
-            }
+        let a = (0.30 * 256.0) as u32;
+        self.fb
+            .blend_span_u8(cy, cx.saturating_sub(2), cx + 3, col, a);
+        // The center receives both strokes.
+        for y in cy.saturating_sub(2)..(cy + 3).min(self.fb.h) {
+            self.fb.blend_over_u8(cx, y, col, a);
         }
     }
 
     fn datum_spokes(&mut self, y: f32) {
         let spin = self.snap.time * 0.04;
-        for k in 0..24 {
-            let ang = spin + TAU * k as f32 / 24.0;
+        for (k, dir) in spinning_ring::<24>(spin).into_iter().enumerate() {
             let inner = if k % 3 == 0 { 0.74 } else { 1.84 };
             let alpha = if k % 3 == 0 { 0.16 } else { 0.34 };
-            let a = self.cam.project(cyl(inner, ang, y));
-            let b = self.cam.project(cyl(1.94, ang, y));
+            let a = self.cam.project(radial(inner, dir, y));
+            let b = self.cam.project(radial(1.94, dir, y));
             let fade = self.cam.depth_fade((a.z + b.z) * 0.5);
             self.hairline(a.xy, b.xy, self.edge, alpha * fade, true);
         }
@@ -454,7 +508,8 @@ impl Gibson<'_> {
         };
         let head = self.snap.time * speed;
         let center = self.cam.project((0.0, y, 0.0)).xy;
-        let mut prev_p = self.cam.project(cyl(1.94, head, y)).xy;
+        let lead = self.cam.project(cyl(1.94, head, y)).xy;
+        let mut prev_p = lead;
         for i in 1..=10 {
             let ang = head - i as f32 * 0.048;
             let cur_p = self.cam.project(cyl(1.94, ang, y)).xy;
@@ -464,7 +519,6 @@ impl Gibson<'_> {
             self.hairline(center, cur_p, col, base_a * frac * frac * 0.34, true);
             prev_p = cur_p;
         }
-        let lead = self.cam.project(cyl(1.94, head, y)).xy;
         self.hairline(center, lead, col, base_a, true);
     }
 
@@ -472,18 +526,20 @@ impl Gibson<'_> {
     // 2. TOWERING GIBSON HOLOGRAPHIC DATA-MONOLITH CORE
     // -------------------------------------------------------------------------
 
-    fn monolith_ring(&mut self, front: bool) {
-        let rot = self.snap.time * 0.18;
-        let mut order: [(usize, f32); BLADES] = std::array::from_fn(|k| {
-            let ang = rot + TAU * k as f32 / BLADES as f32;
-            let z = self.cam.view(cyl(0.39, ang, 0.0)).2;
-            (k, z)
+    fn sorted_blades(&self) -> [(usize, f32, P2); BLADES] {
+        let dirs = spinning_ring::<BLADES>(self.snap.time * 0.18);
+        let mut order = std::array::from_fn(|k| {
+            let z = self.cam.view(radial(0.39, dirs[k], 0.0)).2;
+            (k, z, dirs[k])
         });
         order.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
-        for (k, z) in order {
+        order
+    }
+
+    fn monolith_ring(&mut self, blades: &[(usize, f32, P2); BLADES], front: bool) {
+        for &(k, z, dir) in blades {
             if (z >= 0.0) == front {
-                let ang = rot + TAU * k as f32 / BLADES as f32;
-                self.draw_monolith_blade(k, ang, z);
+                self.draw_monolith_blade(k, dir, z);
             }
         }
     }
@@ -506,8 +562,7 @@ impl Gibson<'_> {
         ((inner_dmg * 1.35 + siege_heat) * (1.0 - self.emp * 0.88)).clamp(0.0, 1.0)
     }
 
-    fn blade_corners(&self, ang: f32, y_bot: f32, y_top: f32) -> ([Proj; 4], [Proj; 4]) {
-        let (s, c) = ang.sin_cos();
+    fn blade_corners(&self, (s, c): P2, y_bot: f32, y_top: f32) -> ([Proj; 4], [Proj; 4]) {
         let (tx, tz) = (-s * 0.068, c * 0.068);
         let (ri, ro) = (0.33, 0.435);
         let ring = |y: f32| {
@@ -521,10 +576,10 @@ impl Gibson<'_> {
         (ring(y_bot), ring(y_top))
     }
 
-    fn draw_monolith_blade(&mut self, k: usize, ang: f32, z: f32) {
+    fn draw_monolith_blade(&mut self, k: usize, dir: P2, z: f32) {
         let y_bot = -0.78;
         let y_top = BLADE_TOPS[k];
-        let (bot, top) = self.blade_corners(ang, y_bot, y_top);
+        let (bot, top) = self.blade_corners(dir, y_bot, y_top);
         let fade = self.cam.depth_fade(z);
         let dmg = self.blade_damage(k);
         let verified = self.patch_y.is_some_and(|py| py > y_top - 0.10);
@@ -646,10 +701,14 @@ impl Gibson<'_> {
         } else {
             self.cols.primary
         };
-        let segs = if self.cam.hi_res { 36 } else { 18 };
-        self.ring3d(0.28, -0.78, segs, core_col, 0.62, true);
-        self.ring3d(0.16, -0.78, segs, self.cols.white, 0.44, true);
-        self.ring3d(0.30, 0.88, segs, core_col, 0.54, true);
+        let circle: &[P2] = if self.cam.hi_res {
+            unit_circle!(36)
+        } else {
+            unit_circle!(18)
+        };
+        self.ring3d(0.28, -0.78, circle, core_col, 0.62, true);
+        self.ring3d(0.16, -0.78, circle, self.cols.white, 0.44, true);
+        self.ring3d(0.30, 0.88, circle, core_col, 0.54, true);
         let floor_c = self.cam.project((0.0, -0.78, 0.0));
         let u = self.cam.unit;
         self.fb.dot_glow(
@@ -669,11 +728,13 @@ impl Gibson<'_> {
 
     fn draw_well_filaments(&mut self, core_col: Rgb) {
         let u = self.cam.unit;
-        for f in 0..FILAMENTS {
-            let ang = TAU * f as f32 / FILAMENTS as f32 + self.snap.time * 0.35;
+        for (f, dir) in spinning_ring::<FILAMENTS>(self.snap.time * 0.35)
+            .into_iter()
+            .enumerate()
+        {
             let r = 0.07 + (f % 3) as f32 * 0.068;
-            let bot = self.cam.project(cyl(r, ang, -0.76));
-            let top = self.cam.project(cyl(r, ang, 0.86));
+            let bot = self.cam.project(radial(r, dir, -0.76));
+            let top = self.cam.project(radial(r, dir, 0.86));
             self.hairline(bot.xy, top.xy, core_col, 0.28, true);
             let dir = if f % 2 == 0 { 1.0 } else { -1.0 };
             let speed = 0.55 + (f % 4) as f32 * 0.18 + self.emp * 1.1;
@@ -719,17 +780,32 @@ impl Gibson<'_> {
         let inv_h = (max_y as f32).recip();
         let base_w = (15.5 * self.cam.unit * (0.45 + 0.55 * e)).max(2.0);
         let cx = bot_c.0;
+        // Only the scale changes with height. Reuse exact horizontal distances.
+        let max_half = base_w * 1.24;
+        let left = (cx - max_half).floor().max(0.0) as usize;
+        let right = ((cx + max_half).ceil().max(0.0) as usize).min(self.fb.w);
+        if left >= right {
+            return;
+        }
+        let mut distances = [0.0; crate::holo::fb::MAX_FB_W as usize];
+        for (x, distance) in (left..right).zip(&mut distances) {
+            *distance = (x as f32 + 0.5 - cx).abs();
+        }
         let step_y = if self.cam.hi_res { 2 } else { 1 };
         for y in (0..max_y).step_by(step_y) {
             let half = base_w * (1.24 - 0.24 * (y as f32 * inv_h));
             let inv_w = half.recip();
             let x0 = (cx - half).floor().max(0.0) as usize;
             let x1 = ((cx + half).ceil().max(0.0) as usize).min(self.fb.w);
-            for x in x0..x1 {
-                let d = ((x as f32 + 0.5 - cx).abs() * inv_w).min(1.0);
+            if x0 >= x1 {
+                continue;
+            }
+            let start = y * self.fb.w;
+            let row = &mut self.fb.rgba.as_chunks_mut::<4>().0[start + x0..start + x1];
+            for (&distance, px) in distances[x0 - left..].iter().zip(row) {
+                let d = (distance * inv_w).min(1.0);
                 let g = 1.0 - d * d;
-                self.fb
-                    .blend_add(x, y, self.cols.patch, g * g * g * 0.62 * e);
+                super::add_glow(px, self.cols.patch, g * g * g * 0.62 * e);
             }
         }
     }
@@ -790,10 +866,10 @@ impl Gibson<'_> {
     // 4. FOUR CONCENTRIC GEODESIC FIREWALL ENERGY ENVELOPES
     // -------------------------------------------------------------------------
 
-    fn firewall_hemisphere(&mut self, front: bool) {
+    fn firewall_hemisphere(&mut self, firewall: &Firewall, front: bool) {
         let order = if front { [3, 2, 1, 0] } else { [0, 1, 2, 3] };
         for layer in order {
-            self.draw_firewall_layer(layer, front);
+            self.draw_firewall_layer(layer, &firewall[layer], front);
         }
     }
 
@@ -813,46 +889,40 @@ impl Gibson<'_> {
         (dmg > thresh, dmg)
     }
 
-    fn draw_firewall_layer(&mut self, layer: usize, front: bool) {
+    fn draw_firewall_layer(&mut self, layer: usize, facets: &[Facet; SEGMENTS], front: bool) {
         let spec = LAYERS[layer];
-        let base_ang = self.snap.time * spec.spin + layer as f32 * 0.52;
-        let step = TAU / SEGMENTS as f32;
-        for k in 0..SEGMENTS {
-            let a0 = base_ang + k as f32 * step;
-            let a1 = a0 + step;
-            let mid_ang = (a0 + a1) * 0.5;
-            let mid_v = self.cam.view(cyl(spec.radius, mid_ang, spec.band_y));
-            if (mid_v.2 >= 0.0) != front {
+        for (k, &facet) in facets.iter().enumerate() {
+            if (facet.depth >= 0.0) != front {
                 continue;
             }
             let (breached, dmg) = self.facet_breached(layer, k);
-            let fade = self.cam.depth_fade(mid_v.2);
-            let grazing = (1.0 - (mid_v.2.abs() / spec.radius.max(0.1)).min(1.0)).powi(2);
+            let fade = self.cam.depth_fade(facet.depth);
             if breached {
-                self.draw_breached_facet(layer, k, a0, a1, fade);
+                self.draw_breached_facet(layer, k, facet.a0, facet.a1, fade);
             } else {
-                self.draw_intact_facet(layer, k, a0, a1, dmg, fade, grazing);
+                let grazing = (1.0 - (facet.depth.abs() / spec.radius.max(0.1)).min(1.0)).powi(2);
+                self.draw_intact_facet(layer, k, facet, dmg, fade, grazing);
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_intact_facet(
         &mut self,
         layer: usize,
         seg: usize,
-        a0: f32,
-        a1: f32,
+        facet: Facet,
         dmg: f32,
         fade: f32,
         grazing: f32,
     ) {
         let spec = LAYERS[layer];
         let (y0, y1) = (spec.band_y - spec.half_h, spec.band_y + spec.half_h);
-        let b0 = self.cam.project(cyl(spec.radius, a0, y0));
-        let b1 = self.cam.project(cyl(spec.radius, a1, y0));
-        let t1 = self.cam.project(cyl(spec.radius, a1, y1));
-        let t0 = self.cam.project(cyl(spec.radius, a0, y1));
+        let d0 = facet.a0.sin_cos();
+        let d1 = facet.a1.sin_cos();
+        let b0 = self.cam.project(radial(spec.radius, d0, y0));
+        let b1 = self.cam.project(radial(spec.radius, d1, y0));
+        let t1 = self.cam.project(radial(spec.radius, d1, y1));
+        let t0 = self.cam.project(radial(spec.radius, d0, y1));
         let col = self.layer_color(layer, dmg, spec.band_y);
         let fill_a = ((0.062 + 0.120 * grazing) * fade * self.cam.low_boost).min(0.26);
         if fill_a > 0.036 {
@@ -865,19 +935,18 @@ impl Gibson<'_> {
         if seg.is_multiple_of(2) {
             self.hairline(b0.xy, t1.xy, self.cols.secondary, rail_a * 0.28, true);
         }
-        self.draw_orbit_tick(spec, a0, a1, col, rail_a * 0.55);
+        self.draw_orbit_tick(spec, [d0, d1, facet.mid], col, rail_a * 0.55);
     }
 
-    fn draw_orbit_tick(&mut self, spec: LayerSpec, a0: f32, a1: f32, col: Rgb, alpha: f32) {
-        let m0 = self.cam.project(cyl(spec.radius, a0, spec.band_y)).xy;
-        let m1 = self.cam.project(cyl(spec.radius, a1, spec.band_y)).xy;
+    fn draw_orbit_tick(&mut self, spec: LayerSpec, [d0, d1, mid]: [P2; 3], col: Rgb, alpha: f32) {
+        let m0 = self.cam.project(radial(spec.radius, d0, spec.band_y)).xy;
+        let m1 = self.cam.project(radial(spec.radius, d1, spec.band_y)).xy;
         self.hairline(m0, m1, col, alpha * 0.55, true);
         if self.cam.hi_res {
-            let am = (a0 + a1) * 0.5;
-            let p0 = self.cam.project(cyl(spec.radius, am, spec.band_y)).xy;
+            let p0 = self.cam.project(radial(spec.radius, mid, spec.band_y)).xy;
             let p1 = self
                 .cam
-                .project(cyl(spec.radius + 0.055, am, spec.band_y))
+                .project(radial(spec.radius + 0.055, mid, spec.band_y))
                 .xy;
             self.hairline(p0, p1, col, alpha, true);
         }
@@ -913,17 +982,9 @@ impl Gibson<'_> {
         let (y0, y1) = (spec.band_y - spec.half_h, spec.band_y + spec.half_h);
         let d_col = self.cols.danger;
         let stub_a = (0.45 + 0.50 * fade) * fade;
+        let dirs = [a0, a0 + (a1 - a0) * 0.24, a0 + (a1 - a0) * 0.76, a1].map(f32::sin_cos);
         for &y in &[y0, y1] {
-            let p0 = self.cam.project(cyl(spec.radius, a0, y)).xy;
-            let s0 = self
-                .cam
-                .project(cyl(spec.radius, a0 + (a1 - a0) * 0.24, y))
-                .xy;
-            let s1 = self
-                .cam
-                .project(cyl(spec.radius, a0 + (a1 - a0) * 0.76, y))
-                .xy;
-            let p1 = self.cam.project(cyl(spec.radius, a1, y)).xy;
+            let [p0, s0, s1, p1] = dirs.map(|dir| self.cam.project(radial(spec.radius, dir, y)).xy);
             self.hairline(p0, s0, d_col, stub_a, true);
             self.hairline(s1, p1, d_col, stub_a, true);
         }
@@ -1141,7 +1202,11 @@ impl Gibson<'_> {
         let (sa, ca) = t.azimuth.sin_cos();
         let tangent_h = (-sa, 0.0, ca);
         let tangent_v = (0.0, 1.0, 0.0);
-        let segs = if self.cam.hi_res { 18 } else { 10 };
+        let circle: &[P2] = if self.cam.hi_res {
+            unit_circle!(18)
+        } else {
+            unit_circle!(10)
+        };
         let scale = 0.20 + (t.layer as f32) * 0.025;
         for ring in 0..2 {
             let phase = (self.snap.time * 2.4 + i as f32 * 0.37 + ring as f32 * 0.5).fract();
@@ -1149,9 +1214,7 @@ impl Gibson<'_> {
             let col = lerp_rgb(self.cols.danger_hot, self.cols.primary, phase * 0.62);
             let alpha = (1.0 - phase) * 0.88;
             let mut prev = self.cam.project(add3(t.end, scale3(tangent_h, rad))).xy;
-            for k in 1..=segs {
-                let ang = TAU * k as f32 / segs as f32;
-                let (s, c) = ang.sin_cos();
+            for &(s, c) in &circle[1..] {
                 let off = add3(scale3(tangent_h, c * rad), scale3(tangent_v, s * rad));
                 let cur = self.cam.project(add3(t.end, off)).xy;
                 self.hairline(prev, cur, col, alpha, true);
@@ -1230,10 +1293,12 @@ impl Gibson<'_> {
     fn draw_reticle_arc(&mut self, center: P2, rad: f32, i: usize, col: Rgb, fade: f32) {
         let dir = if i.is_multiple_of(2) { 2.8 } else { -2.4 };
         let base = self.snap.time * dir + i as f32 * 1.1;
-        let mut prev = (center.0 + base.cos() * rad, center.1 + base.sin() * rad);
+        let (s, c) = base.sin_cos();
+        let mut prev = (center.0 + c * rad, center.1 + s * rad);
         for step in 1..=5 {
             let ang = base + dir.signum() * step as f32 * 0.20;
-            let cur = (center.0 + ang.cos() * rad, center.1 + ang.sin() * rad);
+            let (s, c) = ang.sin_cos();
+            let cur = (center.0 + c * rad, center.1 + s * rad);
             self.hairline(prev, cur, col, 0.82 * fade, true);
             prev = cur;
         }
@@ -1394,17 +1459,20 @@ impl Gibson<'_> {
     }
 
     fn draw_emp_shockwaves(&mut self) {
-        let segs = if self.cam.hi_res { 44 } else { 22 };
+        let circle: &[P2] = if self.cam.hi_res {
+            unit_circle!(44)
+        } else {
+            unit_circle!(22)
+        };
         let u = self.cam.unit;
         for &(r_mul, y_off, alpha) in &[(1.0_f32, 0.0_f32, 0.94_f32), (0.78, -0.34, 0.64)] {
             let r = self.emp_r * r_mul;
             let r_in = (r - 0.10).max(0.05);
             let mut p_out = self.cam.project(cyl(r, 0.0, y_off)).xy;
             let mut p_in = self.cam.project(cyl(r_in, 0.0, y_off)).xy;
-            for k in 1..=segs {
-                let ang = TAU * k as f32 / segs as f32;
-                let c_out = self.cam.project(cyl(r, ang, y_off)).xy;
-                let c_in = self.cam.project(cyl(r_in, ang, y_off)).xy;
+            for &dir in &circle[1..] {
+                let c_out = self.cam.project(radial(r, dir, y_off)).xy;
+                let c_in = self.cam.project(radial(r_in, dir, y_off)).xy;
                 self.holo_quad(
                     [p_out, c_out, c_in, p_in],
                     self.cols.patch,
@@ -1423,10 +1491,12 @@ impl Gibson<'_> {
                 p_in = c_in;
             }
         }
-        for k in 0..18 {
-            let ang = TAU * k as f32 / 18.0 + self.snap.time * 1.4;
+        for (k, dir) in spinning_ring::<18>(self.snap.time * 1.4)
+            .into_iter()
+            .enumerate()
+        {
             let y = 0.22 * (k as f32 * 1.7 + self.snap.time * 4.0).sin();
-            let p = self.cam.project(cyl(self.emp_r, ang, y));
+            let p = self.cam.project(radial(self.emp_r, dir, y));
             let r = u * p.persp;
             self.fb.dot_glow(
                 p.xy.0,
@@ -1441,16 +1511,19 @@ impl Gibson<'_> {
     }
 
     fn draw_patched_sweep(&mut self, py: f32) {
-        let segs = if self.cam.hi_res { 48 } else { 24 };
+        let circle: &[P2] = if self.cam.hi_res {
+            unit_circle!(48)
+        } else {
+            unit_circle!(24)
+        };
         let u = self.cam.unit;
         let fade = (1.0 - (self.snap.phase_t - 0.82).max(0.0) / 0.18).clamp(0.2, 1.0);
         for &(r, hw, glow) in &[(0.48_f32, u * 0.44, u * 0.95), (1.46, u * 0.36, u * 0.85)] {
             let mut prev = self.cam.project(cyl(r, 0.0, py)).xy;
             let mut prev_tr = self.cam.project(cyl(r, 0.0, py - 0.14)).xy;
-            for k in 1..=segs {
-                let ang = TAU * k as f32 / segs as f32;
-                let cur = self.cam.project(cyl(r, ang, py)).xy;
-                let cur_tr = self.cam.project(cyl(r, ang, py - 0.14)).xy;
+            for &dir in &circle[1..] {
+                let cur = self.cam.project(radial(r, dir, py)).xy;
+                let cur_tr = self.cam.project(radial(r, dir, py - 0.14)).xy;
                 self.holo_quad([prev, cur, cur_tr, prev_tr], self.cols.patch, 0.095 * fade);
                 self.beam(prev, cur, self.cols.patch, hw, glow, 0.88 * fade);
                 self.hairline(prev, cur, self.cols.white, 0.86 * fade, true);
@@ -1458,12 +1531,11 @@ impl Gibson<'_> {
                 prev_tr = cur_tr;
             }
         }
-        for k in 0..12 {
-            let ang = TAU * k as f32 / 12.0 + self.snap.time * 1.2;
-            let a = self.cam.project(cyl(0.48, ang, py)).xy;
-            let b = self.cam.project(cyl(1.46, ang, py)).xy;
+        for dir in spinning_ring::<12>(self.snap.time * 1.2) {
+            let a = self.cam.project(radial(0.48, dir, py)).xy;
+            let b = self.cam.project(radial(1.46, dir, py)).xy;
             self.hairline(a, b, self.cols.patch, 0.30 * fade, true);
-            let mote = self.cam.project(cyl(0.50, ang, py - 0.12));
+            let mote = self.cam.project(radial(0.50, dir, py - 0.12));
             self.fb.dot_glow(
                 mote.xy.0,
                 mote.xy.1,
@@ -1501,11 +1573,11 @@ impl Gibson<'_> {
             return;
         }
         let base = y * self.fb.w;
-        let band = &mut self.fb.rgba[(base + x_lo) * 4..(base + x_hi) * 4];
+        let band = &mut self.fb.rgba.as_chunks_mut::<4>().0[base + x_lo..base + x_hi];
         for j in 0..len - shift {
-            band[j * 4] = band[(j + shift) * 4];
+            band[j][0] = band[j + shift][0];
             let k = len - 1 - j;
-            band[k * 4 + 2] = band[(k - shift) * 4 + 2];
+            band[k][2] = band[k - shift][2];
         }
         for x in (x_lo..x_hi).step_by(3) {
             self.fb
@@ -1885,6 +1957,93 @@ mod tests {
         fb.resize_fill_bg(480, 280, cols.bg);
         draw_gibson(&mut fb, snap, &cols);
         fb
+    }
+
+    #[test]
+    fn facet_ticks_match_direct_cylinder_projections() {
+        let snap = sim::sample(42, 96, true, Default::default());
+        let cols = OpsecColors::from_palette(ThemeId::PhosphorMint.palette());
+        for (w, h) in [(131, 89), (400, 243)] {
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(w, h, cols.bg);
+            expected.resize_fill_bg(w, h, cols.bg);
+            let mut g = Gibson::new(&mut actual, &snap, &cols);
+            let mut reference = Gibson::new(&mut expected, &snap, &cols);
+            let step = TAU / SEGMENTS as f32;
+            for (layer, facets) in firewall_geometry(&g.cam, snap.time).iter().enumerate() {
+                let spec = LAYERS[layer];
+                for (i, facet) in facets.iter().enumerate() {
+                    let a0 = snap.time * spec.spin + layer as f32 * 0.52 + i as f32 * step;
+                    let a1 = a0 + step;
+                    let mid = (a0 + a1) * 0.5;
+                    let point = |r, a| g.cam.project(cyl(r, a, spec.band_y));
+                    let center = point(spec.radius, mid);
+                    assert_eq!(facet.depth.to_bits(), center.z.to_bits());
+                    let m0 = point(spec.radius, a0).xy;
+                    let m1 = point(spec.radius, a1).xy;
+                    reference.hairline(m0, m1, cols.primary, 0.73 * 0.55, true);
+                    if g.cam.hi_res {
+                        let outer = point(spec.radius + 0.055, mid).xy;
+                        reference.hairline(center.xy, outer, cols.primary, 0.73, true);
+                    }
+                    g.draw_orbit_tick(
+                        spec,
+                        [facet.a0.sin_cos(), facet.a1.sin_cos(), facet.mid],
+                        cols.primary,
+                        0.73,
+                    );
+                }
+            }
+            assert!(actual.rgba == expected.rgba);
+        }
+    }
+
+    #[test]
+    fn emp_pillar_matches_scalar_distances() {
+        let snap = sim::sample(42, 150, true, Default::default());
+        let cols = OpsecColors::from_palette(ThemeId::PhosphorMint.palette());
+        for (w, h, cx) in [(109, 73, 3.6), (640, 386, 318.2)] {
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(w, h, cols.bg);
+            expected.resize_fill_bg(w, h, cols.bg);
+            let mut g = Gibson::new(&mut actual, &snap, &cols);
+            let e = 0.73;
+            g.shade_emp_pillar((cx, h as f32 - 0.45), e);
+            let base = (15.5 * g.cam.unit * (0.45 + 0.55 * e)).max(2.0);
+            for y in (0..h).step_by(if g.cam.hi_res { 2 } else { 1 }) {
+                let half = base * (1.24 - 0.24 * (y as f32 * (h as f32).recip()));
+                for x in 0..w {
+                    let d = ((x as f32 + 0.5 - cx).abs() * half.recip()).min(1.0);
+                    let f = 1.0 - d * d;
+                    let px = &mut expected.rgba.as_chunks_mut::<4>().0[y * w + x];
+                    crate::opsec::add_glow(px, cols.patch, f * f * f * 0.62 * e);
+                }
+            }
+            assert!(actual.rgba == expected.rgba);
+        }
+    }
+
+    #[test]
+    fn scan_fill_matches_even_rows_of_full_triangles() {
+        let mut actual = PixelFb::default();
+        let mut expected = PixelFb::default();
+        let bg = [15, 41, 89];
+        actual.resize_fill_bg(59, 51, bg);
+        expected.resize_fill_bg(59, 51, bg);
+        for [a, b, c] in [
+            [(-3.5, 18.4), (60.0, 45.2), (12.2, -0.3)],
+            [(20.8, 58.4), (21.3, 2.2), (21.5, 37.4)],
+            [(15.2, 8.4), (50.1, 8.5), (4.0, 38.6)],
+        ] {
+            fill_scan_tri(&mut actual, a, b, c, [218, 150, 24], 71);
+            expected.fill_tri_over(a, b, c, [218, 150, 24], 71.0 / 256.0);
+        }
+        for row in expected.rgba.chunks_mut(59 * 4).skip(1).step_by(2) {
+            row.as_chunks_mut::<4>().0.fill([15, 41, 89, 255]);
+        }
+        assert!(actual.rgba == expected.rgba);
     }
 
     fn bright(pixel: &[u8]) -> bool {

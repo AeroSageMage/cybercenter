@@ -163,22 +163,34 @@ fn drawing(plot: &mut Plot, sky: Sky) {
 }
 pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot) {
     let track = state.tracking.cloned().unwrap_or_default();
-    let i = track.index(s, state.tick);
+    let (i, locked) = track.selection(s, state.tick);
     let Some(c) = s.weather.get(i) else {
         return;
     };
     let head = row(r, 0);
     theme::fill(buf, head, BAR);
     let pos = format!(" {} / {} ", i + 1, s.weather.len());
+    let show_pill = s.weather.len() > 1 && r.width >= 30;
+    let right_reserved = pos.len() as u16 + if show_pill { 7 } else { 0 };
     theme::ellipsize(
         buf,
         Rect {
-            width: r.width.saturating_sub(pos.len() as u16),
+            width: r.width.saturating_sub(right_reserved),
             ..head
         },
         &format!(" {}", c.city),
         bold(MINT),
     );
+    if show_pill {
+        let pill = tour_pill_rect(r, s.weather.len());
+        let (tag, st) = if locked {
+            ("[LOCK]", bold(theme::BASE).bg(AMBER))
+        } else {
+            ("[TOUR]", bold(TEAL).bg(BAR))
+        };
+        buf.set_style(pill, st);
+        write(buf, pill, tag, st);
+    }
     theme::right(buf, head, &pos, fg(MUTED));
     let wide = r.width >= 96 && r.height >= 20 && s.weather.len() > 1;
     let current_h = conditions_height(r.height, wide);
@@ -200,12 +212,51 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
     outlook(buf, forecast, &c.days, state.tick, state.ascii);
     if hint {
         let text = if state.ascii {
-            "</> City   T Tour"
+            "</>/Click City   T Lock/Tour"
         } else {
-            "←/→ City   T Tour"
+            "←/→/Click City   T Lock/Tour"
         };
         write(buf, row(r, r.height - 1), text, fg(MUTED));
     }
+}
+
+pub(crate) fn tour_pill_rect(r: Rect, count: usize) -> Rect {
+    if count <= 1 || r.width < 30 || r.is_empty() {
+        return Rect::default();
+    }
+    let pos_len = format!(" {count} / {count} ").len() as u16;
+    let x = r.right().saturating_sub(pos_len + 6);
+    Rect::new(x, r.y, 6, 1)
+}
+
+pub(crate) fn interactive_rects(r: Rect, s: &Snapshot) -> (Option<Rect>, Vec<(Rect, u16)>) {
+    let count = s.weather.len();
+    if count == 0 || r.is_empty() {
+        return (None, Vec::new());
+    }
+    let pill = tour_pill_rect(r, count);
+    let tour = (!pill.is_empty()).then_some(pill);
+    let wide = r.width >= 96 && r.height >= 20 && count > 1;
+    if !wide {
+        return (tour, Vec::new());
+    }
+    let current_h = conditions_height(r.height, wide).min(r.height.saturating_sub(1));
+    let left_w = (u32::from(r.width) * 48 / 100) as u16;
+    let right = Rect::new(
+        r.x + left_w + 1,
+        r.y + 1,
+        r.width.saturating_sub(left_w + 1),
+        current_h,
+    );
+    if right.width < 28 || right.height < 3 {
+        return (tour, Vec::new());
+    }
+    let rows = right.height.saturating_sub(1) as usize;
+    let mut hits = Vec::with_capacity(rows.min(count));
+    for idx in 0..rows.min(count) {
+        hits.push((row(right, 1 + idx as u16), idx as u16));
+    }
+    (tour, hits)
 }
 
 fn conditions_height(height: u16, wide: bool) -> u16 {

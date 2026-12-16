@@ -31,12 +31,14 @@ pub struct Config {
     pub audio_reactive: bool,
     #[serde(default = "default_true")]
     pub ticker: bool,
+    #[serde(default, skip_serializing_if = "TopBarConfig::is_default")]
+    pub top_bar: TopBarConfig,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_channels: Vec<String>,
     pub refresh: Refresh,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct City {
     pub name: String,
@@ -120,6 +122,7 @@ impl Default for Config {
             fx_transitions: true,
             audio_reactive: true,
             ticker: true,
+            top_bar: TopBarConfig::default(),
             disabled_channels: vec![],
             refresh: Refresh::default(),
         }
@@ -136,7 +139,6 @@ pub struct Options {
     pub ascii: bool,
     pub theme: Option<ThemeId>,
     pub layout: Option<DeskLayout>,
-    pub opsec: bool,
     pub help: bool,
 }
 impl Default for Options {
@@ -150,7 +152,6 @@ impl Default for Options {
             ascii: false,
             theme: None,
             layout: None,
-            opsec: false,
             help: false,
         }
     }
@@ -180,7 +181,6 @@ impl Options {
             }
             "--seed" => self.seed = number(args, arg, 0, u64::MAX)?,
             "--ascii" => self.ascii = true,
-            "--opsec" => self.opsec = true,
             "--theme" | "--layout" => self.display_arg(arg, args)?,
             "--help" | "-h" => self.help = true,
             _ => return Err(format!("unknown option: {arg}")),
@@ -315,6 +315,7 @@ impl Config {
             validate_symbol(symbol)?;
         }
         validate_refresh(&self.refresh)?;
+        self.top_bar.validate()?;
         Ok(())
     }
 }
@@ -326,6 +327,8 @@ fn validate_refresh(r: &Refresh) -> Result<(), String> {
         ("flights", r.flights),
         ("threats", r.threats),
         ("solar", r.solar),
+        ("seismology", r.seismology),
+        ("radar", r.radar),
     ] {
         if !(1..=86_400).contains(&value) {
             return Err(format!("{name} refresh must be 1–86400 seconds"));
@@ -430,6 +433,298 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         let _ = fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn top_bar_config_roundtrips_validates_and_reorders() {
+        let mut cfg = TopBarConfig::default();
+        assert!(cfg.is_default());
+        assert!(!cfg.ai_usage);
+        assert!(cfg.ai_source.is_empty());
+        assert!(cfg.ai_command.is_empty());
+        assert!(cfg.validate().is_ok());
+        assert!(cfg.has_module(TopBarModule::Brand));
+        assert_eq!(cfg.row_of(TopBarModule::AiQuotas), Some(1));
+
+        // Reorder, move across rows, and configure custom usage source/command cleanly.
+        cfg.ai_usage = true;
+        cfg.ai_command = "python3 ~/.config/cybercenter/usage.py --json".into();
+        assert!(cfg.move_module(TopBarModule::Clock, -1));
+        assert!(cfg.swap_module_row(TopBarModule::Vitality));
+        assert_eq!(cfg.row_of(TopBarModule::Vitality), Some(1));
+        cfg.toggle_module(TopBarModule::AiReviews);
+        assert!(!cfg.has_module(TopBarModule::AiReviews));
+        assert!(!cfg.is_default());
+        assert!(cfg.validate().is_ok());
+
+        let full = Config {
+            top_bar: cfg.clone(),
+            ..Default::default()
+        };
+        let text = toml::to_string_pretty(&full).unwrap();
+        assert!(text.contains("[top_bar]"));
+        let decoded: Config = toml::from_str(&text).unwrap();
+        assert_eq!(decoded.top_bar, cfg);
+
+        // Legacy config without [top_bar] loads default.
+        let legacy: Config = toml::from_str("version = 2\nticker = false\n").unwrap();
+        assert_eq!(legacy.top_bar, TopBarConfig::default());
+        assert!(!legacy.ticker);
+
+        // Reject duplicates and >1 spacer per row.
+        let mut dup = TopBarConfig::default();
+        dup.row2.push(TopBarModule::Brand);
+        assert!(dup.validate().is_err());
+
+        let mut two_sp = TopBarConfig::default();
+        two_sp.row1.push(TopBarModule::Spacer);
+        assert!(two_sp.validate().is_err());
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopBarStyle {
+    #[default]
+    Auto,
+    Compact,
+    Dual,
+    Off,
+}
+
+impl TopBarStyle {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Compact,
+            Self::Compact => Self::Dual,
+            Self::Dual => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Compact => "Compact (1 row)",
+            Self::Dual => "Dual (2 rows)",
+            Self::Off => "Hidden",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopBarModule {
+    Brand,
+    Dashboard,
+    Ticker,
+    Vitality,
+    Controls,
+    Mode,
+    Clock,
+    AiLanes,
+    AiQuotas,
+    AiActivity,
+    AiReviews,
+    Spacer,
+}
+
+impl TopBarModule {
+    pub const ALL: [Self; 11] = [
+        Self::Brand,
+        Self::Dashboard,
+        Self::Ticker,
+        Self::Vitality,
+        Self::Controls,
+        Self::Mode,
+        Self::Clock,
+        Self::AiLanes,
+        Self::AiQuotas,
+        Self::AiActivity,
+        Self::AiReviews,
+    ];
+
+    pub const fn is_ai(self) -> bool {
+        matches!(
+            self,
+            Self::AiLanes | Self::AiQuotas | Self::AiActivity | Self::AiReviews
+        )
+    }
+
+    pub const fn default_row(self) -> u8 {
+        if self.is_ai() { 1 } else { 0 }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Brand => "Brand Emblem",
+            Self::Dashboard => "Dashboard",
+            Self::Ticker => "World-Pulse Ticker",
+            Self::Vitality => "Host Vitality",
+            Self::Controls => "Theme · Layout",
+            Self::Mode => "Feed Mode",
+            Self::Clock => "UTC Clock",
+            Self::AiLanes => "Usage Worker Lanes",
+            Self::AiQuotas => "Usage Quota Meters",
+            Self::AiActivity => "Usage Activity",
+            Self::AiReviews => "Usage Alerts",
+            Self::Spacer => "Spacer (L/R Split)",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TopBarConfig {
+    pub style: TopBarStyle,
+    pub ai_usage: bool,
+    pub ai_refresh_secs: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_source: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ai_command: String,
+    pub row1: Vec<TopBarModule>,
+    pub row2: Vec<TopBarModule>,
+}
+
+impl Default for TopBarConfig {
+    fn default() -> Self {
+        use TopBarModule::*;
+        Self {
+            style: TopBarStyle::Auto,
+            ai_usage: false,
+            ai_refresh_secs: 5,
+            ai_source: String::new(),
+            ai_command: String::new(),
+            row1: vec![Brand, Dashboard, Ticker, Spacer, Vitality, Mode, Clock],
+            row2: vec![AiLanes, AiQuotas, Spacer, AiActivity, AiReviews],
+        }
+    }
+}
+
+impl TopBarConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if !(2..=300).contains(&self.ai_refresh_secs) {
+            return Err("Usage refresh interval must be 2–300 seconds".into());
+        }
+        if self.ai_source.len() > 4096 || self.ai_source.chars().any(char::is_control) {
+            return Err("Usage source path is invalid".into());
+        }
+        if self.ai_command.len() > 4096 || self.ai_command.chars().any(char::is_control) {
+            return Err("Usage command is invalid".into());
+        }
+        if self.row1.len() > 12 || self.row2.len() > 12 {
+            return Err("each top bar row supports at most 12 modules".into());
+        }
+        validate_top_bar_rows(&self.row1, &self.row2)
+    }
+
+    pub fn has_module(&self, module: TopBarModule) -> bool {
+        self.row1.contains(&module) || self.row2.contains(&module)
+    }
+
+    pub fn row_of(&self, module: TopBarModule) -> Option<u8> {
+        if self.row1.contains(&module) {
+            Some(0)
+        } else if self.row2.contains(&module) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    pub fn toggle_module(&mut self, module: TopBarModule) -> bool {
+        if module == TopBarModule::Spacer {
+            return false;
+        }
+        if let Some(pos) = self.row1.iter().position(|&m| m == module) {
+            self.row1.remove(pos);
+            return false;
+        }
+        if let Some(pos) = self.row2.iter().position(|&m| m == module) {
+            self.row2.remove(pos);
+            return false;
+        }
+        let target = if module.default_row() == 0 {
+            &mut self.row1
+        } else {
+            &mut self.row2
+        };
+        if target.len() < 12 {
+            target.push(module);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn swap_module_row(&mut self, module: TopBarModule) -> bool {
+        if module == TopBarModule::Spacer {
+            return false;
+        }
+        if let Some(pos) = self.row1.iter().position(|&m| m == module) {
+            if self.row2.len() >= 12 {
+                return false;
+            }
+            self.row1.remove(pos);
+            self.row2.push(module);
+            return true;
+        }
+        if let Some(pos) = self.row2.iter().position(|&m| m == module) {
+            if self.row1.len() >= 12 {
+                return false;
+            }
+            self.row2.remove(pos);
+            self.row1.push(module);
+            return true;
+        }
+        self.toggle_module(module)
+    }
+
+    pub fn move_module(&mut self, module: TopBarModule, delta: isize) -> bool {
+        if move_in_vec(&mut self.row1, module, delta) {
+            return true;
+        }
+        move_in_vec(&mut self.row2, module, delta)
+    }
+
+    pub fn reset_layout(&mut self) {
+        let def = Self::default();
+        self.style = def.style;
+        self.row1 = def.row1;
+        self.row2 = def.row2;
+    }
+}
+
+fn move_in_vec(list: &mut [TopBarModule], module: TopBarModule, delta: isize) -> bool {
+    let Some(pos) = list.iter().position(|&m| m == module) else {
+        return false;
+    };
+    let next = pos as isize + delta;
+    if next < 0 || next as usize >= list.len() {
+        return false;
+    }
+    list.swap(pos, next as usize);
+    true
+}
+
+fn validate_top_bar_rows(row1: &[TopBarModule], row2: &[TopBarModule]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for row in [row1, row2] {
+        let spacers = row.iter().filter(|&&m| m == TopBarModule::Spacer).count();
+        if spacers > 1 {
+            return Err("each top bar row supports at most one spacer".into());
+        }
+        for &module in row {
+            if module != TopBarModule::Spacer && !seen.insert(module) {
+                return Err(format!("duplicate top bar module: {}", module.label()));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

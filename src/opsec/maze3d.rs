@@ -1,6 +1,9 @@
 //! First-person worm pursuit. Rays and sprites share camera-forward depth.
 use super::{BattlePhase, BattleSnap, OpsecColors, lerp_rgb, sim};
-use crate::{holo::fb::PixelFb, scenes::SceneState};
+use crate::{
+    holo::fb::{PixelFb, blend_px_add, blend_px_over},
+    scenes::SceneState,
+};
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::cell::RefCell;
 
@@ -78,6 +81,7 @@ impl Maze {
 
 thread_local! {
     static CACHE: RefCell<Option<Maze>> = const { RefCell::new(None) };
+    static HITS: RefCell<Vec<ColHit>> = const { RefCell::new(Vec::new()) };
     static DEPTH: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -244,47 +248,10 @@ impl Panel {
     }
 }
 
-#[inline]
-fn grid_energy(cam: &Camera, ray: Point, depth: f32) -> f32 {
-    let x = (cam.pos.0 + ray.0 * depth).fract();
-    let y = (cam.pos.1 + ray.1 * depth).fract();
-    let edge = (x - 0.5).abs().max((y - 0.5).abs());
-    let glow = (1.0 - (0.5 - edge) * 28.0).max(0.0);
-    (0.035 + 0.70 * glow * glow) / (1.0 + depth * 0.25)
-}
-
-fn paint_column(
-    fb: &mut PixelFb,
-    cam: &Camera,
-    x: usize,
-    step: usize,
-    hit: &Hit,
-    panel: &Panel,
-    cols: &OpsecColors,
-) {
-    // Mirror samples around the bobbing horizon. The ceiling and floor
-    // share one world-space intersection but have different phosphors.
-    let horizon = (cam.center.1 / step as f32).round() as usize;
-    let rows = fb.h.div_ceil(step);
-    let inv_height = hit.depth / cam.focal;
-    for row in 0..horizon.max(rows - horizon) {
-        let dy = (row as f32 + 0.5) * step as f32;
-        let v = dy * inv_height;
-        let (upper, lower) = if v <= 0.5 {
-            let wall = panel.shade(v);
-            (wall, wall)
-        } else {
-            let light = grid_energy(cam, hit.ray, 0.5 * cam.focal / dy);
-            (
-                lerp_rgb(cols.bg, cols.secondary, light * 0.62),
-                lerp_rgb(cols.bg, cols.primary, light),
-            )
-        };
-        if row < horizon {
-            fb.set_block(x, (horizon - 1 - row) * step, step, upper);
-        }
-        fb.set_block(x, (horizon + row) * step, step, lower);
-    }
+struct ColHit {
+    ray: Point,
+    inv_height: f32,
+    panel: Panel,
 }
 
 fn corridor(
@@ -298,12 +265,74 @@ fn corridor(
     let step = if fb.w > 320 { 2 } else { 1 };
     let alarm = lerp_rgb(cols.warn, cols.danger, (snap.emergency * 2.2).min(1.0));
     let pulse = 0.77 + 0.23 * (snap.time * 7.0).sin();
-    for x in (0..fb.w).step_by(step) {
-        let ray = cam.ray(x as f32 + step as f32 * 0.5);
-        let hit = cast(open, cam.pos, ray);
-        depths[x..(x + step).min(fb.w)].fill(hit.depth);
-        let panel = Panel::new(&hit, cols, alarm, pulse);
-        paint_column(fb, cam, x, step, &hit, &panel, cols);
+    HITS.with_borrow_mut(|hits| {
+        hits.clear();
+        hits.reserve(fb.w.div_ceil(step));
+        for (i, depth) in depths[..fb.w].chunks_mut(step).enumerate() {
+            let ray = cam.ray((i * step) as f32 + step as f32 * 0.5);
+            let hit = cast(open, cam.pos, ray);
+            depth.fill(hit.depth);
+            hits.push(ColHit {
+                ray: hit.ray,
+                inv_height: hit.depth / cam.focal,
+                panel: Panel::new(&hit, cols, alarm, pulse),
+            });
+        }
+        let stride = fb.w * 4;
+        let horizon = (cam.center.1 / step as f32).round() as usize;
+        crate::holo::pool::par_rows_mut(
+            &mut fb.rgba[..fb.h * stride],
+            stride,
+            step,
+            16,
+            |y0, stripe| {
+                for (i, block) in stripe.chunks_mut(step * stride).enumerate() {
+                    let (first, second) = block.split_at_mut(stride);
+                    paint_row(first, y0 / step + i, horizon, step, hits, cam, cols);
+                    if !second.is_empty() {
+                        second.copy_from_slice(first);
+                    }
+                }
+            },
+        );
+    });
+}
+
+fn paint_row(
+    row: &mut [u8],
+    by: usize,
+    horizon: usize,
+    step: usize,
+    hits: &[ColHit],
+    cam: &Camera,
+    cols: &OpsecColors,
+) {
+    // The longer half extends past the mirrored sample range on the other side.
+    let upper = by < horizon;
+    let dr = if upper {
+        horizon - 1 - by
+    } else {
+        by - horizon
+    };
+    let dy = (dr as f32 + 0.5) * step as f32;
+    let floor_depth = 0.5 * cam.focal / dy;
+    // Keep enough guard bits to round like the original f32 division.
+    let inv_floor_fog = f64::from(1.0 + floor_depth * 0.25).recip();
+    let tint = if upper { cols.secondary } else { cols.primary };
+    let scale = if upper { 0.62 } else { 1.0 };
+    for (pixels, hit) in row.as_chunks_mut::<4>().0.chunks_mut(step).zip(hits) {
+        let v = dy * hit.inv_height;
+        let [r, g, b] = if v <= 0.5 {
+            hit.panel.shade(v)
+        } else {
+            let x = (cam.pos.0 + hit.ray.0 * floor_depth).fract();
+            let y = (cam.pos.1 + hit.ray.1 * floor_depth).fract();
+            let edge = (x - 0.5).abs().max((y - 0.5).abs());
+            let glow = (1.0 - (0.5 - edge) * 28.0).max(0.0);
+            let light = (f64::from(0.035 + 0.70 * glow * glow) * inv_floor_fog) as f32;
+            lerp_rgb(cols.bg, tint, light * scale)
+        };
+        pixels.fill([r, g, b, 255]);
     }
 }
 
@@ -330,47 +359,54 @@ impl Orb {
         let right = ((self.x + span).ceil() as usize).min(fb.w);
         let top = (self.y - span) as usize;
         let bottom = ((self.y + span).ceil() as usize).min(fb.h);
+        if left >= right || top >= bottom {
+            return;
+        }
+        let stride = fb.w * 4;
+        let rows = &mut fb.rgba[top * stride..bottom * stride];
         let inv = self.r.recip();
-        // Clip the entire sprite, including spikes and bloom, per column.
-        for (x, &wall) in depths.iter().enumerate().take(right).skip(left) {
-            if self.z >= wall {
-                continue;
+        let paint = |rel_y: usize, stripe: &mut [u8]| {
+            for (i, row) in stripe.chunks_exact_mut(stride).enumerate() {
+                let dy = ((top + rel_y + i) as f32 + 0.5 - self.y) * inv;
+                let pixels = &mut row.as_chunks_mut::<4>().0[left..right];
+                for (offset, (px, &wall)) in pixels.iter_mut().zip(&depths[left..right]).enumerate()
+                {
+                    if self.z < wall {
+                        let dx = ((left + offset) as f32 + 0.5 - self.x) * inv;
+                        orb_pixel(px, (dx, dy), head, cols);
+                    }
+                }
             }
-            let dx = (x as f32 + 0.5 - self.x) * inv;
-            for y in top..bottom {
-                let dy = (y as f32 + 0.5 - self.y) * inv;
-                orb_pixel(fb, (x, y), (dx, dy), head, cols);
-            }
+        };
+        if bottom - top >= 32 && right - left >= 32 {
+            crate::holo::pool::par_rows_mut(rows, stride, 1, 16, paint);
+        } else {
+            paint(0, rows);
         }
     }
 }
 
 #[inline]
-fn orb_pixel(
-    fb: &mut PixelFb,
-    (x, y): (usize, usize),
-    (dx, dy): Point,
-    head: bool,
-    cols: &OpsecColors,
-) {
+fn orb_pixel(px: &mut [u8; 4], (dx, dy): Point, head: bool, cols: &OpsecColors) {
     let d2 = dx * dx + dy * dy;
     let axis = dx
         .abs()
         .min(dy.abs())
         .min((dx.abs() - dy.abs()).abs() * 0.71);
     if head && (dx.abs() - 0.4).abs() < 0.18 && (dy + 0.16).abs() < 0.15 {
-        fb.blend_over(x, y, cols.white, 1.0);
+        let [r, g, b] = cols.white;
+        *px = [r, g, b, 255];
     } else if d2 < 1.0 || (head && d2 + axis * 13.0 < 2.9) {
         let shine = (1.0 - (dx + 0.28) * (dx + 0.28) - (dy + 0.32) * (dy + 0.32)).max(0.0);
-        fb.blend_over(
-            x,
-            y,
-            lerp_rgb(cols.danger, cols.danger_hot, shine * shine),
-            0.98,
-        );
+        let rgb = lerp_rgb(cols.danger, cols.danger_hot, shine * shine);
+        // Fixed 0.98 opacity truncates to 250/256 in PixelFb::blend_over.
+        blend_px_over(px, rgb, 250);
     } else {
         let glow = (1.0 - d2 * 0.3).max(0.0);
-        fb.blend_add(x, y, cols.danger, glow * glow);
+        let energy = glow * glow;
+        if energy > 0.002 {
+            blend_px_add(px, cols.danger, (energy * 256.0) as u32);
+        }
     }
 }
 
@@ -580,6 +616,98 @@ pub(super) fn check_frames(view: fn(&mut Buffer, Rect, &SceneState, &BattleSnap,
 mod tests {
     use super::*;
 
+    #[inline]
+    fn grid_energy(cam: &Camera, ray: Point, depth: f32) -> f32 {
+        let x = (cam.pos.0 + ray.0 * depth).fract();
+        let y = (cam.pos.1 + ray.1 * depth).fract();
+        let edge = (x - 0.5).abs().max((y - 0.5).abs());
+        let glow = (1.0 - (0.5 - edge) * 28.0).max(0.0);
+        (0.035 + 0.70 * glow * glow) / (1.0 + depth * 0.25)
+    }
+
+    fn paint_column(
+        fb: &mut PixelFb,
+        cam: &Camera,
+        x: usize,
+        step: usize,
+        hit: &Hit,
+        panel: &Panel,
+        cols: &OpsecColors,
+    ) {
+        // Mirror samples around the bobbing horizon. The ceiling and floor
+        // share one world-space intersection but have different phosphors.
+        let horizon = (cam.center.1 / step as f32).round() as usize;
+        let rows = fb.h.div_ceil(step);
+        let inv_height = hit.depth / cam.focal;
+        for row in 0..horizon.max(rows - horizon) {
+            let dy = (row as f32 + 0.5) * step as f32;
+            let v = dy * inv_height;
+            let (upper, lower) = if v <= 0.5 {
+                let wall = panel.shade(v);
+                (wall, wall)
+            } else {
+                let light = grid_energy(cam, hit.ray, 0.5 * cam.focal / dy);
+                (
+                    lerp_rgb(cols.bg, cols.secondary, light * 0.62),
+                    lerp_rgb(cols.bg, cols.primary, light),
+                )
+            };
+            if row < horizon {
+                fb.set_block(x, (horizon - 1 - row) * step, step, upper);
+            }
+            fb.set_block(x, (horizon + row) * step, step, lower);
+        }
+    }
+
+    fn reference_corridor(
+        fb: &mut PixelFb,
+        cam: &Camera,
+        open: &Grid,
+        depths: &mut [f32],
+        snap: &BattleSnap,
+        cols: &OpsecColors,
+    ) {
+        let step = if fb.w > 320 { 2 } else { 1 };
+        let alarm = lerp_rgb(cols.warn, cols.danger, (snap.emergency * 2.2).min(1.0));
+        let pulse = 0.77 + 0.23 * (snap.time * 7.0).sin();
+        for x in (0..fb.w).step_by(step) {
+            let ray = cam.ray(x as f32 + step as f32 * 0.5);
+            let hit = cast(open, cam.pos, ray);
+            depths[x..(x + step).min(fb.w)].fill(hit.depth);
+            let panel = Panel::new(&hit, cols, alarm, pulse);
+            paint_column(fb, cam, x, step, &hit, &panel, cols);
+        }
+    }
+
+    #[test]
+    fn parallel_corridor_matches_serial_columns() {
+        let maze = Maze::new(71);
+        let snap = sim::sample(71, 120, true, Default::default());
+        let cols = OpsecColors::from_palette(crate::theme::pal());
+        for (w, h) in [(1, 1), (321, 1), (320, 139), (321, 181), (642, 240)] {
+            let mut expected = PixelFb::default();
+            let mut actual = PixelFb::default();
+            for distance in [0.35, 1.15, 11.97] {
+                expected.resize_clear(w, h);
+                actual.resize_clear(w, h);
+                let cam = Camera::new(&actual, &maze, distance);
+                let mut depths = vec![0.0; w];
+                let mut reference = vec![0.0; w];
+                reference_corridor(
+                    &mut expected,
+                    &cam,
+                    &maze.open,
+                    &mut reference,
+                    &snap,
+                    &cols,
+                );
+                corridor(&mut actual, &cam, &maze.open, &mut depths, &snap, &cols);
+                assert_eq!(depths, reference);
+                assert!(actual.rgba == expected.rgba, "{w}x{h} at {distance}");
+            }
+        }
+    }
+
     #[test]
     fn maze_is_connected_and_has_multiple_loops() {
         for seed in [0, 7, 99, u64::MAX] {
@@ -618,6 +746,33 @@ mod tests {
                 assert!(hit.depth.is_finite() && hit.depth > 0.0);
                 assert!(hit.u.is_finite());
             }
+        }
+    }
+
+    #[test]
+    fn parallel_orb_matches_serial_pixels() {
+        let cols = OpsecColors::from_palette(crate::theme::pal());
+        let depths: [f32; 321] = std::array::from_fn(|x| if x % 7 == 0 { 1.0 } else { 3.0 });
+        for (x, y, r, head) in [
+            (166.3, 92.5, 41.1, true),
+            (3.7, 156.1, 57.5, false),
+            (318.5, 2.6, 26.7, true),
+        ] {
+            let orb = Orb { x, y, r, z: 2.0 };
+            let mut actual = PixelFb::default();
+            actual.resize_fill_bg(depths.len(), 181, [233, 52, 91]);
+            let mut expected = actual.rgba.clone();
+            let inv = r.recip();
+            for (i, px) in expected.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (u, v) = (i % actual.w, i / actual.w);
+                if orb.z < depths[u] {
+                    let dx = (u as f32 + 0.5 - x) * inv;
+                    let dy = (v as f32 + 0.5 - y) * inv;
+                    orb_pixel(px, (dx, dy), head, &cols);
+                }
+            }
+            orb.paint(&mut actual, &depths, head, &cols);
+            assert!(actual.rgba == expected, "orb at ({x}, {y})");
         }
     }
 

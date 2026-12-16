@@ -7,7 +7,8 @@ use crate::{
     metrics::{Metrics, moon},
     model::{Mode, Snapshot, now},
     providers::FeedManager,
-    ui::{Screen, ViewState, draw_with_fx, panel_count},
+    scenes::Kind,
+    ui::{FlightAction, Screen, ViewState, draw_with_fx},
 };
 use crossterm::{
     cursor,
@@ -25,6 +26,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+type FlightLookupRx = std::sync::mpsc::Receiver<(String, Result<Vec<crate::model::Point>, String>)>;
 
 pub struct App {
     pub view: ViewState,
@@ -47,7 +50,16 @@ pub struct App {
     credentials: crate::credentials::SavedCredentials,
     return_fullscreen: bool,
     demo_sig_cache: Option<(u64, u64, BTreeMap<String, Snapshot>)>,
+    flight_lookup_rx: Option<FlightLookupRx>,
+    ai_poller: Option<crate::ai_usage::AiUsagePoller>,
     dirty: bool,
+}
+
+fn needs_host(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::System | Kind::Trees | Kind::Logs | Kind::Transfers | Kind::PulseLog
+    )
 }
 
 impl App {
@@ -76,15 +88,15 @@ impl App {
         let view = ViewState {
             tick: 0,
             seed: options.seed,
-            selected: 4,
-            secondary: 5,
+            selected: 5,
+            secondary: 6,
             paused: !config.animation,
             ascii: options.ascii || config.ascii,
             reduced_color: config.reduced_color || std::env::var_os("NO_COLOR").is_some(),
             mode: options.mode,
             config: config.clone(),
             dashboard: 0,
-            capacity: 13,
+            capacity: 16,
             screen: Screen::Dashboard,
             telemetry_pages: Default::default(),
             telemetry_ctrls: Default::default(),
@@ -96,6 +108,7 @@ impl App {
             matrix_modes: Default::default(),
             matrix_salts: Default::default(),
             air_projections: Default::default(),
+            flight_search: Default::default(),
             opsec_ctrls: Default::default(),
             global_threat_ctrls: Default::default(),
             seismic_ctrls: Default::default(),
@@ -104,6 +117,7 @@ impl App {
             tracking: Default::default(),
             audio: Default::default(),
             signals,
+            ai_usage: Default::default(),
             notice,
         };
         let mut app = Self {
@@ -130,46 +144,203 @@ impl App {
             credentials,
             return_fullscreen: false,
             demo_sig_cache: None,
+            flight_lookup_rx: None,
+            ai_poller: None,
             dirty: true,
         };
-        if options.opsec {
-            app.open_opsec();
-        }
+        app.rebuild_ai_poller();
         app.configure_feeds();
         app
     }
+    fn feed_widgets(&self) -> Vec<crate::config::Widget> {
+        self.view
+            .enabled_widget_indices()
+            .into_iter()
+            .map(|i| self.view.widgets()[i].clone())
+            .collect()
+    }
+
     fn configure_feeds(&mut self) {
+        self.view.normalize_selection();
+        self.hits.clear();
+        self.mouse.reset();
+        self.demo_sig_cache = None;
+        let widgets = self.feed_widgets();
         let resolved = crate::credentials::Credentials::resolve_with(&self.credentials, |name| {
             std::env::var(name).ok()
         });
-        self.feeds.configure(self.view.widgets(), &resolved);
-        self.snapshots
-            .retain(|key, _| key == "system" || key == "moon");
+        self.feeds.configure(&widgets, &resolved);
+        self.snapshots.retain(|key, _| match key.as_str() {
+            "system" => widgets.iter().any(|w| needs_host(w.kind)),
+            "moon" => widgets.iter().any(|w| w.kind == Kind::Moon),
+            _ => false,
+        });
         for snapshot in self.feeds.poll() {
             self.snapshots.insert(snapshot.id.clone(), snapshot);
         }
     }
     pub fn update(&mut self, delta: Duration) {
         let mut changed = !self.view.paused || self.fx.is_active();
-        for snapshot in self.feeds.poll() {
-            self.snapshots.insert(snapshot.id.clone(), snapshot);
-            changed = true;
-        }
-        self.sync_settings_errors();
+        changed |= self.poll_feeds();
+        changed |= self.poll_flight_lookup();
         let listen = self.view.mode != Mode::Demo && self.view.audio_visible();
         self.audio.update(listen, &mut self.view.audio);
         self.last_dt_ms = u32::try_from(delta.as_millis())
             .unwrap_or(u32::MAX)
             .clamp(1, 45);
         let clock_changed = self.advance_clocks(delta);
+        changed |= self.poll_ai_usage();
+        self.sync_settings_errors();
         if self.should_step_signals(listen, changed || clock_changed) {
             self.step_signals(self.last_dt_ms);
+        }
+        self.step_orbit_cameras();
+        if clock_changed || listen || changed {
+            self.dirty = true;
+        }
+    }
+
+    fn poll_ai_usage(&mut self) -> bool {
+        if !self.view.config.top_bar.ai_usage {
+            return self.disable_ai_usage();
+        }
+        if self.view.mode == Mode::Demo {
+            return self.sync_demo_ai_usage();
+        }
+        if self.ai_poller.is_none() {
+            self.start_ai_poller();
+        }
+        let Some(poller) = self.ai_poller.as_mut() else {
+            return false;
+        };
+        let Some(state) = poller.poll() else {
+            return false;
+        };
+        if state == self.view.ai_usage {
+            return false;
+        }
+        self.view.ai_usage = state;
+        true
+    }
+
+    fn disable_ai_usage(&mut self) -> bool {
+        let had_poller = self.ai_poller.take().is_some();
+        let next = Self::ai_usage_off();
+        let changed = self.view.ai_usage != next;
+        self.view.ai_usage = next;
+        had_poller || changed
+    }
+
+    fn sync_demo_ai_usage(&mut self) -> bool {
+        self.ai_poller = None;
+        let next = crate::ai_usage::demo_ai_usage(self.view.seed, self.view.tick);
+        if next == self.view.ai_usage {
+            return false;
+        }
+        self.view.ai_usage = next;
+        true
+    }
+
+    fn ai_usage_off() -> crate::ai_usage::AiUsageState {
+        crate::ai_usage::AiUsageState {
+            status: crate::ai_usage::AiFeedStatus::Off,
+            ..Default::default()
+        }
+    }
+
+    fn rebuild_ai_poller(&mut self) {
+        self.ai_poller = None;
+        if !self.view.config.top_bar.ai_usage {
+            self.view.ai_usage = Self::ai_usage_off();
+            return;
+        }
+        if self.view.mode == Mode::Demo {
+            self.view.ai_usage = crate::ai_usage::demo_ai_usage(self.view.seed, self.view.tick);
+            return;
+        }
+        self.view.ai_usage = crate::ai_usage::AiUsageState::default();
+        self.start_ai_poller();
+    }
+
+    fn start_ai_poller(&mut self) {
+        let cfg = &self.view.config.top_bar;
+        let config_dir = self
+            .path
+            .parent()
+            .map_or_else(|| std::path::PathBuf::from("."), |path| path.to_path_buf());
+        self.ai_poller = Some(crate::ai_usage::AiUsagePoller::start(
+            cfg.ai_source.clone(),
+            cfg.ai_command.clone(),
+            config_dir,
+            cfg.ai_refresh_secs,
+        ));
+    }
+
+    fn poll_feeds(&mut self) -> bool {
+        let mut changed = false;
+        for snapshot in self.feeds.poll() {
+            self.snapshots.insert(snapshot.id.clone(), snapshot);
+            changed = true;
+        }
+        changed
+    }
+
+    fn step_orbit_cameras(&mut self) {
+        if self.view.config.is_channel_disabled(Kind::Wireframe) {
+            return;
         }
         for cam in self.view.orbit_cameras.values_mut() {
             cam.step_damping();
         }
-        if clock_changed || listen || changed {
-            self.dirty = true;
+    }
+
+    fn poll_flight_lookup(&mut self) -> bool {
+        let Some(rx) = &self.flight_lookup_rx else {
+            return false;
+        };
+        let Ok((query, outcome)) = rx.try_recv() else {
+            return false;
+        };
+        self.flight_lookup_rx = None;
+        if !self.view.flight_search.active {
+            return false;
+        }
+        match outcome {
+            Ok(points) if !points.is_empty() => {
+                let count = points.len();
+                self.view.flight_search.remote_results = points;
+                self.view.flight_search.cursor = 0;
+                self.view.flight_search.status =
+                    format!("ADS-B FOUND {count} MATCH(ES) FOR {query}");
+            }
+            Ok(_) => self.view.flight_search.status = format!("NO LIVE FLIGHT FOR {query}"),
+            Err(err) => self.view.flight_search.status = format!("LOOKUP ERR: {err}"),
+        }
+        true
+    }
+
+    fn start_flight_lookup(&mut self, query: String) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.flight_lookup_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::providers::lookup_flight(&query);
+            let _ = tx.send((query, result));
+        });
+    }
+
+    fn merge_locked_flight(&mut self, point: crate::model::Point) {
+        let key = format!("{}:flights", self.view.widget().id);
+        let Some(snap) = self.snapshots.get_mut(&key) else {
+            return;
+        };
+        let icao = point.aircraft.as_deref().map(|a| a.icao.as_str());
+        let exists = snap.points.iter().any(|existing| {
+            existing.label == point.label
+                || (icao.is_some_and(|id| !id.is_empty())
+                    && existing.aircraft.as_deref().map(|a| a.icao.as_str()) == icao)
+        });
+        if !exists {
+            snap.points.push(point);
         }
     }
 
@@ -178,9 +349,11 @@ impl App {
     }
 
     fn sync_settings_errors(&mut self) {
+        let ai_status = self.view.ai_usage.summary_line(self.view.clock());
         let Screen::Settings(settings) = &mut self.view.screen else {
             return;
         };
+        settings.ai_status = ai_status;
         settings.connection_errors = self
             .snapshots
             .values()
@@ -208,11 +381,15 @@ impl App {
             self.elapsed += delta;
             self.view.tick = (self.elapsed.as_secs_f64() * 30.0) as u64;
         }
-        if self.view.config.rotation.enabled && matches!(self.view.screen, Screen::Dashboard) {
+        if self.view.config.rotation.enabled
+            && !self.view.flight_search.active
+            && matches!(self.view.screen, Screen::Dashboard)
+        {
             self.rotation_elapsed += delta;
             if self.rotation_elapsed >= Duration::from_secs(self.view.config.rotation.seconds) {
-                self.select_dashboard(
+                self.select_dashboard_animated(
                     (self.view.dashboard + 1) % self.view.config.dashboards.len(),
+                    false,
                 );
                 changed = true;
             }
@@ -260,22 +437,31 @@ impl App {
                 &self.snapshots,
             );
         }
-        if let Some((_, critical)) = self.view.signals.last_alert_kind {
+        if self.fx_enabled()
+            && let Some((_, critical)) = self.view.signals.last_alert_kind
+        {
             self.fx.trigger_pulse(self.screen_area, critical);
         }
     }
     fn demo_signal_snapshots(&self) -> BTreeMap<String, Snapshot> {
         let mut snaps = BTreeMap::new();
-        let mut solar = Snapshot::default();
-        crate::demo::solar(&mut solar, self.view.seed, self.view.tick);
-        snaps.insert("solar".into(), solar);
-        snaps.insert(
-            "system".into(),
-            crate::metrics::demo::snapshot(self.view.seed, self.view.tick / 30),
-        );
+        if !self.view.config.is_channel_disabled(Kind::Solar) {
+            let mut solar = Snapshot::default();
+            crate::demo::solar(&mut solar, self.view.seed, self.view.tick);
+            snaps.insert("solar".into(), solar);
+        }
+        if !self.view.config.is_channel_disabled(Kind::System) {
+            snaps.insert(
+                "system".into(),
+                crate::metrics::demo::snapshot(self.view.seed, self.view.tick / 30),
+            );
+        }
         snaps
     }
     fn select_dashboard(&mut self, index: usize) {
+        self.select_dashboard_animated(index, true);
+    }
+    fn select_dashboard_animated(&mut self, index: usize, animate: bool) {
         if index >= self.view.config.dashboards.len() {
             return;
         }
@@ -285,13 +471,20 @@ impl App {
         self.view.screen = Screen::Dashboard;
         if changed {
             self.configure_feeds();
-            self.trigger_switch_fx();
+            if animate {
+                self.trigger_switch_fx();
+            }
         }
     }
+    fn fx_enabled(&self) -> bool {
+        self.view.config.fx_transitions && !self.view.reduced_color
+    }
     fn trigger_switch_fx(&mut self) {
-        let seed = (self.view.seed ^ self.view.tick) as u32;
-        self.fx
-            .trigger_switch(self.screen_area, self.view.palette(), seed);
+        if self.fx_enabled() {
+            let seed = (self.view.seed ^ self.view.tick) as u32;
+            self.fx
+                .trigger_switch(self.screen_area, self.view.palette(), seed);
+        }
     }
     pub fn resize(&mut self, width: u16, height: u16) {
         self.view.capacity = crate::ui::capacity(width, height);
@@ -306,10 +499,19 @@ impl App {
         } else {
             now()
         };
-        let lunar = moon(timestamp);
-        self.snapshots.insert("moon".into(), lunar);
+        let enabled = self.view.enabled_widget_indices();
+        if enabled
+            .iter()
+            .any(|&i| self.view.widgets()[i].kind == Kind::Moon)
+        {
+            self.snapshots.insert("moon".into(), moon(timestamp));
+        }
         // Demo scenes remain deterministic, including the host-telemetry panel.
-        if self.view.mode != Mode::Demo {
+        if self.view.mode != Mode::Demo
+            && enabled
+                .iter()
+                .any(|&i| needs_host(self.view.widgets()[i].kind))
+        {
             self.snapshots.insert(
                 "system".into(),
                 self.metrics
@@ -327,6 +529,17 @@ impl App {
             return true;
         }
         self.dirty = true;
+        if self.view.flight_search.active {
+            if key.modifiers.contains(event::KeyModifiers::CONTROL) {
+                return false;
+            }
+            match self.view.flight_key(&self.snapshots, key.code) {
+                FlightAction::Locked(point) => self.merge_locked_flight(point),
+                FlightAction::Lookup(query) => self.start_flight_lookup(query),
+                FlightAction::None => {}
+            }
+            return false;
+        }
         match self.view.screen {
             Screen::Picker { .. } | Screen::Commands { .. } => {
                 self.search_key(key.code);
@@ -347,6 +560,10 @@ impl App {
     }
     pub fn paste(&mut self, text: &str) {
         self.dirty = true;
+        if self.view.flight_search.active {
+            self.view.flight_search.append(text);
+            return;
+        }
         match &mut self.view.screen {
             Screen::Picker { query, cursor } | Screen::Commands { query, cursor } => {
                 let remaining = 80_usize.saturating_sub(query.chars().count());
@@ -358,25 +575,40 @@ impl App {
         }
     }
     fn screen_tracks(&self) -> bool {
-        matches!(
-            self.view.screen,
-            Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
-        )
+        matches!(self.view.screen, Screen::Dashboard | Screen::Fullscreen)
+            && !self
+                .view
+                .config
+                .is_channel_disabled(self.view.widget().kind)
     }
     fn fire_action(&mut self, key: KeyCode) {
-        self.view.track(&self.snapshots, key);
-        if self.view.opsec_active() {
-            self.fx.trigger_pulse(self.screen_area, false);
+        match self.view.widget().kind {
+            Kind::Flights => self.open_flight_search(),
+            _ if key == KeyCode::Char('/') => {}
+            Kind::Opsec => {
+                self.view.track(&self.snapshots, key);
+                self.fx.trigger_pulse(self.screen_area, false);
+            }
+            Kind::GlobalThreats | Kind::Seismology | Kind::WeatherRadar => {
+                self.view.track(&self.snapshots, key)
+            }
+            _ => {}
         }
     }
-    fn can_fire_action(&self) -> bool {
-        self.screen_tracks()
-            && (self.view.opsec_active()
-                || self.view.widget().kind == crate::scenes::Kind::GlobalThreats)
+    fn open_flight_search(&mut self) {
+        if self.screen_tracks() && self.view.widget().kind == Kind::Flights {
+            self.view.flight_search = crate::ui::FlightSearch {
+                active: true,
+                ..Default::default()
+            };
+            self.mouse.reset();
+        }
     }
     fn system_scroll(&self) -> bool {
         matches!(self.view.screen, Screen::Fullscreen)
-            && self.view.widget().kind == crate::scenes::Kind::System
+            && self.view.widget().kind == Kind::System
+            && self.view.telemetry_pages.get(&self.view.widget().id)
+                == Some(&crate::telemetry::Page::Tasks)
     }
     fn control(&mut self, key: KeyCode) -> bool {
         match key {
@@ -388,7 +620,7 @@ impl App {
             {
                 self.view.track(&self.snapshots, key)
             }
-            KeyCode::Char('f' | 'F') if self.can_fire_action() => {
+            KeyCode::Char('f' | 'F' | '/') if self.screen_tracks() => {
                 self.fire_action(key);
             }
             KeyCode::Up | KeyCode::Down if self.system_scroll() => {
@@ -421,25 +653,34 @@ impl App {
             self.page(direction);
             return;
         }
+        let enabled = self.view.enabled_widget_indices();
+        let Some(pos) = enabled.iter().position(|&i| i == self.view.selected) else {
+            self.view.normalize_selection();
+            return;
+        };
         let start = self.view.page_start();
-        let count = self.view.capacity.min(panel_count(&self.view) - start);
-        self.view.selected = start
-            + (self.view.selected as isize - start as isize + direction).rem_euclid(count as isize)
-                as usize;
+        let count = self.view.capacity.min(enabled.len() - start);
+        let offset = ((pos - start) as isize + direction).rem_euclid(count as isize);
+        self.view.selected = enabled[start + offset as usize];
     }
     fn page(&mut self, direction: isize) {
-        let count = panel_count(&self.view);
-        self.view.selected = (self.view.selected as isize + direction * self.view.capacity as isize)
-            .rem_euclid(count as isize) as usize;
+        let enabled = self.view.enabled_widget_indices();
+        let Some(pos) = enabled.iter().position(|&i| i == self.view.selected) else {
+            self.view.normalize_selection();
+            return;
+        };
+        let size = self.view.capacity;
+        let pages = enabled.len().div_ceil(size);
+        let page = (pos as isize / size as isize + direction).rem_euclid(pages as isize);
+        self.view.selected = enabled[(page as usize * size + pos % size).min(enabled.len() - 1)];
     }
     fn character(&mut self, c: char) {
-        if c.is_ascii_digit() {
-            self.view.selected = if c == '0' {
-                9
-            } else {
-                (c as u8 - b'1') as usize
-            };
-            self.view.screen = Screen::Fullscreen;
+        if let Some(digit) = c.to_digit(10) {
+            let pos = (digit as usize + 9) % 10;
+            if let Some(&index) = self.view.enabled_widget_indices().get(pos) {
+                self.view.selected = index;
+                self.view.screen = Screen::Fullscreen;
+            }
             return;
         }
         if self.navigation_character(c) || self.observatory_character(c) {
@@ -450,10 +691,10 @@ impl App {
                 self.view.paused = !self.view.paused;
                 self.view.config.animation = !self.view.paused;
             }
-            'a' => self.open_overlay(Screen::Inspector),
+            'a' if self.screen_tracks() => self.open_overlay(Screen::Inspector),
             'z' | '?' => self.open_overlay(Screen::Help),
             '~' | '`' => self.open_commands(),
-            'd' => self.cycle_mesh(),
+            'd' if self.screen_tracks() => self.cycle_mesh(),
             'c' => {
                 self.view.reduced_color = !self.view.reduced_color;
                 self.view.config.reduced_color = self.view.reduced_color;
@@ -498,7 +739,11 @@ impl App {
                 self.view.config.audio_reactive = !self.view.config.audio_reactive;
                 self.persist();
             }
-            'h' | 'j' | 'k' if self.view.widget().kind == crate::scenes::Kind::Wireframe => {
+            'u' => self.toggle_ai_usage(),
+            'h' | 'j' | 'k'
+                if self.screen_tracks()
+                    && self.view.widget().kind == crate::scenes::Kind::Wireframe =>
+            {
                 self.orbit_key(c);
             }
             _ => return false,
@@ -515,27 +760,20 @@ impl App {
             _ => {}
         }
     }
-    fn open_opsec(&mut self) {
-        if let Some(pos) = self
-            .view
-            .widgets()
-            .iter()
-            .position(|w| w.kind == crate::scenes::Kind::Opsec)
-        {
-            if matches!(self.view.screen, Screen::Fullscreen) && self.view.selected == pos {
-                self.view.screen = Screen::Dashboard;
-            } else {
-                self.view.selected = pos;
-                self.view.screen = Screen::Fullscreen;
-            }
-        } else {
-            self.view.screen = if matches!(self.view.screen, Screen::Opsec) {
-                Screen::Dashboard
-            } else {
-                Screen::Opsec
-            };
+    fn toggle_ai_usage(&mut self) {
+        self.view.config.top_bar.ai_usage = !self.view.config.top_bar.ai_usage;
+        self.persist();
+        self.rebuild_ai_poller();
+    }
+    fn cycle_top_bar_style(&mut self) {
+        self.view.config.top_bar.style = self.view.config.top_bar.style.next();
+        self.persist();
+    }
+    fn open_top_bar_settings(&mut self) {
+        self.open_settings(false);
+        if let Screen::Settings(settings) = &mut self.view.screen {
+            settings.show_top_bar();
         }
-        self.fx.trigger_focus(self.screen_area, self.view.palette());
     }
     fn cycle_theme(&mut self) {
         self.view.config.theme = self.view.config.theme.next();
@@ -553,26 +791,42 @@ impl App {
         self.trigger_switch_fx();
     }
     pub fn mouse_event(&mut self, event: MouseEvent) {
-        if !matches!(
-            self.view.screen,
-            Screen::Dashboard | Screen::Fullscreen | Screen::Opsec
-        ) {
+        if self.view.flight_search.active || !self.screen_tracks() {
             return;
         }
         let now_ms = self.started.elapsed().as_millis() as u64;
         let action = self.mouse.handle(event, &self.hits, now_ms);
-        self.apply_mouse_action(action);
+        self.dirty |= action != MouseAction::None;
+        self.apply_mouse_action_at(action, event.column, event.row);
     }
+    #[cfg(test)]
     fn apply_mouse_action(&mut self, action: MouseAction) {
+        self.apply_mouse_action_at(action, 0, 0);
+    }
+    fn apply_mouse_action_at(&mut self, action: MouseAction, col: u16, row: u16) {
+        if matches!(
+            action,
+            MouseAction::SelectOpsecTab(_) | MouseAction::TriggerOpsecStrike
+        ) && (!self.screen_tracks() || self.view.widget().kind != Kind::Opsec)
+        {
+            return;
+        }
         match action {
-            MouseAction::FocusPane(index) => self.focus_pane(index),
+            MouseAction::FocusPane(index) => {
+                if index == self.view.selected {
+                    if let Some(inner) = self.hits.focused_inner {
+                        self.view.pick_map_item(&self.snapshots, inner, col, row);
+                    }
+                } else {
+                    self.focus_pane(index);
+                }
+            }
             MouseAction::ToggleFullscreen(index) => {
                 self.focus_pane(index);
                 self.control(KeyCode::Enter);
             }
             MouseAction::CycleLayout => self.cycle_layout(),
             MouseAction::CycleTheme => self.cycle_theme(),
-            MouseAction::OpenOpsec => self.open_opsec(),
             MouseAction::SelectScopeTab(tab) => {
                 let id = self.view.widget().id.clone();
                 self.view
@@ -616,22 +870,33 @@ impl App {
             }
             MouseAction::SelectSeismicTab(tab) => {
                 let id = self.view.widget().id.clone();
-                self.view.seismic_ctrls.entry(id).or_default().view =
-                    crate::seismology::SeismicView::from_index(tab);
+                let ctrl = self.view.seismic_ctrls.entry(id).or_default();
+                ctrl.view = crate::seismology::SeismicView::from_index(tab);
+                ctrl.cursor = 0;
             }
             MouseAction::SelectRadarTab(tab) => {
                 let id = self.view.widget().id.clone();
                 self.view.radar_ctrls.entry(id).or_default().view =
                     crate::radar_view::RadarView::from_index(tab);
             }
-            MouseAction::OpenFlightSearch => {}
+            MouseAction::SelectRadarProjTab(tab) => {
+                let id = self.view.widget().id.clone();
+                let ctrl = self.view.radar_ctrls.entry(id).or_default();
+                ctrl.view = crate::radar_view::RadarView::Cyclone;
+                ctrl.projection = crate::map_proj::AirProjection::from_index(tab);
+            }
+            MouseAction::OpenFlightSearch => self.open_flight_search(),
+            MouseAction::ToggleTour => self.view.track(&self.snapshots, KeyCode::Char('t')),
+            MouseAction::SelectTrackItem(idx) => {
+                self.view.select_track_item(&self.snapshots, idx);
+            }
             MouseAction::SelectOpsecTab(tab) => {
-                let id = self.view.opsec_key();
+                let id = self.view.widget().id.clone();
                 self.view.opsec_ctrls.entry(id).or_default().mode =
                     crate::opsec::OpsecMode::from_index(tab);
             }
             MouseAction::TriggerOpsecStrike => {
-                let id = self.view.opsec_key();
+                let id = self.view.widget().id.clone();
                 self.view
                     .opsec_ctrls
                     .entry(id)
@@ -646,8 +911,7 @@ impl App {
         }
     }
     fn focus_pane(&mut self, index: usize) {
-        let count = panel_count(&self.view);
-        if index < count && index != self.view.selected {
+        if self.view.enabled_widget_indices().contains(&index) && index != self.view.selected {
             self.view.secondary = self.view.selected;
             self.view.selected = index;
         }
@@ -665,6 +929,8 @@ impl App {
             crate::scenes::Kind::Wireframe
                 | crate::scenes::Kind::Satellites
                 | crate::scenes::Kind::Flights
+                | Kind::Seismology
+                | Kind::WeatherRadar
         ) {
             self.view.track(&self.snapshots, key);
         } else if kind == crate::scenes::Kind::System
@@ -688,7 +954,16 @@ impl App {
     }
     fn drag_pane(&mut self, index: usize, dx: i16, dy: i16) {
         self.focus_pane(index);
-        if self.view.widget().kind == crate::scenes::Kind::Wireframe {
+        let kind = self.view.widget().kind;
+        let can_orbit = kind == crate::scenes::Kind::Wireframe
+            || kind == Kind::Seismology
+            || (kind == Kind::WeatherRadar
+                && self
+                    .view
+                    .radar_ctrls
+                    .get(&self.view.widget().id)
+                    .is_some_and(|c| c.view == crate::radar_view::RadarView::Global));
+        if can_orbit {
             let id = self.view.widget().id.clone();
             self.view.orbit_cameras.entry(id).or_default().drag(dx, dy);
         }
@@ -718,6 +993,20 @@ impl App {
         });
     }
     fn search_key(&mut self, code: KeyCode) {
+        if let Screen::Commands { query, .. } = &self.view.screen {
+            if matches!(code, KeyCode::Tab | KeyCode::BackTab)
+                || (query.is_empty() && code == KeyCode::Char('2'))
+            {
+                self.open_settings(false);
+                return;
+            }
+            if query.is_empty() && code == KeyCode::Char('1') {
+                return;
+            }
+        }
+        self.search_input(code);
+    }
+    fn search_input(&mut self, code: KeyCode) {
         let count = match &self.view.screen {
             Screen::Commands { query, .. } => crate::commands::items(&self.view, query).len(),
             Screen::Picker { query, .. } => crate::ui::picker_items(query).len(),
@@ -768,19 +1057,15 @@ impl App {
                 self.control(key);
             }
             crate::commands::Target::Channel(index) => self.view.selected = index,
-            crate::commands::Target::OpenOpsec => self.open_opsec(),
             crate::commands::Target::ToggleAscii => {
                 self.view.ascii = !self.view.ascii;
                 self.view.config.ascii = self.view.ascii;
             }
+            crate::commands::Target::CycleTopBarStyle => self.cycle_top_bar_style(),
+            crate::commands::Target::OpenTopBarSettings => self.open_top_bar_settings(),
         }
     }
     fn cycle_mesh(&mut self) {
-        if matches!(self.view.screen, Screen::Opsec) {
-            let id = self.view.opsec_key();
-            self.view.opsec_ctrls.entry(id).or_default().step_mode(true);
-            return;
-        }
         let kind = self.view.widget().kind;
         let id = self.view.widget().id.clone();
         match kind {
@@ -826,6 +1111,10 @@ impl App {
                 self.view.opsec_ctrls.entry(id).or_default().step_mode(true);
                 return;
             }
+            Kind::Seismology | Kind::WeatherRadar => {
+                self.view.track(&self.snapshots, KeyCode::Char('d'));
+                return;
+            }
             crate::scenes::Kind::Wireframe => {}
             _ => return,
         }
@@ -836,6 +1125,7 @@ impl App {
     }
     fn replace(&mut self, kind: crate::scenes::Kind) {
         let mut candidate = self.view.config.clone();
+        candidate.set_channel_disabled(kind, false);
         let widget = &mut candidate.dashboards[self.view.dashboard].widgets[self.view.selected];
         widget.kind = kind;
         if self.save_candidate(candidate) {
@@ -853,12 +1143,13 @@ impl App {
         true
     }
     fn open_settings(&mut self, widget: bool) {
-        let settings = crate::settings::Settings::new(
+        let mut settings = crate::settings::Settings::new(
             &self.view.config,
             &self.credentials,
             self.view.dashboard,
             widget.then_some(self.view.selected),
         );
+        settings.ai_status = self.view.ai_usage.summary_line(self.view.clock());
         self.open_overlay(Screen::Settings(Box::new(settings)));
     }
     fn settings_key(&mut self, key: KeyEvent) {
@@ -868,6 +1159,12 @@ impl App {
         match settings.key(key) {
             crate::settings::SettingsAction::None => {}
             crate::settings::SettingsAction::Close => self.return_screen(),
+            crate::settings::SettingsAction::Commands => self.open_commands(),
+            crate::settings::SettingsAction::SaveAndCommands => {
+                if self.save_settings() {
+                    self.open_commands();
+                }
+            }
             crate::settings::SettingsAction::Save => {
                 self.save_settings();
             }
@@ -899,6 +1196,12 @@ impl App {
         config: Config,
         credentials: crate::credentials::SavedCredentials,
     ) -> Result<(), String> {
+        let old_top_bar = &self.view.config.top_bar;
+        let new_top_bar = &config.top_bar;
+        let ai_changed = old_top_bar.ai_usage != new_top_bar.ai_usage
+            || old_top_bar.ai_source != new_top_bar.ai_source
+            || old_top_bar.ai_command != new_top_bar.ai_command
+            || old_top_bar.ai_refresh_secs != new_top_bar.ai_refresh_secs;
         let changed = credentials != self.credentials;
         if changed {
             credentials.save()?;
@@ -923,13 +1226,16 @@ impl App {
         self.view.config = config;
         self.credentials = credentials;
         self.rotation_elapsed = Duration::ZERO;
+        if ai_changed {
+            self.rebuild_ai_poller();
+        }
         self.configure_feeds();
         Ok(())
     }
 }
 
 // A PTY can disappear between a frame and the cursor restoration in Terminal::drop.
-// Buffers an entire frame in 64 KiB and brackets writes with DEC Mode 2026 sync updates.
+// Batches terminal writes in 512 KiB and brackets frames with DEC Mode 2026 sync updates.
 struct TerminalOutput {
     buf: io::BufWriter<io::Stdout>,
     sync: bool,
@@ -939,7 +1245,7 @@ struct TerminalOutput {
 impl TerminalOutput {
     fn new(done: Arc<AtomicBool>) -> Self {
         Self {
-            buf: io::BufWriter::with_capacity(65_536, io::stdout()),
+            buf: io::BufWriter::with_capacity(512 * 1024, io::stdout()),
             sync: std::env::var("TERM").is_ok_and(|t| t != "dumb"),
             in_frame: false,
             done,
@@ -1317,6 +1623,27 @@ mod tests {
         )
     }
 
+    fn transition_test_app() -> App {
+        let mut a = app();
+        for widget in &mut a.view.config.dashboards[0].widgets {
+            widget.kind = Kind::Matrix;
+        }
+        for _ in 0..2 {
+            a.view
+                .config
+                .dashboards
+                .push(a.view.config.dashboards[0].duplicate());
+        }
+        a.view.config.rotation.seconds = 1;
+        a.view.config.fx_transitions = true;
+        a.view.config.reduced_color = false;
+        a.view.reduced_color = false;
+        a.view.mode = Mode::Live;
+        a.view.paused = false;
+        a.configure_feeds();
+        a
+    }
+
     fn footer_line(view: &crate::ui::ViewState) -> String {
         let width = 160;
         let height = 50;
@@ -1337,7 +1664,8 @@ mod tests {
     #[test]
     fn telemetry_keys_select_views_per_widget() {
         let mut a = app();
-        a.control(KeyCode::Char('0'));
+        a.view.selected = 11;
+        a.view.screen = Screen::Fullscreen;
         assert_eq!(a.view.widget().kind, crate::scenes::Kind::System);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
@@ -1365,7 +1693,7 @@ mod tests {
         assert_eq!(ctrl.window_secs, 30);
         a.control(KeyCode::Char('5'));
         assert!(!a.view.task_table_visible());
-        a.control(KeyCode::Char('0'));
+        a.view.selected = 11;
         a.control(KeyCode::Char('a'));
         assert!(!a.view.task_table_visible());
     }
@@ -1374,7 +1702,7 @@ mod tests {
     fn global_threats_hotkeys_and_tabs_work() {
         use crate::global_threats::GlobalThreatView;
         let mut a = app();
-        a.control(KeyCode::Char('9'));
+        a.control(KeyCode::Char('0'));
         assert_eq!(a.view.widget().kind, crate::scenes::Kind::GlobalThreats);
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Char('d'));
@@ -1458,7 +1786,7 @@ mod tests {
     }
 
     #[test]
-    fn command_palette_runs_palette_only_ascii_and_opsec_targets() {
+    fn command_palette_runs_ascii_and_opens_configurations() {
         let mut a = app();
         let key = |code| KeyEvent::new(code, event::KeyModifiers::NONE);
         a.control(KeyCode::Char('~'));
@@ -1466,9 +1794,282 @@ mod tests {
         a.key(key(KeyCode::Enter));
         assert!(a.view.ascii);
         a.control(KeyCode::Char('~'));
-        a.paste("open opsec mainframe");
+        a.key(key(KeyCode::Tab));
+        assert!(matches!(a.view.screen, Screen::Settings(_)));
+        a.key(key(KeyCode::Tab));
+        assert!(matches!(a.view.screen, Screen::Commands { .. }));
         a.key(key(KeyCode::Enter));
-        assert!(a.view.opsec_active());
+        assert!(matches!(a.view.screen, Screen::Settings(_)));
+    }
+
+    fn press(a: &mut App, code: KeyCode) {
+        assert!(!a.key(KeyEvent::new(code, event::KeyModifiers::NONE)));
+    }
+
+    #[test]
+    fn disabling_a_channel_removes_its_bindings_and_picker_restores_it() {
+        let mut a = app();
+        a.resize(80, 24);
+        a.view.selected = 7;
+        for code in [
+            KeyCode::Char('~'),
+            KeyCode::Tab,
+            KeyCode::Right,
+            KeyCode::Down,
+            KeyCode::Down,
+            KeyCode::Char(' '),
+        ] {
+            press(&mut a, code);
+        }
+        a.key(KeyEvent::new(
+            KeyCode::Char('s'),
+            event::KeyModifiers::CONTROL,
+        ));
+        press(&mut a, KeyCode::Esc);
+        assert!(a.view.config.is_channel_disabled(Kind::Flights));
+        assert!(a.feed_widgets().iter().all(|w| w.kind != Kind::Flights));
+        assert!(crate::commands::items(&a.view, "air traffic").is_empty());
+        assert_eq!(a.view.selected, 8);
+        press(&mut a, KeyCode::Up);
+        assert_eq!(a.view.selected, 6);
+        for code in [
+            KeyCode::Down,
+            KeyCode::BackTab,
+            KeyCode::Tab,
+            KeyCode::PageUp,
+            KeyCode::PageDown,
+            KeyCode::Char('8'),
+        ] {
+            press(&mut a, code);
+            assert_ne!(a.view.widget().kind, Kind::Flights);
+        }
+        assert_eq!(a.view.selected, 8);
+        press(&mut a, KeyCode::Char('r'));
+        a.paste("air traffic");
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.view.widget().kind, Kind::Flights);
+        assert!(!a.view.config.is_channel_disabled(Kind::Flights));
+        assert!(a.feed_widgets().iter().any(|w| w.kind == Kind::Flights));
+        std::fs::remove_file(a.path).unwrap();
+    }
+
+    #[test]
+    fn flight_search_click_stays_above_projection_tabs_after_a_feed_error() {
+        use crate::layout::HitTarget;
+        use event::MouseButton::Left;
+        let mut a = app();
+        a.view.mode = Mode::Live;
+        press(&mut a, KeyCode::Char('8'));
+        a.snapshots.insert(
+            format!("{}:flights", a.view.widget().id),
+            Snapshot {
+                error: Some("Using cached tracks".into()),
+                points: vec![crate::model::Point::default()],
+                ..Default::default()
+            },
+        );
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        terminal
+            .draw(|frame| draw_with_fx(frame, &a.view, &a.snapshots, &mut a.hits, None))
+            .unwrap();
+        let rect = |target| {
+            a.hits
+                .regions
+                .iter()
+                .flatten()
+                .find(|hit| hit.target == target)
+                .unwrap()
+                .rect
+        };
+        let pill = rect(HitTarget::FlightSearch);
+        assert_eq!(rect(HitTarget::AirProjTab(0)).y, pill.y + 1);
+        for kind in [MouseEventKind::Down(Left), MouseEventKind::Up(Left)] {
+            a.mouse_event(MouseEvent {
+                kind,
+                column: pill.x,
+                row: pill.y,
+                modifiers: event::KeyModifiers::NONE,
+            });
+        }
+        assert!(a.view.flight_search.active);
+    }
+
+    #[test]
+    fn search_locks_by_icao_after_filtering_and_survives_reordering() {
+        use crate::model::{Aircraft, Point};
+        let mut a = app();
+        a.view.mode = Mode::Live;
+        press(&mut a, KeyCode::Char('8'));
+        let id = a.view.widget().id.clone();
+        let feed = format!("{id}:flights");
+        let point = Point {
+            label: "JET123".into(),
+            aircraft: Some(Arc::new(Aircraft {
+                icao: "abc456".into(),
+                aircraft_type: "B738".into(),
+                registration: "N123XY".into(),
+                country: "Canada".into(),
+                operator: "Polar".into(),
+                squawk: "7600".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        a.snapshots.insert(
+            feed.clone(),
+            Snapshot {
+                points: vec![
+                    Point {
+                        label: "JET001".into(),
+                        ..Default::default()
+                    },
+                    point,
+                ],
+                ..Default::default()
+            },
+        );
+        press(&mut a, KeyCode::Char('f'));
+        a.paste("jet");
+        press(&mut a, KeyCode::Down);
+        assert_eq!(a.view.flight_search.cursor, 1);
+        press(&mut a, KeyCode::Up);
+        assert_eq!(a.view.flight_search.cursor, 0);
+        press(&mut a, KeyCode::Esc);
+        assert!(!a.view.flight_search.active);
+        press(&mut a, KeyCode::Char('/'));
+        a.paste("jet123 ABC456 n123xy b738 polar canada 760");
+        press(&mut a, KeyCode::Char('0'));
+        press(&mut a, KeyCode::Enter);
+        assert!(!a.view.flight_search.active);
+        assert_eq!(
+            a.view.tracking[&id].selection(&a.snapshots[&feed], 0),
+            (1, true)
+        );
+        a.snapshots.get_mut(&feed).unwrap().points.swap(0, 1);
+        assert_eq!(
+            a.view.tracking[&id].selection(&a.snapshots[&feed], 270),
+            (0, true)
+        );
+        press(&mut a, KeyCode::Char('t'));
+        assert_eq!(
+            a.view.tracking[&id].selection(&a.snapshots[&feed], 270),
+            (1, false)
+        );
+    }
+
+    #[test]
+    fn environmental_controls_step_lock_and_zoom() {
+        use crate::model::{Cyclone, RadarReport, SeismicEvent, SeismicReport};
+        let mut a = app();
+        a.view.mode = Mode::Live;
+        a.view.selected = 10;
+        let id = a.view.widget().id.clone();
+        a.snapshots.insert(
+            format!("{id}:seismology"),
+            Snapshot {
+                seismic: Some(Arc::new(SeismicReport {
+                    events: vec![SeismicEvent::default(); 3],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        );
+        for code in [KeyCode::Right, KeyCode::Char('f'), KeyCode::Char('+')] {
+            press(&mut a, code);
+        }
+        let ctrl = a.view.seismic_ctrls[&id];
+        assert_eq!(ctrl.view, crate::seismology::SeismicView::Quakes);
+        assert_eq!((ctrl.cursor, ctrl.locked, ctrl.zoom_step), (1, true, 1));
+        press(&mut a, KeyCode::Char('t'));
+        assert!(!a.view.seismic_ctrls[&id].locked);
+        press(&mut a, KeyCode::Char('3'));
+        let id = a.view.widget().id.clone();
+        a.snapshots.insert(
+            format!("{id}:radar"),
+            Snapshot {
+                radar: Some(Arc::new(RadarReport {
+                    cyclones: vec![Cyclone::default(); 3],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        );
+        for code in [
+            KeyCode::Left,
+            KeyCode::Char('d'),
+            KeyCode::Char('v'),
+            KeyCode::Char('-'),
+        ] {
+            press(&mut a, code);
+        }
+        let ctrl = a.view.radar_ctrls[&id];
+        assert_eq!(ctrl.view, crate::radar_view::RadarView::Global);
+        assert_eq!(
+            ctrl.projection,
+            crate::map_proj::AirProjection::Equirectangular
+        );
+        assert_eq!(
+            (ctrl.storm_index, ctrl.locked, ctrl.zoom_step),
+            (2, true, -1)
+        );
+        press(&mut a, KeyCode::Char('f'));
+        assert_eq!(a.view.radar_ctrls[&id].storm_index, 0);
+    }
+
+    #[test]
+    fn automatic_rotation_advances_without_switch_fx() {
+        let mut a = transition_test_app();
+        assert!(!a.fx.is_active());
+        for expected in [1, 2, 0] {
+            a.update(Duration::from_secs(1));
+            assert_eq!(a.view.dashboard, expected);
+            assert!(
+                !a.fx.is_active(),
+                "automatic rotation must not activate transitions"
+            );
+        }
+    }
+
+    #[test]
+    fn manual_dashboard_and_layout_switches_activate_switch_fx() {
+        let mut a = transition_test_app();
+        a.view.dashboard = 2;
+        a.control(KeyCode::F(1));
+        assert_eq!(a.view.dashboard, 0);
+        assert!(a.fx.is_active());
+        a.fx.clear();
+        a.control(KeyCode::Char(']'));
+        assert_eq!(a.view.dashboard, 1);
+        assert!(a.fx.is_active());
+        a.fx.clear();
+        a.control(KeyCode::Char('['));
+        assert_eq!(a.view.dashboard, 0);
+        assert!(a.fx.is_active());
+        a.fx.clear();
+        a.control(KeyCode::Char('w'));
+        assert!(a.fx.is_active());
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn disabled_transitions_suppress_manual_switch_and_layout_fx() {
+        let mut a = transition_test_app();
+        a.view.config.fx_transitions = false;
+        a.view.dashboard = 2;
+        for (code, expected) in [
+            (KeyCode::F(1), 0),
+            (KeyCode::Char(']'), 1),
+            (KeyCode::Char('['), 0),
+        ] {
+            a.control(code);
+            assert_eq!(a.view.dashboard, expected);
+            assert!(!a.fx.is_active());
+        }
+        let before = a.view.layout();
+        a.control(KeyCode::Char('w'));
+        assert_ne!(a.view.layout(), before);
+        assert!(!a.fx.is_active());
+        let _ = std::fs::remove_file(a.path);
     }
 
     #[test]
@@ -1502,7 +2103,7 @@ mod tests {
         assert_eq!(a.view.widget().id, id);
         assert_eq!(a.view.widget().kind, crate::scenes::Kind::Stocks);
         let restored = Config::load(Some(&a.path)).unwrap();
-        assert_eq!(restored.dashboards[0].widgets[4].id, id);
+        assert_eq!(restored.dashboards[0].widgets[5].id, id);
         let _ = std::fs::remove_file(a.path);
     }
     #[test]
@@ -1587,7 +2188,7 @@ mod tests {
         ] {
             a.control(KeyCode::Char('d'));
             let saved = Config::load(Some(&a.path)).unwrap();
-            assert_eq!(saved.dashboards[0].widgets[4].mesh, expected);
+            assert_eq!(saved.dashboards[0].widgets[5].mesh, expected);
             assert_eq!(a.view.widget().id, id);
             assert_eq!(saved.dashboards[0].widgets[3].mesh, Mesh::Trefoil);
         }
@@ -1638,7 +2239,7 @@ mod tests {
         assert_eq!(a.view.layout(), crate::layout::DeskLayout::CommandGrid);
         a.control(KeyCode::Char('x'));
         assert!(a.view.config.crt_scanlines);
-        a.control(KeyCode::Char('4'));
+        a.control(KeyCode::Char('5'));
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.scope_modes[&id], crate::scope::ScopeMode::Spectrum);
@@ -1650,7 +2251,7 @@ mod tests {
     #[test]
     fn satellite_v_key_cycles_map_pass_radar_and_list() {
         let mut a = app();
-        a.control(KeyCode::Char('6'));
+        a.control(KeyCode::Char('7'));
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Char('v'));
         assert!(a.view.tracking[&id].radar && !a.view.tracking[&id].table);
@@ -1663,7 +2264,7 @@ mod tests {
     #[test]
     fn stocks_arrows_select_symbols_and_theme_fx_survives_slow_tick() {
         let mut a = app();
-        a.view.config.dashboards[0].widgets[4].kind = crate::scenes::Kind::Stocks;
+        a.view.config.dashboards[0].widgets[5].kind = crate::scenes::Kind::Stocks;
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.tracking[&id].stock_index(6), Some(1));
@@ -1683,7 +2284,7 @@ mod tests {
     fn plasma_hotkeys_and_tabs_cycle_effects_and_shuffle() {
         use crate::plasma::PlasmaMode;
         let mut a = app();
-        a.view.config.dashboards[0].widgets[4].kind = crate::scenes::Kind::Plasma;
+        a.view.config.dashboards[0].widgets[5].kind = crate::scenes::Kind::Plasma;
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.plasma_modes[&id], PlasmaMode::TieDye);
@@ -1704,7 +2305,7 @@ mod tests {
             map_proj::AirProjection, matrix::MatrixMode, scenes::Kind, starfield::StarfieldMode,
         };
         let mut a = app();
-        a.view.config.dashboards[0].widgets[4].kind = Kind::Starfield;
+        a.view.config.dashboards[0].widgets[5].kind = Kind::Starfield;
         let id = a.view.widget().id.clone();
         a.control(KeyCode::Right);
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::SpiralGalaxy);
@@ -1715,7 +2316,7 @@ mod tests {
         a.apply_mouse_action(MouseAction::SelectStarfieldTab(5));
         assert_eq!(a.view.starfield_modes[&id], StarfieldMode::WarpTunnel);
 
-        a.view.config.dashboards[0].widgets[4].kind = Kind::Matrix;
+        a.view.config.dashboards[0].widgets[5].kind = Kind::Matrix;
         a.control(KeyCode::Char('d'));
         assert_eq!(a.view.matrix_modes[&id], MatrixMode::Binary);
         a.control(KeyCode::Right);
@@ -1723,13 +2324,13 @@ mod tests {
         a.apply_mouse_action(MouseAction::SelectMatrixTab(4));
         assert_eq!(a.view.matrix_modes[&id], MatrixMode::BioCode);
 
-        a.view.config.dashboards[0].widgets[4].kind = Kind::Flights;
+        a.view.config.dashboards[0].widgets[5].kind = Kind::Flights;
         a.control(KeyCode::Char('d'));
         assert_eq!(a.view.air_projections[&id], AirProjection::Equirectangular);
         a.apply_mouse_action(MouseAction::SelectAirProjTab(3));
         assert_eq!(a.view.air_projections[&id], AirProjection::Azimuthal);
 
-        a.view.config.dashboards[0].widgets[4].kind = Kind::Opsec;
+        a.view.config.dashboards[0].widgets[5].kind = Kind::Opsec;
         a.view.tick = 120;
         a.control(KeyCode::Right);
         assert_eq!(
@@ -1787,5 +2388,147 @@ mod tests {
             io::ErrorKind::PermissionDenied,
             "denied",
         )));
+    }
+
+    #[test]
+    fn demo_ai_usage_defaults_off_and_u_toggles_without_poller() {
+        let mut a = app();
+        assert!(!a.view.config.top_bar.ai_usage);
+        assert!(a.ai_poller.is_none());
+        assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
+
+        a.control(KeyCode::Char('u'));
+        assert!(a.view.config.top_bar.ai_usage);
+        assert!(a.ai_poller.is_none());
+        assert_eq!(
+            a.view.ai_usage,
+            crate::ai_usage::demo_ai_usage(a.view.seed, a.view.tick)
+        );
+        assert!(Config::load(Some(&a.path)).unwrap().top_bar.ai_usage);
+        a.update(Duration::from_secs(1));
+        assert!(a.ai_poller.is_none());
+        assert_eq!(
+            a.view.ai_usage,
+            crate::ai_usage::demo_ai_usage(a.view.seed, a.view.tick)
+        );
+
+        a.control(KeyCode::Char('U'));
+        assert!(!a.view.config.top_bar.ai_usage);
+        assert!(a.ai_poller.is_none());
+        assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
+        assert!(!Config::load(Some(&a.path)).unwrap().top_bar.ai_usage);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn commit_settings_rebuilds_ai_usage_configuration() {
+        let mut a = app();
+        let mut candidate = a.view.config.clone();
+        candidate.top_bar.ai_usage = true;
+        candidate.top_bar.ai_refresh_secs = 10;
+        candidate.top_bar.ai_source = "telemetry/usage.json".into();
+        candidate.top_bar.ai_command = "my-usage --json".into();
+        a.commit_settings(candidate, a.credentials.clone()).unwrap();
+        assert!(a.ai_poller.is_none());
+        assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Demo);
+        assert_eq!(a.view.config.top_bar.ai_refresh_secs, 10);
+        assert_eq!(a.view.config.top_bar.ai_source, "telemetry/usage.json");
+        assert_eq!(a.view.config.top_bar.ai_command, "my-usage --json");
+
+        let mut off = a.view.config.clone();
+        off.top_bar.ai_usage = false;
+        a.commit_settings(off, a.credentials.clone()).unwrap();
+        assert!(a.ai_poller.is_none());
+        assert_eq!(a.view.ai_usage.status, crate::ai_usage::AiFeedStatus::Off);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn top_bar_palette_actions_cycle_style_and_open_configuration() {
+        let mut a = app();
+        a.run_command(crate::commands::Target::CycleTopBarStyle);
+        assert_eq!(
+            a.view.config.top_bar.style,
+            crate::config::TopBarStyle::Compact
+        );
+        assert_eq!(
+            Config::load(Some(&a.path)).unwrap().top_bar.style,
+            crate::config::TopBarStyle::Compact
+        );
+
+        a.run_command(crate::commands::Target::OpenTopBarSettings);
+        assert!(matches!(a.view.screen, Screen::Settings(_)));
+        a.sync_settings_errors();
+        let expected_status = a.view.ai_usage.summary_line(a.view.clock());
+        let Screen::Settings(settings) = &mut a.view.screen else {
+            panic!("top bar settings did not open");
+        };
+        assert_eq!(settings.ai_status, expected_status);
+        settings.key(KeyEvent::new(KeyCode::Enter, event::KeyModifiers::NONE));
+        let (candidate, _) = settings.candidate().unwrap();
+        assert_eq!(candidate.top_bar.style, crate::config::TopBarStyle::Dual);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn tour_toggle_and_click_select_lock_items_permanently() {
+        let mut a = app();
+        // Weather Radar (channel 3, index 2): select storm 1 -> stays locked by ID across reorder.
+        a.view.selected = 2;
+        let radar_id = a.view.widget().id.clone();
+        let mut s0 = crate::model::Cyclone {
+            id: "AL01".into(),
+            name: "Alpha".into(),
+            ..Default::default()
+        };
+        let s1 = crate::model::Cyclone {
+            id: "AL02".into(),
+            name: "Bravo".into(),
+            ..Default::default()
+        };
+        a.snapshots.insert(
+            format!("{radar_id}:radar"),
+            crate::model::Snapshot {
+                radar: Some(std::sync::Arc::new(crate::model::RadarReport {
+                    cyclones: vec![s0.clone(), s1.clone()],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            },
+        );
+        a.apply_mouse_action(MouseAction::SelectTrackItem(1));
+        assert!(a.view.radar_ctrls[&radar_id].locked);
+        assert_eq!(a.view.radar_ctrls[&radar_id].storm_index, 1);
+        // Reorder storms in live refresh: pinned_id still tracks "Bravo" at index 0!
+        s0.wind_kt = 120.0;
+        let reordered = vec![s1, s0];
+        assert_eq!(
+            a.view.radar_ctrls[&radar_id].resolved_index(&reordered, 900),
+            0
+        );
+        // Clicking [LOCK] resumes tour mode; clicking [TOUR] locks again.
+        a.apply_mouse_action(MouseAction::ToggleTour);
+        assert!(!a.view.radar_ctrls[&radar_id].locked);
+        a.apply_mouse_action(MouseAction::ToggleTour);
+        assert!(a.view.radar_ctrls[&radar_id].locked);
+
+        // Air Traffic (channel 8, index 7): ToggleTour locks current flight; SelectTrackItem pins permanently.
+        a.view.selected = 7;
+        let air_id = a.view.widget().id.clone();
+        let snap = Snapshot {
+            points: crate::demo::flights(42, 0, 8),
+            ..Snapshot::default()
+        };
+        a.snapshots
+            .insert(format!("{air_id}:flights"), snap.clone());
+        a.apply_mouse_action(MouseAction::SelectTrackItem(2));
+        let trk = &a.view.tracking[&air_id];
+        assert!(trk.tour_disabled);
+        assert_eq!(trk.selection(&snap, 5000), (2, true));
+        a.apply_mouse_action(MouseAction::ToggleTour);
+        assert!(!a.view.tracking[&air_id].tour_disabled);
+        a.apply_mouse_action(MouseAction::ToggleTour);
+        assert!(a.view.tracking[&air_id].tour_disabled);
+        let _ = std::fs::remove_file(a.path);
     }
 }

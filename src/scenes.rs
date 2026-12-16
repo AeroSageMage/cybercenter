@@ -451,11 +451,13 @@ fn satellite_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     };
     put(buf, rect, 1, top + 1, header, ink(state, Color::White));
     let rows = (rect.height as usize).saturating_sub(top + 3);
-    let offset = track.index(snapshot, state.tick);
+    let (offset, locked) = track.selection(snapshot, state.tick);
+    draw_list_tour_pill(buf, rect, top, locked, state);
     for row in 0..rows.min(count) {
         let point = &snapshot.points[(offset + row) % count];
         let line = satellite_row(point, rect.width);
-        put(buf, rect, 1, top + 2 + row, &line, ink(state, Color::Cyan));
+        let col = if row == 0 { Color::Green } else { Color::Cyan };
+        put(buf, rect, 1, top + 2 + row, &line, ink(state, col));
     }
     if count == 0 {
         put(
@@ -578,20 +580,93 @@ fn flight_board(buf: &mut Buffer, rect: Rect, state: &SceneState) {
         );
         return;
     }
-    let offset = track.index(snapshot, state.tick);
+    let (offset, locked) = track.selection(snapshot, state.tick);
+    draw_list_tour_pill(buf, rect, top, locked, state);
     for row in 0..rows.min(snapshot.points.len()) {
         let point = &snapshot.points[(offset + row) % snapshot.points.len()];
         let line = flight_row(point, rect.width);
-        put(
-            buf,
-            rect,
-            1,
-            top + 2 + row,
-            &line,
-            ink(state, Color::Yellow),
-        );
+        let col = if row == 0 {
+            Color::Green
+        } else {
+            Color::Yellow
+        };
+        put(buf, rect, 1, top + 2 + row, &line, ink(state, col));
     }
     list_hint(buf, rect, state, track.table);
+}
+
+fn draw_list_tour_pill(buf: &mut Buffer, rect: Rect, top: usize, locked: bool, state: &SceneState) {
+    use crate::theme::{AMBER, BAR, BASE, TEAL, bold, write};
+    use ratatui::style::Modifier;
+    if rect.width < 26 || rect.height as usize <= top {
+        return;
+    }
+    let y = rect.y + top as u16;
+    let pill = Rect::new(rect.right().saturating_sub(7), y, 6, 1);
+    let tag = if locked { "[LOCK]" } else { "[TOUR]" };
+    let style = if state.reduced_color {
+        if locked {
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::default().fg(Color::White)
+        }
+    } else if locked {
+        bold(BASE).bg(AMBER)
+    } else {
+        bold(TEAL).bg(BAR)
+    };
+    buf.set_style(pill, style);
+    write(buf, pill, tag, style);
+}
+
+pub(crate) fn tracked_list_hits(
+    rect: Rect,
+    kind: Kind,
+    state: &SceneState,
+) -> (Option<Rect>, Vec<(Rect, u16)>) {
+    let key = match kind {
+        Kind::Satellites => "satellites",
+        Kind::Flights => "flights",
+        _ => return (None, Vec::new()),
+    };
+    let Some(snapshot) = state.snapshots.get(key) else {
+        return (None, Vec::new());
+    };
+    if !snapshot.has_observations() || snapshot.points.is_empty() {
+        return (None, Vec::new());
+    }
+    let top = usize::from(snapshot.error.is_some());
+    let track = state.tracking.cloned().unwrap_or_default();
+    if track.radar {
+        return (None, Vec::new());
+    }
+    if !track.table {
+        let map = Rect::new(
+            rect.x,
+            rect.y + top as u16,
+            rect.width,
+            rect.height.saturating_sub(top as u16),
+        );
+        let pill = crate::maps::tour_pill_rect(map);
+        return ((!pill.is_empty()).then_some(pill), Vec::new());
+    }
+    let tour = (rect.width >= 26 && rect.height as usize > top)
+        .then(|| Rect::new(rect.right().saturating_sub(7), rect.y + top as u16, 6, 1));
+    let pad = if kind == Kind::Satellites { 3 } else { 2 };
+    let rows = (rect.height as usize).saturating_sub(top + pad);
+    let offset = track.index(snapshot, state.tick);
+    let count = snapshot.points.len();
+    let mut hits = Vec::with_capacity(rows.min(count));
+    for r in 0..rows.min(count) {
+        let y = rect.y + (top + 2 + r) as u16;
+        if y < rect.bottom() {
+            let idx = (offset + r) % count;
+            hits.push((Rect::new(rect.x, y, rect.width, 1), idx as u16));
+        }
+    }
+    (tour, hits)
 }
 
 fn list_hint(buf: &mut Buffer, r: Rect, state: &SceneState, enabled: bool) {
@@ -605,7 +680,7 @@ fn list_hint(buf: &mut Buffer, r: Rect, state: &SceneState, enabled: bool) {
             line,
             0,
             0,
-            "←/→ Select   V Map   T Tour",
+            "←/→/Click Pick   V Map   T Lock/Tour",
             ink(state, Color::DarkGray),
         );
     }

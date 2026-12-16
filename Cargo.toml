@@ -1,11 +1,11 @@
 [package]
 name = "cybercenter"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MPL-2.0"
 authors = ["Aleksandr Oreskin <https://cyberfracture.com>"]
-description = "High-DPI Linux, macOS, and Windows terminal control wall with Kitty GPU graphics, Global Threats 2.5D Geo-Relief, 6-view holographic OPSEC Mainframe, live orbital/airspace/market/threat feeds, 6-page system telemetry, and real-time audio DSP"
+description = "High-DPI Linux, macOS, and Windows terminal control wall with SIMD/parallel HOLOCORE Kitty GPU graphics, Seismology & PB2002 Tectonics, 2D/3D Doppler Hurricane Radar, Global Threats 2.5D Geo-Relief, searchable Air Traffic, 6-view holographic OPSEC Mainframe, 6-page system telemetry, and real-time audio DSP"
 homepage = "https://cyberfracture.com"
 repository = "https://github.com/masterhej/cybercenter"
 readme = "README.md"
@@ -26,7 +26,7 @@ sgp4 = "=2.4.0"
 [target.'cfg(unix)'.dependencies]
 crossterm = { version = "=0.29.0", features = ["use-dev-tty"] }
 signal-hook = "0.3"
-rustix = { version = "=1.1.5", features = ["param", "fs"] }
+rustix = { version = "=1.1.5", features = ["param", "fs", "mm"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

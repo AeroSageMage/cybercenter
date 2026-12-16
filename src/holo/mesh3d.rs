@@ -5,7 +5,7 @@
 use super::{
     braille, color_rgb,
     fb::{self, PixelFb},
-    kitty, palette_hash, sig_hash,
+    kitty, palette_hash, pool, sig_hash,
 };
 use crate::{mesh::Mesh, scenes::SceneState, theme};
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
@@ -382,7 +382,76 @@ fn draw_lorenz_attractor_eyes(
     }
 }
 
+type Point = (f32, f32);
+
+struct LorenzSeg {
+    p0: Point,
+    p1: Point,
+    rgb: [u8; 3],
+    hw: f32,
+    glow: f32,
+    alpha: f32,
+    y_min: usize,
+    y_max: usize,
+}
+
+impl LorenzSeg {
+    fn visible(
+        p0: Point,
+        p1: Point,
+        style: ([u8; 3], f32, f32, f32),
+        w: usize,
+        h: usize,
+    ) -> Option<Self> {
+        let (rgb, hw, glow, alpha) = style;
+        let (_, ys) = fb::line_bounds(p0, p1, hw + glow + 1.5, w, h)?;
+        Some(Self {
+            p0,
+            p1,
+            rgb,
+            hw,
+            glow,
+            alpha,
+            y_min: ys.start,
+            y_max: ys.end,
+        })
+    }
+}
+
+fn paint_lorenz(fb: &mut PixelFb, segments: &[LorenzSeg], parallel: bool) {
+    if !parallel {
+        for s in segments {
+            fb.line_aa(s.p0, s.p1, s.rgb, s.hw, s.glow, s.alpha, true);
+        }
+        return;
+    }
+    let w = fb.w;
+    let stride = w * 4;
+    pool::par_rows_mut(
+        &mut fb.rgba[..stride * fb.h],
+        stride,
+        1,
+        24,
+        |y0, stripe| {
+            let y1 = y0 + stripe.len() / stride;
+            for seg in segments {
+                if seg.y_min < y1 && seg.y_max > y0 {
+                    fb::line_aa_stripe(
+                        stripe, w, fb.h, y0, seg.p0, seg.p1, seg.rgb, seg.hw, seg.glow, seg.alpha,
+                        true,
+                    );
+                }
+            }
+        },
+    );
+}
+
 fn render_lorenz_gpu(fb: &mut PixelFb, state: &SceneState, angle: f32) {
+    let parallel = fb.h >= 120 && pool::thread_count() > 0;
+    draw_lorenz(fb, state, angle, parallel);
+}
+
+fn draw_lorenz(fb: &mut PixelFb, state: &SceneState, angle: f32, parallel: bool) {
     let yaw = angle.sin_cos();
     let pitch = mesh_pitch(Mesh::Lorenz, angle, state.camera.pitch_off);
     let (w, h) = (fb.w as f32, fb.h as f32);
@@ -404,74 +473,161 @@ fn render_lorenz_gpu(fb: &mut PixelFb, state: &SceneState, angle: f32) {
         (w * 0.5 + t.x * z, h * 0.5 - t.y * z, t.z)
     };
     draw_lorenz_attractor_eyes(fb, &proj, edge, warn, acc);
-    let mut prev = proj(curve[0].pos);
-    for (idx, pt) in curve.iter().enumerate().skip(1) {
-        let next = proj(pt.pos);
-        if (next.0 - prev.0).abs() + (next.1 - prev.1).abs() < 1.35 {
-            continue;
-        }
-        let behind = lorenz_comet_dist(idx, len, heads);
-        let depth_a = (0.34 + next.2 * 0.22).clamp(0.16, 0.72);
-        let vel_col = if pt.vel < 0.5 {
-            mix_rgb(sec, acc, pt.vel * 2.0)
-        } else {
-            mix_rgb(acc, alert, (pt.vel - 0.5) * 2.0)
-        };
-        let (rgb, hw, glow, alpha) = if behind < 22 {
-            let f = 1.0 - behind as f32 / 22.0;
-            (mix_rgb(warn, white, f), 0.95, 3.0, 0.96)
-        } else if behind < 96 {
-            let f = 1.0 - (behind - 22) as f32 / 74.0;
-            (mix_rgb(vel_col, warn, f * 0.85), 0.80, 2.2, 0.58 + 0.34 * f)
-        } else {
-            (vel_col, 0.62, 1.15, depth_a)
-        };
-        fb.line_aa(
-            (prev.0, prev.1),
-            (next.0, next.1),
-            rgb,
-            hw,
-            glow,
-            alpha,
-            true,
-        );
-        prev = next;
+    thread_local! {
+        static SEGMENTS: std::cell::RefCell<Vec<LorenzSeg>> = const { std::cell::RefCell::new(Vec::new()) };
     }
-    for h_idx in heads {
-        let comet = proj(curve[h_idx].pos);
+    let mut comets = [(0.0, 0.0); 3];
+    SEGMENTS.with_borrow_mut(|segments| {
+        segments.clear();
+        segments.reserve(len);
+        let mut prev = (0.0, 0.0);
+        for (idx, pt) in curve.iter().enumerate() {
+            let next = proj(pt.pos);
+            let point = (next.0, next.1);
+            if let Some(slot) = heads.iter().position(|&h| h == idx) {
+                comets[slot] = point;
+            }
+            if idx == 0 {
+                prev = point;
+                continue;
+            }
+            if (next.0 - prev.0).abs() + (next.1 - prev.1).abs() < 1.35 {
+                continue;
+            }
+            let behind = lorenz_comet_dist(idx, len, heads);
+            let depth_a = (0.34 + next.2 * 0.22).clamp(0.16, 0.72);
+            let vel_col = if pt.vel < 0.5 {
+                mix_rgb(sec, acc, pt.vel * 2.0)
+            } else {
+                mix_rgb(acc, alert, (pt.vel - 0.5) * 2.0)
+            };
+            let (rgb, hw, glow, alpha) = if behind < 22 {
+                let f = 1.0 - behind as f32 / 22.0;
+                (mix_rgb(warn, white, f), 0.95, 3.0, 0.96)
+            } else if behind < 96 {
+                let f = 1.0 - (behind - 22) as f32 / 74.0;
+                (mix_rgb(vel_col, warn, f * 0.85), 0.80, 2.2, 0.58 + 0.34 * f)
+            } else {
+                (vel_col, 0.62, 1.15, depth_a)
+            };
+            if let Some(segment) =
+                LorenzSeg::visible(prev, point, (rgb, hw, glow, alpha), fb.w, fb.h)
+            {
+                segments.push(segment);
+            }
+            prev = point;
+        }
+        paint_lorenz(fb, segments, parallel);
+    });
+    for comet in comets {
         fb.dot_glow(comet.0, comet.1, warn, 2.2, 7.2, 0.92, true);
         fb.dot_glow(comet.0, comet.1, white, 1.3, 3.0, 1.0, true);
     }
 }
 
+struct SurfaceBand<'a> {
+    rgba: &'a mut [u8],
+    w: usize,
+    y0: usize,
+    y1: usize,
+    zbuf: &'a mut [f32],
+    zbuf_w: usize,
+}
+
 fn render_surface_gpu(fb: &mut PixelFb, state: &SceneState, angle: f32) {
+    let parts = (fb.h / 24).clamp(1, pool::thread_count() + 1);
+    draw_surface(fb, state, angle, parts);
+}
+
+fn draw_surface(fb: &mut PixelFb, state: &SceneState, angle: f32, parts: usize) {
+    if fb.is_empty() {
+        return;
+    }
     let data = baked_mesh(state.mesh);
     thread_local! {
-        static PROJ_SCRATCH: std::cell::RefCell<Vec<ProjVert>> =
-            const { std::cell::RefCell::new(Vec::new()) };
+        static SCRATCH: std::cell::RefCell<(Vec<ProjVert>, Vec<GlassTri>)> =
+            const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     }
-    PROJ_SCRATCH.with(|cell| {
-        let mut verts = cell.borrow_mut();
-        project_verts_into(data, fb.w as f32, fb.h as f32, state, angle, &mut verts);
+    SCRATCH.with_borrow_mut(|(verts, triangles)| {
+        project_verts_into(data, fb.w as f32, fb.h as f32, state, angle, verts);
         fb.clear_zbuf();
         let pal = theme::pal();
-        let hull_rgb = color_rgb(pal.secondary);
-        let rim_rgb = super::resolve_rgb(state.accent);
-        let core_rgb = color_rgb(pal.text);
-        for i in 0..RINGS {
-            for j in 0..SIDES {
-                let a = i * STRIDE + j;
-                let b = a + STRIDE;
-                for tri in [
-                    [verts[a], verts[b], verts[b + 1]],
-                    [verts[a], verts[b + 1], verts[a + 1]],
-                ] {
-                    raster_glass_tri(fb, tri, data, hull_rgb, rim_rgb);
+        let hull = color_rgb(pal.secondary);
+        let rim = super::resolve_rgb(state.accent);
+        let core = color_rgb(pal.text);
+        let ring_step = if fb.h < 220 { 4 } else { 2 };
+        prepare_glass(fb, verts, data, triangles);
+        let mut bands = surface_bands(fb, parts);
+        pool::par_slices_mut(&mut bands, |_, band| {
+            for tri in triangles.iter() {
+                raster_glass_tri(band, tri, hull, rim);
+            }
+            if parts > 1 {
+                draw_lattice_gpu(verts, ring_step, rim, hull, |a, b, ink| {
+                    band.line(a, b, ink)
+                });
+            }
+        });
+        if parts == 1 {
+            draw_lattice_gpu(verts, ring_step, rim, hull, |a, b, ink| {
+                fb.line_aa_z(
+                    (a.sx, a.sy, a.sz),
+                    (b.sx, b.sy, b.sz),
+                    ink.rgb,
+                    ink.hw,
+                    ink.front,
+                    0.06,
+                    ink.back,
+                );
+            });
+        }
+        // A node's depth sample and the pixels of its blip can straddle a band.
+        draw_lattice_nodes(fb, verts, ring_step * 2, core);
+    });
+}
+
+fn surface_bands(fb: &mut PixelFb, parts: usize) -> Vec<SurfaceBand<'_>> {
+    // One complete Z row owns two RGBA rows, including a possible odd tail.
+    let z_rows = fb.zbuf_h.div_ceil(parts);
+    let rows = 2 * z_rows;
+    let w = fb.w;
+    let zbuf_w = fb.zbuf_w;
+    fb.rgba[..fb.h * w * 4]
+        .chunks_mut(rows * w * 4)
+        .zip(fb.zbuf[..fb.zbuf_h * zbuf_w].chunks_mut(z_rows * zbuf_w))
+        .enumerate()
+        .map(|(i, (rgba, zbuf))| {
+            let y0 = i * rows;
+            let y1 = y0 + rgba.len() / (w * 4);
+            SurfaceBand {
+                rgba,
+                w,
+                y0,
+                y1,
+                zbuf,
+                zbuf_w,
+            }
+        })
+        .collect()
+}
+
+fn prepare_glass(fb: &PixelFb, verts: &[ProjVert], data: &MeshData, triangles: &mut Vec<GlassTri>) {
+    triangles.clear();
+    triangles.reserve(RINGS * SIDES * 2);
+    for i in 0..RINGS {
+        for j in 0..SIDES {
+            let a = i * STRIDE + j;
+            let b = a + STRIDE;
+            for tri in [
+                [verts[a], verts[b], verts[b + 1]],
+                [verts[a], verts[b + 1], verts[a + 1]],
+            ] {
+                if let Some(t) = glass_triangle(fb, tri, data) {
+                    triangles.push(t);
                 }
             }
         }
-        draw_lattice_gpu(fb, &verts, rim_rgb, hull_rgb, core_rgb);
-    });
+    }
 }
 
 fn project_verts_into(
@@ -529,17 +685,21 @@ fn project_verts_gpu(
     out
 }
 
-fn raster_glass_tri(
-    fb: &mut PixelFb,
-    tri: [ProjVert; 3],
-    data: &MeshData,
-    hull: [u8; 3],
-    rim: [u8; 3],
-) {
+struct GlassTri {
+    vertices: [ProjVert; 3],
+    ds: [f32; 2],
+    dt: [f32; 2],
+    inv_edges: [f64; 3],
+    grads: (f32, f32, f32),
+    xs: std::ops::Range<usize>,
+    ys: std::ops::Range<usize>,
+}
+
+fn glass_triangle(fb: &PixelFb, tri: [ProjVert; 3], data: &MeshData) -> Option<GlassTri> {
     let [a, b, c] = tri;
     let det = (b.sx - a.sx) * (c.sy - a.sy) - (b.sy - a.sy) * (c.sx - a.sx);
     if det.abs() < 1e-3 || (data.cull_backfaces && det * data.front_sign < 0.0) {
-        return;
+        return None;
     }
     let inv = det.recip();
     let ds = [(c.sy - a.sy) * inv, -(c.sx - a.sx) * inv];
@@ -552,46 +712,60 @@ fn raster_glass_tri(
     let y0 = a.sy.min(b.sy).min(c.sy).floor().max(0.0) as usize;
     let y1 = (a.sy.max(b.sy).max(c.sy).ceil().max(0.0) as usize).min(fb.h);
     if x0 >= x1 || y0 >= y1 {
-        return;
+        return None;
     }
-    for y in y0..y1 {
-        raster_glass_row(fb, tri, ds, dt, (dz_dx, df_dx, dl_dx), hull, rim, y, x0..x1);
+    // f64 products retain enough guard bits to round to the exact f32
+    // quotient even at integral scanline boundaries.
+    let inv_edges = [ds[0], dt[0], -(ds[0] + dt[0])].map(|s| f64::from(s).recip());
+    Some(GlassTri {
+        vertices: tri,
+        ds,
+        dt,
+        inv_edges,
+        grads: (dz_dx, df_dx, dl_dx),
+        xs: x0..x1,
+        ys: y0..y1,
+    })
+}
+
+fn raster_glass_tri(band: &mut SurfaceBand, tri: &GlassTri, hull: [u8; 3], rim: [u8; 3]) {
+    let start = tri.ys.start.max(band.y0);
+    let end = tri.ys.end.min(band.y1);
+    for y in start..end {
+        raster_glass_row(band, tri, hull, rim, y);
     }
 }
 
 #[inline(always)]
-fn clip_edge(val: f32, slope: f32, lo: &mut f32, hi: &mut f32) {
+fn clip_edge(val: f32, slope: f32, inv: f64, lo: &mut f32, hi: &mut f32) {
     if slope > 1e-8 {
-        *lo = lo.max(-val / slope);
+        *lo = lo.max((-f64::from(val) * inv) as f32);
     } else if slope < -1e-8 {
-        *hi = hi.min(-val / slope);
+        *hi = hi.min((-f64::from(val) * inv) as f32);
     } else if val < 0.0 {
         *lo = *hi + 1.0;
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn raster_glass_row(
-    fb: &mut PixelFb,
-    tri: [ProjVert; 3],
-    ds: [f32; 2],
-    dt: [f32; 2],
-    grads: (f32, f32, f32),
-    hull: [u8; 3],
-    rim: [u8; 3],
-    y: usize,
-    xs: std::ops::Range<usize>,
-) {
-    let [a, b, c] = tri;
+fn raster_glass_row(band: &mut SurfaceBand, tri: &GlassTri, hull: [u8; 3], rim: [u8; 3], y: usize) {
+    let [a, b, c] = tri.vertices;
+    let (ds, dt, grads, xs) = (tri.ds, tri.dt, tri.grads, &tri.xs);
+    let [inv_ds0, inv_dt0, inv_dst0] = tri.inv_edges;
     let dy = y as f32 + 0.5 - a.sy;
     let dx0 = xs.start as f32 + 0.5 - a.sx;
     let s0 = dx0 * ds[0] + dy * ds[1];
     let t0 = dx0 * dt[0] + dy * dt[1];
     let mut lo = 0.0f32;
     let mut hi = (xs.end - xs.start - 1) as f32;
-    clip_edge(s0 + 0.001, ds[0], &mut lo, &mut hi);
-    clip_edge(t0 + 0.001, dt[0], &mut lo, &mut hi);
-    clip_edge(1.001 - s0 - t0, -(ds[0] + dt[0]), &mut lo, &mut hi);
+    clip_edge(s0 + 0.001, ds[0], inv_ds0, &mut lo, &mut hi);
+    clip_edge(t0 + 0.001, dt[0], inv_dt0, &mut lo, &mut hi);
+    clip_edge(
+        1.001 - s0 - t0,
+        -(ds[0] + dt[0]),
+        inv_dst0,
+        &mut lo,
+        &mut hi,
+    );
     if lo > hi || hi < 0.0 {
         return;
     }
@@ -609,59 +783,46 @@ fn raster_glass_row(
     let row_even = (y & 1) == 0;
     let x_start = xs.start + k0;
     let x_end = xs.start + k1;
-    let z_off = by * fb.zbuf_w;
-    let r_off = y * fb.w * 4;
-    if row_even {
-        for x in x_start..=x_end {
-            let zi = z_off + (x >> 1);
-            if z > fb.zbuf[zi] {
-                fb.zbuf[zi] = z;
-                shade_glass_px(
-                    &mut fb.rgba[r_off + x * 4..r_off + x * 4 + 4],
-                    x,
-                    by,
-                    z,
-                    fr,
-                    lm,
-                    hull,
-                    rim,
-                );
-            }
-            z += grads.0;
-            fr += grads.1;
-            lm += grads.2;
+    let local_y = y - band.y0;
+    let z_off = (local_y >> 1) * band.zbuf_w;
+    let r_off = local_y * band.w;
+    let row = &mut band.rgba.as_chunks_mut::<4>().0[r_off..r_off + band.w];
+    let depth = &mut band.zbuf[z_off..z_off + band.zbuf_w];
+    let step = if row_even { 1 } else { 2 };
+    let mut x = x_start;
+    if !row_even && x & 1 != 0 {
+        x += 1;
+        z += grads.0;
+        fr += grads.1;
+        lm += grads.2;
+    }
+    let dz = grads.0 * step as f32;
+    let df = grads.1 * step as f32;
+    let dl = grads.2 * step as f32;
+    while x <= x_end {
+        let zi = x >> 1;
+        if z > depth[zi] {
+            depth[zi] = z;
+            shade_glass_px(&mut row[x], x, by, z, fr, lm, hull, rim);
         }
-    } else {
-        // Odd rows only shade even x pixels; step by 2 to halve iterations with bit-exact output.
-        let mut x = (x_start + 1) & !1;
-        if x > x_start {
-            z += grads.0;
-            fr += grads.1;
-            lm += grads.2;
-        }
-        let (dz2, df2, dl2) = (grads.0 * 2.0, grads.1 * 2.0, grads.2 * 2.0);
-        while x <= x_end {
-            let zi = z_off + (x >> 1);
-            if z > fb.zbuf[zi] {
-                fb.zbuf[zi] = z;
-                shade_glass_px(
-                    &mut fb.rgba[r_off + x * 4..r_off + x * 4 + 4],
-                    x,
-                    by,
-                    z,
-                    fr,
-                    lm,
-                    hull,
-                    rim,
-                );
-            }
-            x += 2;
-            z += dz2;
-            fr += df2;
-            lm += dl2;
-        }
+        x += step;
+        z += dz;
+        fr += df;
+        lm += dl;
     }
 }
+
+const GLASS_BAYER: [[f32; 4]; 4] = {
+    let matrix = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let mut scaled = [[0.0; 4]; 4];
+    let mut i = 0;
+    while i < 16 {
+        let (y, x) = (i >> 2, i & 3);
+        scaled[y][x] = (matrix[y][x] as f32 + 0.5) * (1.0 / 16.0) * 0.68;
+        i += 1;
+    }
+    scaled
+};
 
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -679,7 +840,7 @@ fn shade_glass_px(
     let h_a = (0.10 + 0.18 * lm) * depth;
     let r_a = (0.74 * fr) * depth;
     let total = (h_a + r_a).clamp(0.0, 0.76);
-    if total > fb::bayer4(x >> 1, by) * 0.68 {
+    if total > GLASS_BAYER[by & 3][(x >> 1) & 3] {
         let mix = ((r_a / total.max(1e-4)).clamp(0.0, 1.0) * 256.0) as u32;
         let imix = 256 - mix;
         let r = (u32::from(hull[0]) * imix + u32::from(rim[0]) * mix) >> 8;
@@ -694,45 +855,68 @@ fn shade_glass_px(
     }
 }
 
+#[derive(Clone, Copy)]
+struct LatticeInk {
+    rgb: [u8; 3],
+    hw: f32,
+    front: f32,
+    back: f32,
+}
+
 fn draw_lattice_gpu(
-    fb: &mut PixelFb,
     verts: &[ProjVert],
+    ring_step: usize,
     rim: [u8; 3],
     hull: [u8; 3],
-    core: [u8; 3],
+    mut line: impl FnMut(ProjVert, ProjVert, LatticeInk),
 ) {
-    let ring_step = if fb.h < 220 { 4 } else { 2 };
+    let rings = LatticeInk {
+        rgb: rim,
+        hw: 0.6,
+        front: 0.88,
+        back: 0.12,
+    };
+    let meridians = LatticeInk {
+        rgb: hull,
+        hw: 0.5,
+        front: 0.68,
+        back: 0.08,
+    };
     for i in (0..RINGS).step_by(ring_step) {
         for j in 0..SIDES {
-            let p0 = verts[i * STRIDE + j];
-            let p1 = verts[i * STRIDE + j + 1];
-            fb.line_aa_z(
-                (p0.sx, p0.sy, p0.sz),
-                (p1.sx, p1.sy, p1.sz),
-                rim,
-                0.6,
-                0.88,
-                0.06,
-                0.12,
-            );
+            let k = i * STRIDE + j;
+            line(verts[k], verts[k + 1], rings);
         }
     }
     for j in (0..SIDES).step_by(2) {
         for i in 0..RINGS {
-            let p0 = verts[i * STRIDE + j];
-            let p1 = verts[(i + 1) * STRIDE + j];
-            fb.line_aa_z(
-                (p0.sx, p0.sy, p0.sz),
-                (p1.sx, p1.sy, p1.sz),
-                hull,
-                0.5,
-                0.68,
-                0.06,
-                0.08,
-            );
+            let k = i * STRIDE + j;
+            line(verts[k], verts[k + STRIDE], meridians);
         }
     }
-    draw_lattice_nodes(fb, verts, ring_step * 2, core);
+}
+
+impl SurfaceBand<'_> {
+    fn line(&mut self, a: ProjVert, b: ProjVert, ink: LatticeInk) {
+        // Two pixels of reach plus the extrapolated end samples.
+        if a.sy.max(b.sy) + 5.0 < self.y0 as f32 || a.sy.min(b.sy) - 5.0 >= self.y1 as f32 {
+            return;
+        }
+        fb::line_aa_z_stripe(
+            self.rgba,
+            self.w,
+            self.y0,
+            self.zbuf,
+            self.zbuf_w,
+            (a.sx, a.sy, a.sz),
+            (b.sx, b.sy, b.sz),
+            ink.rgb,
+            ink.hw,
+            ink.front,
+            0.06,
+            ink.back,
+        );
+    }
 }
 
 fn draw_lattice_nodes(fb: &mut PixelFb, verts: &[ProjVert], step: usize, core: [u8; 3]) {
@@ -952,4 +1136,137 @@ fn draw_labels(buf: &mut Buffer, area: Rect, state: &SceneState, angle: f32, gpu
         state.mesh.spec_tag(state.ascii),
         theme::fg(theme::MUTED),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn make_state(mesh: Mesh, zoom: f32) -> SceneState<'static> {
+        static EMPTY: std::sync::OnceLock<BTreeMap<String, crate::model::Snapshot>> =
+            std::sync::OnceLock::new();
+        SceneState {
+            tick: 317,
+            clock: 0,
+            seed: 42,
+            rotation: 0,
+            tracking: None,
+            telemetry_page: Default::default(),
+            telemetry_ctrl: Default::default(),
+            audio: None,
+            signals: None,
+            probe: None,
+            observer: ("", 0.0, 0.0),
+            demo: true,
+            mesh,
+            camera: crate::input::OrbitCamera {
+                zoom,
+                pitch_off: -0.17,
+                ..Default::default()
+            },
+            scope_mode: Default::default(),
+            plasma_mode: Default::default(),
+            plasma_salt: 0,
+            starfield_mode: Default::default(),
+            starfield_salt: 0,
+            matrix_mode: Default::default(),
+            matrix_salt: 0,
+            air_projection: Default::default(),
+            opsec_ctrl: Default::default(),
+            global_threat_ctrl: Default::default(),
+            seismic_ctrl: Default::default(),
+            radar_ctrl: Default::default(),
+            accent: theme::MINT,
+            ascii: false,
+            reduced_color: false,
+            reactive: false,
+            snapshots: EMPTY.get_or_init(BTreeMap::new),
+        }
+    }
+
+    fn frame(w: usize, h: usize) -> PixelFb {
+        let mut fb = PixelFb::default();
+        fb.resize_fill_bg(w, h, [19, 27, 45]);
+        fb
+    }
+
+    fn assert_same(a: &PixelFb, b: &PixelFb) {
+        assert_eq!(a.rgba.len(), b.rgba.len());
+        if let Some(i) = a.rgba.iter().zip(&b.rgba).position(|(x, y)| x != y) {
+            panic!(
+                "{}x{} at ({}, {}) channel {}: {} vs {}",
+                a.w,
+                a.h,
+                i / 4 % a.w,
+                i / 4 / a.w,
+                i % 4,
+                a.rgba[i],
+                b.rgba[i]
+            );
+        }
+        assert_eq!(a.zbuf.len(), b.zbuf.len());
+        assert!(
+            a.zbuf
+                .iter()
+                .zip(&b.zbuf)
+                .all(|(x, y)| x.to_bits() == y.to_bits())
+        );
+    }
+
+    #[test]
+    fn parallel_surface_matches_one_band_and_pixel_fb_depth_lines() {
+        for (mesh, w, h, angle, zoom) in [
+            (Mesh::Trefoil, 321, 181, 0.27, 1.0),
+            (Mesh::Mobius, 496, 300, 1.65, 1.48),
+            (Mesh::Klein, 417, 249, -0.73, 2.12),
+            (Mesh::HarmonicSphere, 593, 355, 0.53, 1.1),
+        ] {
+            let state = make_state(mesh, zoom);
+            let mut reference = frame(w, h);
+            let mut actual = frame(w, h);
+            draw_surface(&mut reference, &state, angle, 1);
+            draw_surface(&mut actual, &state, angle, 6);
+            assert!(reference.zbuf.iter().any(|z| z.is_finite()));
+            assert_same(&reference, &actual);
+        }
+    }
+
+    #[test]
+    fn parallel_lorenz_matches_pixel_fb_lines() {
+        for (w, h, angle, zoom) in [
+            (243, 121, 0.11, 1.0),
+            (533, 302, 1.63, 1.47),
+            (919, 573, -0.33, 2.05),
+            (1440, 900, 0.74, 1.0),
+        ] {
+            let state = make_state(Mesh::Lorenz, zoom);
+            let mut reference = frame(w, h);
+            let mut actual = frame(w, h);
+            draw_lorenz(&mut reference, &state, angle, false);
+            draw_lorenz(&mut actual, &state, angle, true);
+            assert_same(&reference, &actual);
+        }
+    }
+
+    #[test]
+    fn glass_thresholds_and_clip_round_like_division() {
+        for (y, row) in GLASS_BAYER.iter().enumerate() {
+            for (x, &threshold) in row.iter().enumerate() {
+                assert_eq!(threshold.to_bits(), (fb::bayer4(x, y) * 0.68).to_bits());
+            }
+        }
+        for slope in [0.000031_f32, 0.13, -0.0067, -0.5, 0.017] {
+            let inv = f64::from(slope).recip();
+            for x in 0..1440 {
+                let v = -(x as f32) * slope;
+                for val in [v.next_down(), v, v.next_up()] {
+                    let (mut lo, mut hi) = (-1.0, 1500.0);
+                    clip_edge(val, slope, inv, &mut lo, &mut hi);
+                    let bound = if slope > 0.0 { lo } else { hi };
+                    assert_eq!(bound.to_bits(), (-val / slope).to_bits());
+                }
+            }
+        }
+    }
 }

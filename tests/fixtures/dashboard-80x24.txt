@@ -1,26 +1,26 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
- ┌ CHANNELS ────────────┐ ┏━━ ▸ 05 WIREFRAME ────────────────────── [SYNTH] ━━┓
- │                      │ ┃ TREFOIL KNOT                             YAW 011° ┃
- │ 01 MARKET TAPE       │ │ ·       ·       ·⢀⠤⣔⡶⠶⠶⡶⠒⢤⣀     ·       ·       · │
- │    AAPL 81.71 +3.0%  │ │               ⢀⢤⡪⣋⠭⢒⣉⣉⡹⠈⠉⢰⠢⢍                      │
- │ 02 WEATHER           │ │              ⢠⡺⡡⠊⡰⠊⣡⢤⣒⣗⠒⢢⠎⡀⠈⠑⡄                    │
- │    San Francisco 18.…│ │             ⠸⣉⠒⠢⢄⡀⢊⢮⠝⠊⠉⠑⠻⣀⣈⣦⡲⠾⡶⠵⢠⠒⠢⡄⢄⡀            │
- │ 03 SOLAR ACTIVITY    │ │ ·       ·  ⢰⡹⠈⠒⠤⣀⣘⡆⣁⣀⣀⣀⢰⠒⠢⡀⢤⣷⣒⣩⢠⠇⣉⠉⡇⠢⣌⠢⡀·       · │
- │    FLARE C1.3        │ │            ⡇⣿ ⢸⢸⢐⡿⣉⠎ ⠁⣧⢹⠴⠋⠘⡄⣘⡦⣤⠸⡄⠬⣠⠃⡀⠑⠕⢧          │
- │ 04 AUDIO ANALYZER    │ │            ⡇⣿⡀⢸⡧⠒⡏⠹⡉⠉⠉⢸⢀⠣⡀⢀⡇⠭⡟⠒⡗⠑⠊⠁⡀⠈⢢⡀⠸⡁         │
- │    Audio deck: wave,…│ │            ⢇⢹⢑⢎⣧⢀⢷⠋⠹⠶⠶⠷⠭⠒⠈⠉⡖⠉⡏⠉⢳⡄ ⢸⢹ ⠈⡆⢱⠃         │
- │▸05 WIREFRAME         │ │ +       +  ⠘⣌⣧ ⣀⠴⠚⡱⣤⣀⣀⡄ ⢀ ⢸⣇⣀⣱⠤⠚⣧ ⠈⠑⠤⠼⠤⠜⠁       + │
- │    Trefoil knot      │ │             ⢹⢀⠔⠁⡠⠔⠁⡞⠑⠒⠚⠢⡀⠂⡄⢻⡀⠘⢇ ⢸⡇                │
- │ 06 ORBITAL OBJECTS   │ │             ⢸⠈⠒⠉⡑⠢⠬⣗⠤⠤⠤⢤⠇⠄⡇⢸⢇ ⢸⢰ ⣿                │
- │    23 objects        │ │             ⠸⡀ ⢏⣙⠷⠶⠬⠦⠦⠤⠊⠔⠊ ⢸⠉⠓⠒⠒⠒⠒                │
- │                      │ │ ·       ·    ⢱⠤⠊⢇ ⠐⠤⡀   ⢀⡠⠔⢡⠃ ⡸ ⢰⠇      ·       · │
- │                      │ │              ⠈⠱⢄⠈⠒⢄ ⠉⠒⠢⠤⡧⠳⡊⠁ ⡔⠁⣠⠋                 │
- │                      │ │                 ⠑⢄⡀⠑⠒⠤⣀⣀⣱⡠⡧⠒⠉⡠⠞⠁                  │
- │                      │ │                   ⠈⠑⠒⠤⠤⠤⠬⠧⠧⠒⠉                     │
- │ PgUp/Dn  1/3         │ ┃ D  Change model                   FRESNEL 64 × 14 ┃
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
+ ┌ CHANNELS ────────────┐ ┏━━ ▸ 05 AUDIO ANALYZER ─────────────────── [SIM] ━━┓
+ │ 01 MARKET TAPE       │ ┃  Wave   FFT   XY Phase   Waterfall   Radial       ┃
+ │    AAPL 81.71 +3.0%  │ │  MICROPHONE                   DEMO  PK -3.5 dBFS  │
+ │                      │ │         ⠁       ⠁       ⠈       ⠈       ⠈         │
+ │ 02 WEATHER           │ │ ⢦       ⠁⡰⡀     ⠁⢰⡆     ⠈ ⣄⣀    ⠈  ⡔⡄   ⠈  ⢠⣆     │
+ │    San Francisco 18.…│ │  ⢱⢠⡄    ⡜⠁⡇⡀    ⠁⡜⠸⢄⣠   ⠈⢀⠇⢸⢀⡀  ⠈ ⣠⠃⢇⡀⡀ ⠈  ⢸⠈⢣⢀   │
+ │                      │ │ ⠄ ⠋⢣⠄ ⢠⣄⠇ ⠈⠘⢳ ⠄⣤⡼⠁⠄⠘⠃⡇⠄⢀⢠⣸⠄ ⠛⠣⡄ ⢠⡆⡇ ⠄⠙⢻ ⠌⣄⡰⠇⠄⠸⠇⣇⠄ │
+ │ 03 WEATHER RADAR     │ │     ⢇⡸⠊⠙⠁   ⠸⡀⣸⠈⠃    ⠱⡀⡏⠁     ⢳⢠⠜⠘    ⠈⡆⢰⠉⠁    ⠈⡆ │
+ │    6 storms · 6 acti…│ │     ⠸⠇  ⠁    ⠛⠁ ⠁     ⠳⠁⠈     ⠘⠇⠈      ⠉⠋       ⢳ │
+ │                      │ │         ⠁       ⠁       ⠈       ⠈       ⠈         │
+ │ 04 SOLAR ACTIVITY    │ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰···|··  RMS -9.8 dBFS │
+ │    FLARE C1.3        │ │  SPEAKERS                     DEMO  PK -4.8 dBFS  │
+ │                      │ │         ⠁       ⠁       ⠈       ⠈       ⠈         │
+ │▸05 AUDIO ANALYZER    │ │ ⡀⢠⡄     ⠁      ⣀⠁⣤      ⠈      ⡀⢠⡄      ⠈     ⢀ ⡤ │
+ │    Audio deck: wave,…│ │ ⠹⡎⢱⡜⡇   ⠁    ⣠⡀⡏⣷⠋⣦⢻    ⠈   ⢀⣄⢸⢱⡜⢱⡼⡆    ⠈   ⡠⣀⠏⣶⠁ │
+ │                      │ │ ⠄ ⠈⠁⢸⡞⡆⢀⡀ ⠄⣠⡄⡇⠛ ⠅ ⠉⠈⣶⢻⠄⡀⠌ ⠄⣄⢸⠘⠇ ⠌ ⠁⢹⡞⡇⢀ ⠌ ⡠⡀⡇⠻⠄ ⠄ │
+ │ 06 WIREFRAME         │ │       ⢹⡏⡇⡞⡆⡇⠛   ⠁    ⠈⡶⢹⢠⢳⢸⠘⠃   ⠈    ⢱⡇⡇⡞⡆⡇⠙      │
+ │    Trefoil knot      │ │         ⠘⠁⠘     ⠁       ⠛⠈⠃     ⠈      ⠘⠁⠉        │
+ │                      │ │         ⠁       ⠁       ⠈       ⠈       ⠈         │
+ │ PgUp/Dn  1/3         │ ┃ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰··|···  RMS -10.3 dBFS ┃
  └──────────────────────┘ ┗━━───────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace       ▸ RUN
 
-Styled buffer FNV: f5dbc3f8d674ffd1
+Styled buffer FNV: 2f7ca1dfe2ccddb7

@@ -1,16 +1,16 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ CPU UTILIZATION                      31.3%  MEMORY                   43.3% │
  │ Kernel 7.9%                     Peak 60.9%  13.9 GiB / 32.0 GiB            │
  │ 100 ⠁ ⠁ ⠁ ⠉ ⠁ ⠁ ⠉ ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁⠁⠁ ⠁ ⠁⠈⠁ ⠁ ⠁⠈  ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰············ │
- │     ⠁     ⠈⣀    ⠈      ⠁     ⠁     ⠈     ⠈  Available             18.1 GiB │
- │ 50  ⠅ ⠄ ⣠⠴⠋⠁⠑⢦⣀ ⠌ ⠄ ⠄ ⠄⠁⠄ ⠄ ⠄⢠⠤⠤⠖⠒⠲⠤⢄⣀⣀⣀⡀⠈  Page cache             5.5 GiB │
- │     ⠒⠒⠒⠋⢕ ⢐⠅ ⢕⠈⠉⠑⠒⠒⠒⠉⠉⠒⠒⠒⠒⠒⠒⠚⠁⠅⠅⠅⠅⠅⠅⢐ ⠅⢐⠈⠒  Swap         682 MiB / 4.0 GiB │
- │ 0   ⠤⠤⠤⠤⠒⠒⠉⠉⠉⠓⠒⠒⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠔⠒⠒⠒⠒⠒⠒⠲⠤⠤⠤⠤⠤⠔⠒⠢  ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠁⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈ │
- │ −60s                                   now  ⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭⠭ │
+ │     ⠁     ⠈     ⠈      ⠁     ⠁     ⠈     ⠈  Available             18.1 GiB │
+ │     ⠁    ⢀⡤⠒⢄⡀  ⠈      ⠁     ⠁  ⣀⣀⣀⠈     ⠈  Page cache             5.5 GiB │
+ │ 50  ⣀ ⠁⡠⠔⠉⠉⢕⢕⠑⠢⢤⣀⣀⠁⢀⣀⣀⡀⠁⠁ ⠁ ⣀⠔⠉⠉⠁⠅⠈⠉⠓⠢⠴⠒⢤⡀  Swap         682 MiB / 4.0 GiB │
+ │     ⠅⠉⠉⢕⢕ ⠈⣀⡀⢕⠅⢐⠈⠅⠉⠁⢐ ⠉⠉⠉⠉⠉⠉⠁⢐ ⠅⠅⠅⠅⢕⢐⠅⠅⠅⢕⠉  ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠁⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈ │
+ │ 0   ⠤⠤⠤⠴⠒⠊⠉⢕⠈⠉⠑⠒⠢⠤⠤⠤⠤⠤⠤⠤⠤⠒⠒⠒⠒⠊⠉⠑⠒⠒⠲⠤⠤⠤⠴⠒⠒⠒  ⠤⠤⠤⠤⢄⣀⣀⣀⣀⣀⣀⣀⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤ │
+ │ −60s                                   now  ⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒ │
  │ NETWORK STREAM                        DISK I/O STREAM                      │
  │  RX 1.5 MiB/s                          READ 30.8 MiB/s                     │
  │ RX  ⠁ ⠁⢀⠴⠒⠒⢤⡀ ⠉ ⠁ ⠁ ⠁ ⠁ ⠁⢀⠴⠒⠒⡄⠉ ⠁ ⠁⠈  R   ⠁ ⠁ ⠁⠈⡔⢄⠁ ⠉ ⠁ ⠁ ⠁ ⢀⣤⡀⠁⠁ ⠁ ⠉ ⠁ ⠁⣀ │
@@ -23,4 +23,4 @@
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: e61e9d8f038b96ca
+Styled buffer FNV: 8d2555fb8f204e84

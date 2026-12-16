@@ -1,11 +1,15 @@
 //! Bounded background acquisition and normalized feed snapshots.
 
 mod flights;
+mod radar;
 mod satellites;
+mod seismology;
 mod solar;
 mod stocks;
 mod threats;
 mod weather;
+
+pub(crate) use flights::lookup_flight;
 
 use crate::config::{Config, Widget};
 use crate::credentials::Credentials;
@@ -574,6 +578,8 @@ fn bindings_for(widget: &Widget) -> Vec<Binding> {
         Kind::Satellites => &["satellites"],
         Kind::Flights => &["flights"],
         Kind::Threats | Kind::GlobalThreats => &["threats"],
+        Kind::Seismology => &["seismology"],
+        Kind::WeatherRadar => &["radar"],
         Kind::Solar => &["solar"],
         Kind::Probe => &["probe"],
         _ => &[],
@@ -686,7 +692,9 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
             job.config.cities.first().map(|city| (city.lat, city.lon)),
         ),
         "weather" => weather::fetch(agent, &job.config),
+        "radar" => radar::fetch(agent),
         "threats" => threats::fetch(agent),
+        "seismology" => seismology::fetch(agent),
         "solar" => solar::fetch(agent),
         "probe" => {
             let spec = job.probe.clone().unwrap_or_default();
@@ -716,7 +724,9 @@ fn interval(
                 .max(if authenticated { 120 } else { 900 })
         }
         "weather" => config.refresh.weather.max(900),
+        "radar" => config.refresh.radar.max(600),
         "threats" => config.refresh.threats.max(900),
+        "seismology" => config.refresh.seismology.max(300),
         "probe" => probe.map_or(60, crate::probe::ProbeSpec::effective_refresh),
         _ => config.refresh.solar.max(300),
     }

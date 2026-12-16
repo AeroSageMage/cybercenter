@@ -2,6 +2,7 @@
 //! Tier 1 (Ghostty/Kitty/WezTerm): native HiDPI RGBA32 pixel framebuffer via Kitty Graphics Protocol (`z=-1`).
 //! Tier 2 (non-Kitty/tmux/SSH/ASCII): razor-sharp 2x4 binary Braille + lossless `▀` half-blocks.
 pub mod braille;
+pub mod cache;
 pub mod encode;
 pub mod fb;
 pub mod geo;
@@ -10,6 +11,7 @@ pub mod kitty;
 pub mod mesh3d;
 mod mesh3d_extra;
 pub mod pip;
+pub mod pool;
 pub mod vector;
 
 use crate::{palette::Palette, theme};

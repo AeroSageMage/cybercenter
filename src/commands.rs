@@ -6,8 +6,34 @@ use crossterm::event::KeyCode;
 pub(crate) enum Target {
     Key(KeyCode),
     Channel(usize),
-    OpenOpsec,
     ToggleAscii,
+    CycleTopBarStyle,
+    OpenTopBarSettings,
+}
+
+pub(crate) const MENU_SIZE: (u16, u16) = (124, 42);
+
+pub(crate) fn menu(
+    frame: &mut ratatui::Frame,
+    config: bool,
+    status: &str,
+) -> ratatui::layout::Rect {
+    use crate::theme;
+    let area = frame.area();
+    let inner = theme::dialog(
+        frame,
+        area,
+        MENU_SIZE,
+        "[1] COMMANDS | [2] CONFIGURATIONS",
+        status,
+    );
+    let outer = theme::dialog_rect(area, MENU_SIZE);
+    let (offset, width) = if config { (17, 18) } else { (2, 12) };
+    if outer.width >= 38 && outer.height > 0 {
+        let tab = ratatui::layout::Rect::new(outer.x + offset, outer.y, width, 1);
+        frame.buffer_mut().set_style(tab, theme::selected());
+    }
+    inner
 }
 
 pub(crate) struct Command {
@@ -25,19 +51,18 @@ pub(crate) fn matches(text: &str, query: &str) -> bool {
 
 pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
     use KeyCode::{Char, Enter, PageDown, PageUp};
-    use Target::{Key, OpenOpsec, ToggleAscii};
+    use Target::{CycleTopBarStyle, Key, OpenTopBarSettings, ToggleAscii};
     let motion = if state.paused {
         "Resume animation"
     } else {
         "Pause animation"
     };
     let commands = [
+        ("Configurations", "G", Key(Char('g'))),
         ("Toggle fullscreen", "Enter", Key(Enter)),
-        ("Open OPSEC Mainframe", "", OpenOpsec),
         ("Inspect channel source", "A", Key(Char('a'))),
         ("Replace widget", "R", Key(Char('r'))),
         ("Channel settings", "S", Key(Char('s'))),
-        ("Settings home", "G", Key(Char('g'))),
         (motion, "Space", Key(Char(' '))),
         ("Next dashboard", "]", Key(Char(']'))),
         ("Previous dashboard", "[", Key(Char('['))),
@@ -46,6 +71,9 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
         ("Previous channel page", "PgUp", Key(PageUp)),
         ("Toggle ASCII display", "", ToggleAscii),
         ("Toggle reduced colors", "C", Key(Char('c'))),
+        ("Toggle usage HUD layout", "U", Key(Char('u'))),
+        ("Cycle top bar style", "", CycleTopBarStyle),
+        ("Configure top bar", "", OpenTopBarSettings),
         ("Cycle phosphor theme", "E", Key(Char('e'))),
         ("Cycle desk layout", "W", Key(Char('w'))),
         ("Toggle CRT scanlines", "X", Key(Char('x'))),
@@ -60,14 +88,12 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
             target,
         })
         .collect();
-    let active_kind = if state.opsec_active() {
-        Kind::Opsec
-    } else {
-        state.widget().kind
-    };
-    add_widget_commands(active_kind, &mut list);
-    list.extend(state.widgets().iter().enumerate().map(|(i, w)| Command {
-        label: format!("Channel {:02}  {}", i + 1, w.label()),
+    let enabled = state.enabled_widget_indices();
+    if enabled.contains(&state.selected) {
+        add_widget_commands(state.widget().kind, &mut list);
+    }
+    list.extend(enabled.into_iter().enumerate().map(|(number, i)| Command {
+        label: format!("Channel {:02}  {}", number + 1, state.widgets()[i].label()),
         hint: "Jump",
         target: Target::Channel(i),
     }));
@@ -145,6 +171,21 @@ fn add_widget_commands(kind: Kind, list: &mut Vec<Command>) {
             add("Previous audio visualizer", "←", KeyCode::Left);
             add("Next audio visualizer", "→", KeyCode::Right);
         }
+        Kind::Seismology | Kind::WeatherRadar => {
+            if kind == Kind::Seismology {
+                add("Previous seismic category", "←", KeyCode::Left);
+                add("Next seismic category", "D / V / →", Char('d'));
+                add("Next seismic event", "F", Char('f'));
+            } else {
+                add("Previous hurricane", "←", KeyCode::Left);
+                add("Next hurricane", "→ / F", Char('f'));
+                add("Cycle 2D map projection", "D", Char('d'));
+                add("Toggle 2D radar / 3D globe", "V", Char('v'));
+            }
+            add("Lock or resume tour", "T", Char('t'));
+            add("Zoom in", "+", Char('+'));
+            add("Zoom out", "-", Char('-'));
+        }
         Kind::Stocks => {
             add("Previous symbol", "←", KeyCode::Left);
             add("Next symbol", "→", KeyCode::Right);
@@ -160,6 +201,7 @@ fn add_widget_commands(kind: Kind, list: &mut Vec<Command>) {
                 add("Switch map or list", "V", Char('v'));
             }
             if kind == Kind::Flights {
+                add("Search flights", "F /", Char('f'));
                 add("Cycle map projection", "D", Char('d'));
             }
         }
@@ -177,7 +219,7 @@ mod tests {
         ViewState {
             tick: 0,
             seed: 1,
-            selected: 4,
+            selected: 5,
             secondary: 5,
             paused: false,
             ascii: false,
@@ -197,6 +239,7 @@ mod tests {
             matrix_modes: Default::default(),
             matrix_salts: Default::default(),
             air_projections: Default::default(),
+            flight_search: Default::default(),
             opsec_ctrls: Default::default(),
             global_threat_ctrls: Default::default(),
             seismic_ctrls: Default::default(),
@@ -205,6 +248,7 @@ mod tests {
             tracking: Default::default(),
             audio: Default::default(),
             signals: Default::default(),
+            ai_usage: Default::default(),
             notice: String::new(),
         }
     }
@@ -232,10 +276,10 @@ mod tests {
             find(&list, "Keyboard shortcuts").target,
             Target::Key(KeyCode::Char('z'))
         );
-        assert_eq!(
-            find(&list, "Open OPSEC Mainframe").target,
-            Target::OpenOpsec
-        );
+        assert_eq!(list[0].label, "Configurations");
+        let opsec = items(&state(), "opsec");
+        assert_eq!(opsec.len(), 1);
+        assert!(matches!(opsec[0].target, Target::Channel(_)));
         assert_eq!(
             find(&list, "Toggle ASCII display").target,
             Target::ToggleAscii
@@ -255,5 +299,27 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].hint, "D");
         assert_eq!(list[0].target, Target::Key(KeyCode::Char('d')));
+    }
+
+    #[test]
+    fn top_bar_commands_are_indexed_without_binding_o() {
+        let list = items(&state(), "");
+        assert_eq!(
+            find(&list, "Toggle usage HUD layout").target,
+            Target::Key(KeyCode::Char('u'))
+        );
+        assert_eq!(
+            find(&list, "Cycle top bar style").target,
+            Target::CycleTopBarStyle
+        );
+        assert_eq!(
+            find(&list, "Configure top bar").target,
+            Target::OpenTopBarSettings
+        );
+        assert!(
+            list.iter()
+                .all(|command| command.target != Target::Key(KeyCode::Char('o')))
+        );
+        assert_eq!(items(&state(), "configure top").len(), 1);
     }
 }

@@ -14,12 +14,12 @@ use ratatui::{
 
 mod desk;
 mod dialogs;
+pub(crate) mod top_bar;
 type Sources = BTreeMap<String, Snapshot>;
 
 pub enum Screen {
     Dashboard,
     Fullscreen,
-    Opsec,
     Picker { query: String, cursor: usize },
     Commands { query: String, cursor: usize },
     Settings(Box<crate::settings::Settings>),
@@ -27,7 +27,62 @@ pub enum Screen {
     Help,
 }
 
+#[derive(Default)]
+pub struct FlightSearch {
+    pub active: bool,
+    pub query: String,
+    pub cursor: usize,
+    pub remote_results: Vec<Point>,
+    pub status: String,
+}
+
+impl FlightSearch {
+    fn matches<'a>(&'a self, points: &'a [Point]) -> Vec<&'a Point> {
+        let query = self.query.to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        // Reuse one buffer across the live feed, which can contain thousands of tracks.
+        let mut fields = String::new();
+        points
+            .iter()
+            .chain(self.remote_results.iter())
+            .filter(|point| {
+                fields.clear();
+                fields.push_str(&point.label);
+                if let Some(a) = &point.aircraft {
+                    for field in [
+                        &a.icao,
+                        &a.registration,
+                        &a.aircraft_type,
+                        &a.description,
+                        &a.operator,
+                        &a.country,
+                        &a.squawk,
+                    ] {
+                        fields.push(' ');
+                        fields.push_str(field);
+                    }
+                }
+                if fields.is_ascii() {
+                    fields.make_ascii_lowercase();
+                } else {
+                    fields = fields.to_lowercase();
+                }
+                words.iter().all(|word| fields.contains(word))
+            })
+            .collect()
+    }
+
+    pub(crate) fn append(&mut self, text: &str) {
+        let remaining = 80usize.saturating_sub(self.query.chars().count());
+        self.query
+            .extend(text.chars().filter(|c| !c.is_control()).take(remaining));
+        self.cursor = 0;
+        self.status.clear();
+    }
+}
+
 pub struct ViewState {
+    pub flight_search: FlightSearch,
     pub tick: u64,
     pub seed: u64,
     pub selected: usize,
@@ -59,11 +114,72 @@ pub struct ViewState {
     pub tracking: BTreeMap<String, crate::tracking::Tracking>,
     pub audio: crate::audio::AudioFrame,
     pub signals: crate::signals::SignalBus,
+    pub ai_usage: crate::ai_usage::AiUsageState,
 }
+pub(crate) enum FlightAction {
+    None,
+    Locked(Point),
+    Lookup(String),
+}
+
 impl ViewState {
     pub fn widgets(&self) -> &[crate::config::Widget] {
         &self.config.dashboards[self.dashboard].widgets
     }
+    pub fn enabled_widget_indices(&self) -> Vec<usize> {
+        self.widgets()
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !self.config.is_channel_disabled(w.kind))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub(crate) fn channel_number(&self, index: usize) -> usize {
+        self.widgets()
+            .iter()
+            .take(index)
+            .filter(|w| !self.config.is_channel_disabled(w.kind))
+            .count()
+            + 1
+    }
+
+    pub(crate) fn normalize_selection(&mut self) {
+        let enabled = self.enabled_widget_indices();
+        if !enabled.contains(&self.selected) {
+            self.selected = enabled
+                .iter()
+                .copied()
+                .find(|&i| i > self.selected)
+                .or_else(|| enabled.first().copied())
+                .unwrap_or(0);
+        }
+        if !enabled.contains(&self.secondary) {
+            self.secondary = self.selected;
+        }
+    }
+
+    fn layout_plan(
+        &self,
+        area: Rect,
+        capacity: usize,
+        enabled: &[usize],
+    ) -> crate::layout::LayoutPlan {
+        let position = |index| enabled.iter().position(|&i| i == index).unwrap_or(0);
+        let mut plan = crate::layout::solve(
+            self.layout(),
+            area,
+            position(self.selected),
+            position(self.secondary),
+            enabled.len(),
+            capacity,
+        );
+        for pane in plan.panes.iter_mut().flatten() {
+            pane.index = enabled[pane.index];
+        }
+        plan
+    }
+
     pub fn widget(&self) -> &crate::config::Widget {
         &self.widgets()[self.selected]
     }
@@ -82,41 +198,25 @@ impl ViewState {
     }
     fn visible(&self, wanted: impl Fn(&Widget) -> bool) -> bool {
         match self.screen {
-            Screen::Fullscreen => wanted(self.widget()),
+            Screen::Fullscreen => {
+                !self.config.is_channel_disabled(self.widget().kind) && wanted(self.widget())
+            }
             Screen::Dashboard => self.visible_in_layout(wanted),
             _ => false,
         }
     }
     fn visible_in_layout(&self, wanted: impl Fn(&Widget) -> bool) -> bool {
-        use crate::layout::DeskLayout;
-        let widgets = self.widgets();
-        if wanted(self.widget()) {
-            return true;
-        }
-        match self.layout() {
-            DeskLayout::ControlDesk => {
-                self.capacity >= 12
-                    && desk::supporting(self.selected, widgets.len()).any(|i| wanted(&widgets[i]))
-            }
-            DeskLayout::DualScope if widgets.len() > 1 => {
-                let mut other = self.secondary % widgets.len();
-                if other == self.selected {
-                    other = (self.selected + 1) % widgets.len();
-                }
-                wanted(&widgets[other])
-            }
-            DeskLayout::CommandGrid => {
-                let cells = if self.capacity >= 12 {
-                    6
-                } else if self.capacity >= 6 {
-                    4
-                } else {
-                    1
-                };
-                (1..cells).any(|off| wanted(&widgets[(self.selected + off) % widgets.len()]))
-            }
-            DeskLayout::DualScope | DeskLayout::Cinema => false,
-        }
+        let enabled = self.enabled_widget_indices();
+        let (width, height) = match self.capacity {
+            0..=1 => (40, 12),
+            2..=11 => (80, 20),
+            _ => (160, 42),
+        };
+        self.layout_plan(Rect::new(0, 0, width, height), self.capacity, &enabled)
+            .panes
+            .iter()
+            .flatten()
+            .any(|slot| wanted(&self.widgets()[slot.index]))
     }
     #[cfg(test)]
     pub(crate) fn scope_visible(&self) -> bool {
@@ -147,26 +247,91 @@ impl ViewState {
         )
     }
 
-    pub(crate) fn opsec_key(&self) -> String {
-        if matches!(self.screen, Screen::Opsec) {
-            "__opsec__".into()
-        } else {
-            self.widget().id.clone()
+    pub(crate) fn flight_key(
+        &mut self,
+        raw: &Sources,
+        key: crossterm::event::KeyCode,
+    ) -> FlightAction {
+        use crossterm::event::KeyCode;
+        match key {
+            KeyCode::Esc => self.flight_search = FlightSearch::default(),
+            KeyCode::Backspace => {
+                self.flight_search.query.pop();
+                self.flight_search.cursor = 0;
+                self.flight_search.status.clear();
+            }
+            KeyCode::Char(c) => self.flight_search.append(&c.to_string()),
+            KeyCode::Up | KeyCode::Down | KeyCode::Enter => return self.choose_flight(raw, key),
+            _ => {}
         }
+        FlightAction::None
     }
 
-    pub(crate) fn opsec_active(&self) -> bool {
-        matches!(self.screen, Screen::Opsec) || self.widget().kind == Kind::Opsec
+    fn choose_flight(&mut self, raw: &Sources, key: crossterm::event::KeyCode) -> FlightAction {
+        use crossterm::event::KeyCode;
+        let data = instance_snapshots(self, self.selected, raw);
+        let points = data
+            .get("flights")
+            .map_or(&[][..], |snapshot| snapshot.points.as_slice());
+        let (next_cursor, selected) = self.pick_flight_match(points, key);
+        self.flight_search.cursor = next_cursor;
+        if key != KeyCode::Enter {
+            self.flight_search.status.clear();
+            return FlightAction::None;
+        }
+        if let Some(point) = selected {
+            return self.lock_flight_point(point);
+        }
+        let query = self.flight_search.query.trim().to_string();
+        if self.mode != Mode::Demo && query.len() >= 2 {
+            self.flight_search.status = format!("SEARCHING GLOBAL ADS-B: {query}...");
+            return FlightAction::Lookup(query);
+        }
+        self.flight_search.status = "NO MATCHING FLIGHT".into();
+        FlightAction::None
+    }
+
+    fn pick_flight_match(
+        &self,
+        points: &[Point],
+        key: crossterm::event::KeyCode,
+    ) -> (usize, Option<Point>) {
+        use crossterm::event::KeyCode;
+        let matches = self.flight_search.matches(points);
+        let last = matches.len().saturating_sub(1);
+        let cursor = self.flight_search.cursor.min(last);
+        let next = match key {
+            KeyCode::Up => cursor.saturating_sub(1),
+            KeyCode::Down => (cursor + 1).min(last),
+            _ => cursor,
+        };
+        let selected = (key == KeyCode::Enter)
+            .then(|| matches.get(cursor).map(|point| (**point).clone()))
+            .flatten();
+        (next, selected)
+    }
+
+    fn lock_flight_point(&mut self, point: Point) -> FlightAction {
+        use crossterm::event::KeyCode;
+        let result = Snapshot {
+            points: vec![point.clone()],
+            ..Snapshot::default()
+        };
+        let id = self.widget().id.clone();
+        let lock = self.tracking.entry(id).or_default();
+        lock.table = false;
+        lock.radar = false;
+        lock.action(Kind::Flights, &result, 0, KeyCode::Right);
+        self.flight_search = FlightSearch::default();
+        FlightAction::Locked(point)
     }
 
     pub(crate) fn track(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
         use crossterm::event::KeyCode;
-        if matches!(self.screen, Screen::Opsec) {
-            self.track_opsec(key);
-            return;
-        }
         let kind = self.widget().kind;
         match kind {
+            Kind::Seismology => self.track_seismic(raw, key),
+            Kind::WeatherRadar => self.track_radar(raw, key),
             Kind::System => self.track_system(key),
             Kind::Scope if matches!(key, KeyCode::Left | KeyCode::Right) => {
                 let id = self.widget().id.clone();
@@ -177,12 +342,161 @@ impl ViewState {
             Kind::Starfield => self.track_starfield(key),
             Kind::Matrix => self.track_matrix(key),
             Kind::Opsec => self.track_opsec(key),
-            Kind::GlobalThreats => self.track_global_threats(key),
+            Kind::GlobalThreats => self.track_global_threats(raw, key),
             Kind::Wireframe => self.track_camera(key),
             Kind::Satellites | Kind::Flights | Kind::Weather | Kind::Stocks => {
                 self.track_feed(raw, key);
             }
             _ => {}
+        }
+    }
+
+    fn track_seismic(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
+        use crossterm::event::KeyCode::*;
+        let data = instance_snapshots(self, self.selected, raw);
+        let tick = widget_tick(self, self.widget());
+        let id = self.widget().id.clone();
+        let report = data.get("seismology").and_then(|s| s.seismic.as_deref());
+        let ctrl = self.seismic_ctrls.entry(id).or_default();
+        let events = crate::seismology::filtered_events(report, ctrl.view);
+        let count = events.len().max(1);
+        let current = ctrl.resolved_index(&events, tick);
+        match key {
+            Left | Right | Char('d' | 'D' | 'v' | 'V') => {
+                ctrl.view = if key == Left {
+                    ctrl.view.prev()
+                } else {
+                    ctrl.view.next()
+                };
+                ctrl.cursor = 0;
+                ctrl.pinned_id = None;
+            }
+            Char('f' | 'F') => {
+                let next = (current + 1) % count;
+                ctrl.pin_event(&events, next);
+            }
+            Char('t' | 'T') => {
+                if ctrl.locked {
+                    ctrl.locked = false;
+                    ctrl.pinned_id = None;
+                } else {
+                    ctrl.pin_event(&events, current);
+                    ctrl.locked = true;
+                }
+            }
+            _ => adjust_zoom(&mut ctrl.zoom_step, key),
+        }
+    }
+
+    fn track_radar(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
+        use crossterm::event::KeyCode::*;
+        let data = instance_snapshots(self, self.selected, raw);
+        let cyclones = storms(&data);
+        let count = cyclones.len().max(1);
+        let tick = widget_tick(self, self.widget());
+        let id = self.widget().id.clone();
+        let ctrl = self.radar_ctrls.entry(id).or_default();
+        let current = ctrl.resolved_index(cyclones, tick);
+        match key {
+            Left | Right | Char('f' | 'F') => {
+                let step = if key == Left { count - 1 } else { 1 };
+                let next = (current + step) % count;
+                ctrl.pin_cyclone(cyclones, next);
+                ctrl.locked = true;
+            }
+            Char('d' | 'D') => {
+                ctrl.view = crate::radar_view::RadarView::Cyclone;
+                ctrl.projection = ctrl.projection.step(true);
+            }
+            Char('v' | 'V') => ctrl.view = ctrl.view.next(),
+            Char('t' | 'T') => {
+                if ctrl.locked {
+                    ctrl.locked = false;
+                    ctrl.pinned_id = None;
+                } else {
+                    ctrl.pin_cyclone(cyclones, current);
+                    ctrl.locked = true;
+                }
+            }
+            _ => adjust_zoom(&mut ctrl.zoom_step, key),
+        }
+    }
+
+    pub(crate) fn select_track_item(&mut self, raw: &Sources, idx: usize) {
+        let w = self.widget();
+        let (id, kind) = (w.id.clone(), w.kind);
+        let data = instance_snapshots(self, self.selected, raw);
+        match kind {
+            Kind::WeatherRadar => {
+                let cyclones = storms(&data);
+                self.radar_ctrls
+                    .entry(id)
+                    .or_default()
+                    .pin_cyclone(cyclones, idx);
+            }
+            Kind::Seismology => {
+                let report = data.get("seismology").and_then(|s| s.seismic.as_deref());
+                let ctrl = self.seismic_ctrls.entry(id).or_default();
+                let events = crate::seismology::filtered_events(report, ctrl.view);
+                ctrl.pin_event(&events, idx);
+            }
+            Kind::Flights | Kind::Satellites | Kind::Weather | Kind::Stocks => {
+                if let Some(s) = kind.source_key().and_then(|k| data.get(k)) {
+                    self.tracking.entry(id).or_default().pin_index(kind, s, idx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn pick_map_item(
+        &mut self,
+        raw: &Sources,
+        inner: Rect,
+        col: u16,
+        row_y: u16,
+    ) -> bool {
+        let widget = self.widget().clone();
+        let data = instance_snapshots(self, self.selected, raw);
+        let picked = find_map_pick(self, &widget, &data, inner, col, row_y);
+        self.apply_map_pick(&widget, &data, picked)
+    }
+
+    fn apply_map_pick(&mut self, widget: &Widget, data: &Sources, picked: MapPick) -> bool {
+        match picked {
+            MapPick::None => false,
+            MapPick::Radar(idx) => {
+                let cyclones = storms(data);
+                self.radar_ctrls
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .pin_cyclone(cyclones, idx);
+                true
+            }
+            MapPick::Tracked(idx) => {
+                let Some(s) = widget.kind.source_key().and_then(|k| data.get(k)) else {
+                    return false;
+                };
+                self.tracking
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .pin_index(widget.kind, s, idx);
+                true
+            }
+            MapPick::Seismic(idx) => {
+                let report = data.get("seismology").and_then(|s| s.seismic.as_deref());
+                let ctrl = self.seismic_ctrls.entry(widget.id.clone()).or_default();
+                let events = crate::seismology::filtered_events(report, ctrl.view);
+                ctrl.pin_event(&events, idx);
+                true
+            }
+            MapPick::Country(cc, idx) => {
+                self.global_threat_ctrls
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .pin_country(&cc, idx);
+                true
+            }
         }
     }
 
@@ -277,7 +591,7 @@ impl ViewState {
 
     fn track_opsec(&mut self, key: crossterm::event::KeyCode) {
         use crossterm::event::KeyCode;
-        let id = self.opsec_key();
+        let id = self.widget().id.clone();
         let ctrl = self.opsec_ctrls.entry(id).or_default();
         match key {
             KeyCode::Left => ctrl.step_mode(false),
@@ -289,9 +603,15 @@ impl ViewState {
             _ => {}
         }
     }
-    fn track_global_threats(&mut self, key: crossterm::event::KeyCode) {
+    fn track_global_threats(&mut self, raw: &Sources, key: crossterm::event::KeyCode) {
         use crate::global_threats::GlobalThreatView;
         use crossterm::event::KeyCode;
+        let tick = widget_tick(self, self.widget());
+        let data = instance_snapshots(self, self.selected, raw);
+        let ind = data
+            .get("threats")
+            .and_then(|s| s.threats.as_ref())
+            .and_then(|r| r.indicators.as_ref());
         let id = self.widget().id.clone();
         let ctrl = self.global_threat_ctrls.entry(id).or_default();
         match key {
@@ -310,23 +630,112 @@ impl ViewState {
                 }
             }
             KeyCode::Char('v' | 'V') => ctrl.step_view(true),
-            KeyCode::Char('t' | 'T') => ctrl.toggle_lock(),
+            KeyCode::Char('t' | 'T') => {
+                if !ctrl.locked
+                    && let Some(ind) = ind
+                {
+                    let (cc, idx) = crate::global_threats::current_country_code(ind, *ctrl, tick);
+                    ctrl.pin_country(cc, idx);
+                } else {
+                    ctrl.toggle_lock();
+                }
+            }
             KeyCode::Char('f' | 'F') => ctrl.reroll_inspect(),
             _ => {}
         }
     }
     pub fn page_start(&self) -> usize {
-        self.selected / self.capacity * self.capacity
+        (self.channel_number(self.selected) - 1) / self.capacity * self.capacity
     }
 }
+fn adjust_zoom(step: &mut i8, key: crossterm::event::KeyCode) {
+    use crossterm::event::KeyCode::Char;
+    let delta = match key {
+        Char('+' | '=') => 1,
+        Char('-') => -1,
+        _ => 0,
+    };
+    *step = (*step + delta).clamp(-1, 3);
+}
+
+fn storms(data: &Sources) -> &[crate::model::Cyclone] {
+    data.get("radar")
+        .and_then(|s| s.radar.as_ref())
+        .map_or(&[], |r| &r.cyclones)
+}
+
+enum MapPick {
+    None,
+    Radar(usize),
+    Tracked(usize),
+    Seismic(usize),
+    Country(String, usize),
+}
+
+fn find_map_pick(
+    state: &ViewState,
+    widget: &Widget,
+    data: &Sources,
+    inner: Rect,
+    col: u16,
+    row_y: u16,
+) -> MapPick {
+    let sc = scene(state, widget, data);
+    match widget.kind {
+        Kind::WeatherRadar => {
+            let report = data.get("radar").and_then(|s| s.radar.as_deref());
+            crate::radar_view::pick_storm_at(col, row_y, inner, report, sc.radar_ctrl, &sc)
+                .map_or(MapPick::None, MapPick::Radar)
+        }
+        Kind::Flights | Kind::Satellites => {
+            let Some(s) = widget.kind.source_key().and_then(|k| data.get(k)) else {
+                return MapPick::None;
+            };
+            let off = u16::from(s.error.is_some() && inner.height > 1);
+            let area = Rect::new(
+                inner.x,
+                inner.y + off,
+                inner.width,
+                inner.height.saturating_sub(off),
+            );
+            crate::maps::pick_point_at(col, row_y, area, widget.kind, &sc, s)
+                .map_or(MapPick::None, MapPick::Tracked)
+        }
+        Kind::Seismology => {
+            let report = data.get("seismology").and_then(|s| s.seismic.as_deref());
+            crate::seismology::pick_event_at(col, row_y, inner, report, &sc)
+                .map_or(MapPick::None, MapPick::Seismic)
+        }
+        Kind::GlobalThreats => {
+            let Some(ind) = data
+                .get("threats")
+                .and_then(|s| s.threats.as_ref())
+                .and_then(|r| r.indicators.as_ref())
+            else {
+                return MapPick::None;
+            };
+            crate::global_threats::pick_country_at(
+                col,
+                row_y,
+                inner,
+                ind,
+                sc.global_threat_ctrl,
+                sc.tick,
+            )
+            .map_or(MapPick::None, |(cc, idx)| MapPick::Country(cc, idx))
+        }
+        _ => MapPick::None,
+    }
+}
+
 pub fn panel_count(state: &ViewState) -> usize {
-    state.widgets().len()
+    state.enabled_widget_indices().len()
 }
 pub fn capacity(width: u16, height: u16) -> usize {
     if width < 64 || height < 18 {
         1
     } else if width >= 132 && height >= 34 {
-        14
+        16
     } else {
         6
     }
@@ -362,18 +771,23 @@ pub fn draw_with_fx(
         state.reduced_color,
         state.config.crt_scanlines,
     );
-    if matches!(
-        state.screen,
-        Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector | Screen::Help
-    ) {
+    if state.flight_search.active
+        || matches!(
+            state.screen,
+            Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector | Screen::Help
+        )
+    {
         crate::holo::kitty::suppress_frame();
     }
     theme::with_palette(pal, || {
         theme::fill(frame.buffer_mut(), area, theme::BASE);
         match &state.screen {
             Screen::Settings(settings) => {
-                settings.draw(frame);
-                crate::palette::remap_buffer(frame.buffer_mut(), area, pal);
+                desk::draw_into(frame, state, snapshots, hits);
+                remap_skip(frame.buffer_mut(), area, pal);
+                settings.draw_with_state(frame, state.mode, &state.ai_usage);
+                let rect = theme::dialog_rect(area, crate::commands::MENU_SIZE);
+                crate::palette::remap_buffer(frame.buffer_mut(), rect, settings.preview_palette());
             }
             Screen::Picker { query, cursor } => {
                 dialogs::picker(frame, state, snapshots, query, *cursor);
@@ -479,6 +893,8 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
             snap.points = local_points(seed ^ 128, tick, 8, "NET");
         }
         "solar" => crate::demo::solar(&mut snap, seed, tick),
+        "seismology" => crate::demo::seismology(&mut snap, seed, tick),
+        "radar" => crate::demo::radar(&mut snap, seed, tick),
         "moon" => {
             snap.lines = vec![
                 "PHASE       WAXING GIBBOUS".into(),
@@ -625,6 +1041,8 @@ fn widget_snapshots(state: &ViewState, widget: &Widget, snapshots: &Sources) -> 
         "flights",
         "threats",
         "solar",
+        "seismology",
+        "radar",
         "system",
         "moon",
         "probe",
@@ -666,7 +1084,7 @@ fn uses_feed(kind: Kind, key: &str) -> bool {
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
         "moon" => 0,
-        "system" | "stocks" | "weather" | "solar" => tick / 30,
+        "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
     let sig = demo_cache_key(key, widget, seed, q_tick);
@@ -993,12 +1411,14 @@ fn asciiize(frame: &mut Frame, area: Rect) {
 fn ascii_symbol(symbol: &str) -> &'static str {
     match symbol.chars().next().unwrap_or(' ') {
         '─' | '━' | '═' | '▁' | '▂' | '▃' | '▄' | '▅' | '▆' | '▇' | '█' | '░' | '▒' | '▓' | '▀'
-        | '▔' => "-",
+        | '▔' | '▎' | '▍' | '▋' | '▊' | '▉' => "-",
         '│' | '┃' | '║' | '▌' | '▐' => "|",
         '◆' | '◇' | '◉' | '◌' | '✦' | '●' | '◈' | '·' | '▘' | '▝' | '▖' | '▗' | '▛' | '▜' | '▙'
         | '▟' => "*",
-        '↗' | '→' => ">",
+        '↗' | '→' | '»' | '◢' => ">",
         '↙' | '←' => "<",
+        '✓' => "v",
+        '▲' => "!",
         'Ⅱ' => "I",
         '°' | 'ö' => "o",
         'Ö' => "O",
@@ -1027,8 +1447,8 @@ mod tests {
         ViewState {
             tick: 30,
             seed: 1,
-            selected: 4,
-            secondary: 5,
+            selected: 5,
+            secondary: 6,
             paused: false,
             ascii: false,
             reduced_color: false,
@@ -1048,6 +1468,7 @@ mod tests {
             matrix_modes: Default::default(),
             matrix_salts: Default::default(),
             air_projections: Default::default(),
+            flight_search: Default::default(),
             opsec_ctrls: Default::default(),
             global_threat_ctrls: Default::default(),
             seismic_ctrls: Default::default(),
@@ -1056,6 +1477,7 @@ mod tests {
             tracking: Default::default(),
             audio: Default::default(),
             signals: Default::default(),
+            ai_usage: Default::default(),
         }
     }
 
@@ -1075,7 +1497,7 @@ mod tests {
     #[test]
     fn source_info_distinguishes_local_art() {
         assert!(source_lines(Kind::Matrix, &BTreeMap::new(), 0)[0].contains("LOCAL"));
-        assert_eq!(panel_count(&state()), 14);
+        assert_eq!(panel_count(&state()), 16);
         assert_eq!(utc_stamp(1_704_067_200), "2024-01-01 00:00:00 UTC");
         let display = BTreeMap::new();
         assert!(
@@ -1150,7 +1572,7 @@ mod tests {
         assert!(view.scope_visible());
         view.screen = Screen::Fullscreen;
         assert!(!view.scope_visible());
-        view.selected = 3;
+        view.selected = 4;
         assert!(view.scope_visible());
         view.screen = Screen::Picker {
             query: String::new(),
@@ -1158,23 +1580,24 @@ mod tests {
         };
         assert!(!view.scope_visible());
         view.screen = Screen::Dashboard;
-        view.selected = 4;
+        view.selected = 5;
         view.config.dashboards[0].layout = crate::layout::DeskLayout::Cinema;
         assert!(!view.scope_visible());
         view.config.dashboards[0].layout = crate::layout::DeskLayout::DualScope;
-        view.secondary = 4;
+        view.secondary = 5;
         assert!(!view.scope_visible());
-        view.secondary = 3;
+        view.secondary = 4;
         assert!(view.scope_visible());
     }
 
     #[test]
     fn replacement_keeps_position_and_number() {
         let mut view = state();
+        view.selected = 4;
         view.config.dashboards[0].widgets[4].kind = Kind::Weather;
         assert_eq!(view.widget().kind, Kind::Weather);
         assert!(text(&screen(160, 50, &view)).contains("5 WEATHER"));
-        assert_eq!(panel_count(&view), 14);
+        assert_eq!(panel_count(&view), 16);
     }
     #[test]
     fn duplicate_instances_resolve_only_their_own_snapshots() {
@@ -1264,7 +1687,7 @@ mod tests {
         let mut view = state();
         view.screen = Screen::Fullscreen;
         view.reduced_color = true;
-        for index in [5, 6] {
+        for index in [6, 7] {
             view.selected = index;
             view.ascii = false;
             let unicode = screen(80, 24, &view);
@@ -1288,7 +1711,7 @@ mod tests {
     fn telemetry_pages_keep_their_metrics_in_ascii_and_monochrome() {
         use crate::telemetry::Page;
         let mut view = state();
-        view.selected = 9;
+        view.selected = 11;
         view.screen = Screen::Fullscreen;
         view.ascii = true;
         view.reduced_color = true;
@@ -1313,7 +1736,7 @@ mod tests {
     #[test]
     fn numeric_system_snapshot_still_draws_without_typed_observations() {
         let mut view = state();
-        view.selected = 9;
+        view.selected = 11;
         view.screen = Screen::Fullscreen;
         view.mode = Mode::Live;
         let s = Snapshot {

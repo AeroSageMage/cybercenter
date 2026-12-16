@@ -3,9 +3,11 @@
 //! volumetric HDR Solar disc with arched magnetic coronal loops.
 //! Tier 2 (Unicode): lossless `▀` half-block spheres (zero fuzzy 2x2 blocks).
 use super::{
-    braille, color_rgb,
-    fb::{PixelFb, bayer4},
-    kitty, palette_hash, sig_hash,
+    braille,
+    cache::{self, BackdropKey},
+    color_rgb,
+    fb::{PixelFb, bayer4, blend_block_rows},
+    kitty, palette_hash, pool, sig_hash,
 };
 use crate::{
     orbit::{direction, dot},
@@ -179,27 +181,46 @@ fn shade_globe_sphere_gpu(
     rim: [u8; 3],
     sweep_rad: f32,
 ) {
-    let pal_h = palette_hash(theme::pal());
-    let bytes = fb.w * fb.h * 4;
-    thread_local! {
-        static SPHERE_CACHE: std::cell::RefCell<(usize, usize, u32, Vec<u8>)> =
-            const { std::cell::RefCell::new((0, 0, 0, Vec::new())) };
-    }
-    SPHERE_CACHE.with(|cell| {
-        let mut c = cell.borrow_mut();
-        if c.0 != fb.w || c.1 != fb.h || c.2 != pal_h || c.3.len() != bytes {
-            fb.fill_bg(color_rgb(theme::pal().panel));
-            bake_globe_sphere(fb, center, rad, ocean, rim);
-            c.0 = fb.w;
-            c.1 = fb.h;
-            c.2 = pal_h;
-            c.3.clear();
-            c.3.extend_from_slice(&fb.rgba[..bytes]);
-        } else {
-            fb.rgba[..bytes].copy_from_slice(&c.3);
-        }
+    let pal = theme::pal();
+    let key = BackdropKey {
+        tag: 201,
+        w: fb.w as u16,
+        h: fb.h as u16,
+        pal_hash: palette_hash(pal),
+        params: sig_hash(&[
+            u64::from(center.0.to_bits()),
+            u64::from(center.1.to_bits()),
+            u64::from(rad.to_bits()),
+        ]),
+    };
+    cache::get_or_render(fb, key, false, |fb| {
+        fb.fill_bg(color_rgb(pal.panel));
+        bake_globe_sphere(fb, center, rad, ocean, rim);
     });
     paint_globe_sweep_gpu(fb, center, rad, rim, sweep_rad);
+}
+
+fn write_block_rows(
+    stripe: &mut [u8],
+    stride: usize,
+    width: usize,
+    x0: usize,
+    y0: usize,
+    size: usize,
+    rgb: [u8; 3],
+) {
+    let rows = stripe.len() / stride;
+    let y1 = (y0 + size).min(rows);
+    let x1 = (x0 + size).min(width);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        let row = y * stride;
+        for px in stripe[row + x0 * 4..row + x1 * 4].as_chunks_mut::<4>().0 {
+            *px = [rgb[0], rgb[1], rgb[2], 255];
+        }
+    }
 }
 
 fn bake_globe_sphere(fb: &mut PixelFb, center: (f32, f32), rad: f32, ocean: [u8; 3], rim: [u8; 3]) {
@@ -209,36 +230,55 @@ fn bake_globe_sphere(fb: &mut PixelFb, center: (f32, f32), rad: f32, ocean: [u8;
     let y0 = ((cy - rad - 1.0).floor().max(0.0) as usize) & !1;
     let y1 = ((cy + rad + 1.0).ceil() as usize).min(fb.h);
     let inv_r = rad.recip();
-    for y in (y0..y1).step_by(2) {
-        let ny = (cy - (y as f32 + 1.0)) * inv_r;
-        let ny2 = ny * ny;
-        if ny2 >= 1.0 {
-            continue;
-        }
-        let by = y >> 1;
-        for x in (x0..x1).step_by(2) {
-            let nx = (x as f32 + 1.0 - cx) * inv_r;
-            let r2 = nx * nx + ny2;
-            if r2 >= 1.0 {
-                continue;
-            }
-            let nz = (1.0 - r2).sqrt();
-            let f = 1.0 - nz;
-            let fres = f * f * f.sqrt() * 0.56;
-            let lit = if fres > bayer4(x >> 1, by) * 0.48 {
-                fres
-            } else {
-                fres * 0.35
-            };
-            let k = 0.65 + 0.35 * nz;
-            let col = [
-                (f32::from(ocean[0]) * k + f32::from(rim[0]) * lit).min(255.0) as u8,
-                (f32::from(ocean[1]) * k + f32::from(rim[1]) * lit).min(255.0) as u8,
-                (f32::from(ocean[2]) * k + f32::from(rim[2]) * lit).min(255.0) as u8,
-            ];
-            fb.set_block(x, y, 2, col);
-        }
+    let stride = fb.w * 4;
+    let width = fb.w;
+    let slice_y1 = (y1 + 1).min(fb.h);
+    if y0 >= y1 {
+        return;
     }
+    pool::par_rows_mut(
+        &mut fb.rgba[y0 * stride..slice_y1 * stride],
+        stride,
+        2,
+        24,
+        |stripe_y0, stripe| {
+            let stripe_rows = stripe.len() / stride;
+            for local_y in (0..stripe_rows).step_by(2) {
+                let y = y0 + stripe_y0 + local_y;
+                if y >= y1 {
+                    break;
+                }
+                let ny = (cy - (y as f32 + 1.0)) * inv_r;
+                let ny2 = ny * ny;
+                if ny2 >= 1.0 {
+                    continue;
+                }
+                let by = y >> 1;
+                for x in (x0..x1).step_by(2) {
+                    let nx = (x as f32 + 1.0 - cx) * inv_r;
+                    let r2 = nx * nx + ny2;
+                    if r2 >= 1.0 {
+                        continue;
+                    }
+                    let nz = (1.0 - r2).sqrt();
+                    let f = 1.0 - nz;
+                    let fres = f * f * f.sqrt() * 0.56;
+                    let lit = if fres > bayer4(x >> 1, by) * 0.48 {
+                        fres
+                    } else {
+                        fres * 0.35
+                    };
+                    let k = 0.65 + 0.35 * nz;
+                    let col = [
+                        (f32::from(ocean[0]) * k + f32::from(rim[0]) * lit).min(255.0) as u8,
+                        (f32::from(ocean[1]) * k + f32::from(rim[1]) * lit).min(255.0) as u8,
+                        (f32::from(ocean[2]) * k + f32::from(rim[2]) * lit).min(255.0) as u8,
+                    ];
+                    write_block_rows(stripe, stride, width, x, local_y, 2, col);
+                }
+            }
+        },
+    );
 }
 
 #[inline(always)]
@@ -800,41 +840,48 @@ fn render_moon_gpu(fb: &mut PixelFb, phase: f64) {
     let y1 = ((cy + rad + 1.0).ceil() as usize).min(fb.h);
     let inv_r = rad.recip();
     let stride = fb.w * 4;
-    for y in (y0..y1).step_by(2) {
-        let ny = (y as f32 + 1.0 - cy) * inv_r;
-        let ny2 = ny * ny;
-        if ny2 >= 1.0 {
-            continue;
-        }
-        let iy = (((ny + 1.0) * (MOON_MAP as f32 * 0.5)) as usize).min(MOON_MAP - 1);
-        let row_off = iy * MOON_MAP;
-        let by = y >> 1;
-        let r0 = y * stride;
-        let has_r1 = y + 1 < fb.h;
-        let r1 = (y + 1) * stride;
-        for x in (x0..x1).step_by(2) {
-            let nx = (x as f32 + 1.0 - cx) * inv_r;
-            let r2 = nx * nx + ny2;
-            if r2 >= 1.0 {
-                continue;
-            }
-            let ix = (((nx + 1.0) * (MOON_MAP as f32 * 0.5)) as usize).min(MOON_MAP - 1);
-            let tex = map[row_off + ix];
-            let dither = (bayer4(x >> 1, by) - 0.5) * 0.045;
-            let lit = nx * sx_sun + tex.nz * sz_sun + dither;
-            let rgb =
-                shade_moon_texel_f32(tex, lit, sx_sun, sz_sun, bright_f, warm_f, earth_f, pow_lut);
-            let px = [rgb[0], rgb[1], rgb[2], 255];
-            let xe = (x + 2).min(fb.w);
-            for dst in fb.rgba[r0 + x * 4..r0 + xe * 4].as_chunks_mut::<4>().0 {
-                *dst = px;
-            }
-            if has_r1 {
-                for dst in fb.rgba[r1 + x * 4..r1 + xe * 4].as_chunks_mut::<4>().0 {
-                    *dst = px;
+    let width = fb.w;
+    let slice_y1 = (y1 + 1).min(fb.h);
+    if y0 < y1 {
+        pool::par_rows_mut(
+            &mut fb.rgba[y0 * stride..slice_y1 * stride],
+            stride,
+            2,
+            24,
+            |stripe_y0, stripe| {
+                let stripe_rows = stripe.len() / stride;
+                for local_y in (0..stripe_rows).step_by(2) {
+                    let y = y0 + stripe_y0 + local_y;
+                    if y >= y1 {
+                        break;
+                    }
+                    let ny = (y as f32 + 1.0 - cy) * inv_r;
+                    let ny2 = ny * ny;
+                    if ny2 >= 1.0 {
+                        continue;
+                    }
+                    let iy = (((ny + 1.0) * (MOON_MAP as f32 * 0.5)) as usize).min(MOON_MAP - 1);
+                    let row_off = iy * MOON_MAP;
+                    let by = y >> 1;
+                    for x in (x0..x1).step_by(2) {
+                        let nx = (x as f32 + 1.0 - cx) * inv_r;
+                        let r2 = nx * nx + ny2;
+                        if r2 >= 1.0 {
+                            continue;
+                        }
+                        let ix =
+                            (((nx + 1.0) * (MOON_MAP as f32 * 0.5)) as usize).min(MOON_MAP - 1);
+                        let tex = map[row_off + ix];
+                        let dither = (bayer4(x >> 1, by) - 0.5) * 0.045;
+                        let lit = nx * sx_sun + tex.nz * sz_sun + dither;
+                        let rgb = shade_moon_texel_f32(
+                            tex, lit, sx_sun, sz_sun, bright_f, warm_f, earth_f, pow_lut,
+                        );
+                        write_block_rows(stripe, stride, width, x, local_y, 2, rgb);
+                    }
                 }
-            }
-        }
+            },
+        );
     }
     fb.ring_aa(cx, cy, rad, color_rgb(pal.edge), 0.7, 1.8, 0.62, false);
     fb.draw_hud_ticks(color_rgb(pal.edge));
@@ -1038,6 +1085,8 @@ struct SolarLut {
     w: usize,
     h: usize,
     step: usize,
+    y0: usize,
+    y1: usize,
     surf: Vec<SolarSurfPx>,
     corona: Vec<SolarCoronaPx>,
 }
@@ -1059,6 +1108,8 @@ impl SolarLut {
         let x1 = ((cx + rad * 1.72).ceil() as usize).min(w);
         let y0 = (cy - rad * 1.72).floor().max(0.0) as usize;
         let y1 = ((cy + rad * 1.72).ceil() as usize).min(h);
+        self.y0 = y0;
+        self.y1 = y1;
         let inv_r = rad.recip();
         let half = step as f32 * 0.5;
         for (ri, y) in (y0..y1).step_by(step).enumerate() {
@@ -1100,6 +1151,127 @@ impl SolarLut {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint_corona_stripe(
+    corona: &[SolarCoronaPx],
+    stripe: &mut [u8],
+    stride: usize,
+    stripe_y0: usize,
+    step: usize,
+    ph: f32,
+    plasma: [u8; 3],
+    gold: [u8; 3],
+) {
+    for c in corona {
+        let ray1 = 0.5 + 0.5 * fast_sin(c.ang7 - ph * 0.55);
+        let ray2 = 0.5 + 0.5 * fast_cos(c.ang13 + ph * 0.82);
+        let stream = 0.62 + 0.38 * (0.65 * ray1 + 0.35 * ray2);
+        let energy = c.halo_e * stream;
+        if energy > c.bayer_thr {
+            let col = mix_rgb(plasma, gold, (c.halo_c + ray1 * 0.18).min(1.0));
+            let a = (energy.min(0.92) * 256.0) as u32;
+            let y = usize::from(c.y) - stripe_y0;
+            blend_block_rows(
+                &mut stripe[y * stride..],
+                stride,
+                usize::from(c.x),
+                step,
+                col,
+                a,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_solar_surf_stripe(
+    surf: &[SolarSurfPx],
+    stripe: &mut [u8],
+    stride: usize,
+    width: usize,
+    stripe_y0: usize,
+    step: usize,
+    ph: f32,
+    flares: &[f32; 4],
+    core: [u8; 3],
+    gold: [u8; 3],
+    plasma: [u8; 3],
+) {
+    for s in surf {
+        let rgb = shade_solar_surf_px(*s, ph, flares, core, gold, plasma);
+        let y = usize::from(s.y) - stripe_y0;
+        write_block_rows(stripe, stride, width, usize::from(s.x), y, step, rgb);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_solar_field(
+    fb: &mut PixelFb,
+    ph: f32,
+    flares: &[f32; 4],
+    core: [u8; 3],
+    gold: [u8; 3],
+    plasma: [u8; 3],
+) {
+    thread_local! {
+        static SOLAR_LUT: std::cell::RefCell<SolarLut> =
+            std::cell::RefCell::new(SolarLut::default());
+    }
+    SOLAR_LUT.with(|cell| {
+        let mut lut = cell.borrow_mut();
+        lut.ensure(fb.w, fb.h);
+        let step = lut.step;
+        let lut_y0 = lut.y0;
+        let lut_y1 = lut.y1;
+        let stride = fb.w * 4;
+        let width = fb.w;
+        let slice_y1 = (lut_y1 + step - 1).min(fb.h);
+        if lut_y0 >= lut_y1 || lut_y0 >= slice_y1 {
+            return;
+        }
+        let corona = lut.corona.as_slice();
+        let surf = lut.surf.as_slice();
+        pool::par_rows_mut(
+            &mut fb.rgba[lut_y0 * stride..slice_y1 * stride],
+            stride,
+            step,
+            24,
+            |local_y0, stripe| {
+                let stripe_y0 = lut_y0 + local_y0;
+                let stripe_rows = stripe.len() / stride;
+                let stripe_y1 = stripe_y0 + stripe_rows;
+                let c0 = corona.partition_point(|p| usize::from(p.y) < stripe_y0);
+                let c1 = corona.partition_point(|p| usize::from(p.y) < stripe_y1);
+                paint_corona_stripe(
+                    &corona[c0..c1],
+                    stripe,
+                    stride,
+                    stripe_y0,
+                    step,
+                    ph,
+                    plasma,
+                    gold,
+                );
+                let s0 = surf.partition_point(|p| usize::from(p.y) < stripe_y0);
+                let s1 = surf.partition_point(|p| usize::from(p.y) < stripe_y1);
+                paint_solar_surf_stripe(
+                    &surf[s0..s1],
+                    stripe,
+                    stride,
+                    width,
+                    stripe_y0,
+                    step,
+                    ph,
+                    flares,
+                    core,
+                    gold,
+                    plasma,
+                );
+            },
+        );
+    });
+}
+
 fn render_solar_gpu(fb: &mut PixelFb, phase: f64) {
     let (w, h) = (fb.w as f32, fb.h as f32);
     let (cx, cy) = (w * 0.5, h * 0.5);
@@ -1111,30 +1283,7 @@ fn render_solar_gpu(fb: &mut PixelFb, phase: f64) {
     let ph = phase as f32;
     let flares: [f32; 4] =
         std::array::from_fn(|i| 0.24 + 0.18 * fast_sin(ph * 1.65 + i as f32 * 1.7).max(0.0));
-    thread_local! {
-        static SOLAR_LUT: std::cell::RefCell<SolarLut> =
-            std::cell::RefCell::new(SolarLut::default());
-    }
-    SOLAR_LUT.with(|cell| {
-        let mut lut = cell.borrow_mut();
-        lut.ensure(fb.w, fb.h);
-        let step = lut.step;
-        for c in &lut.corona {
-            let ray1 = 0.5 + 0.5 * fast_sin(c.ang7 - ph * 0.55);
-            let ray2 = 0.5 + 0.5 * fast_cos(c.ang13 + ph * 0.82);
-            let stream = 0.62 + 0.38 * (0.65 * ray1 + 0.35 * ray2);
-            let energy = c.halo_e * stream;
-            if energy > c.bayer_thr {
-                let col = mix_rgb(plasma, gold, (c.halo_c + ray1 * 0.18).min(1.0));
-                let a = (energy.min(0.92) * 256.0) as u32;
-                fb.blend_block_u8(usize::from(c.x), usize::from(c.y), step, col, a);
-            }
-        }
-        for s in &lut.surf {
-            let rgb = shade_solar_surf_px(*s, ph, &flares, core, gold, plasma);
-            fb.set_block(usize::from(s.x), usize::from(s.y), step, rgb);
-        }
-    });
+    paint_solar_field(fb, ph, &flares, core, gold, plasma);
     let rim_pulse = 0.72 + 0.16 * fast_sin(ph * 1.8);
     fb.ring_aa(cx, cy, rad, gold, 0.85, 4.0, rim_pulse, true);
     draw_coronal_loops_gpu(fb, (cx, cy), rad, phase, core, plasma, gold);
@@ -1402,4 +1551,127 @@ fn render_solar_halfblock(
         ascii,
         reduced_color,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bake_globe_reference(
+        fb: &mut PixelFb,
+        center: (f32, f32),
+        rad: f32,
+        ocean: [u8; 3],
+        rim: [u8; 3],
+    ) {
+        let (cx, cy) = center;
+        let x0 = ((cx - rad - 1.0).floor().max(0.0) as usize) & !1;
+        let x1 = ((cx + rad + 1.0).ceil() as usize).min(fb.w);
+        let y0 = ((cy - rad - 1.0).floor().max(0.0) as usize) & !1;
+        let y1 = ((cy + rad + 1.0).ceil() as usize).min(fb.h);
+        let inv_r = rad.recip();
+        for y in (y0..y1).step_by(2) {
+            let ny = (cy - (y as f32 + 1.0)) * inv_r;
+            let ny2 = ny * ny;
+            if ny2 >= 1.0 {
+                continue;
+            }
+            let by = y >> 1;
+            for x in (x0..x1).step_by(2) {
+                let nx = (x as f32 + 1.0 - cx) * inv_r;
+                let r2 = nx * nx + ny2;
+                if r2 >= 1.0 {
+                    continue;
+                }
+                let nz = (1.0 - r2).sqrt();
+                let f = 1.0 - nz;
+                let fres = f * f * f.sqrt() * 0.56;
+                let lit = if fres > bayer4(x >> 1, by) * 0.48 {
+                    fres
+                } else {
+                    fres * 0.35
+                };
+                let k = 0.65 + 0.35 * nz;
+                let col = [
+                    (f32::from(ocean[0]) * k + f32::from(rim[0]) * lit).min(255.0) as u8,
+                    (f32::from(ocean[1]) * k + f32::from(rim[1]) * lit).min(255.0) as u8,
+                    (f32::from(ocean[2]) * k + f32::from(rim[2]) * lit).min(255.0) as u8,
+                ];
+                fb.set_block(x, y, 2, col);
+            }
+        }
+    }
+
+    #[test]
+    fn globe_sphere_parallel_matches_serial_reference_bit_exactly() {
+        for (w, h) in [(321usize, 181usize), (722, 240)] {
+            let center = (w as f32 * 0.5, h as f32 * 0.5);
+            let rad = (w.min(h) as f32 * 0.43).max(8.0);
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(w, h, [4, 8, 12]);
+            expected.resize_fill_bg(w, h, [4, 8, 12]);
+            bake_globe_sphere(&mut actual, center, rad, [8, 20, 30], [120, 220, 180]);
+            bake_globe_reference(&mut expected, center, rad, [8, 20, 30], [120, 220, 180]);
+            assert_eq!(actual.rgba, expected.rgba, "{w}x{h}");
+        }
+    }
+
+    fn paint_solar_reference(
+        fb: &mut PixelFb,
+        ph: f32,
+        flares: &[f32; 4],
+        core: [u8; 3],
+        gold: [u8; 3],
+        plasma: [u8; 3],
+    ) {
+        let mut lut = SolarLut::default();
+        lut.ensure(fb.w, fb.h);
+        for c in &lut.corona {
+            let ray1 = 0.5 + 0.5 * fast_sin(c.ang7 - ph * 0.55);
+            let ray2 = 0.5 + 0.5 * fast_cos(c.ang13 + ph * 0.82);
+            let stream = 0.62 + 0.38 * (0.65 * ray1 + 0.35 * ray2);
+            let energy = c.halo_e * stream;
+            if energy > c.bayer_thr {
+                let col = mix_rgb(plasma, gold, (c.halo_c + ray1 * 0.18).min(1.0));
+                let a = (energy.min(0.92) * 256.0) as u32;
+                fb.blend_block_u8(usize::from(c.x), usize::from(c.y), lut.step, col, a);
+            }
+        }
+        for s in &lut.surf {
+            let rgb = shade_solar_surf_px(*s, ph, flares, core, gold, plasma);
+            fb.set_block(usize::from(s.x), usize::from(s.y), lut.step, rgb);
+        }
+    }
+
+    #[test]
+    fn solar_parallel_matches_serial_reference_bit_exactly() {
+        for (w, h) in [(321usize, 181usize), (722, 240)] {
+            let ph = 2.35;
+            let flares: [f32; 4] = std::array::from_fn(|i| {
+                0.24 + 0.18 * fast_sin(ph * 1.65 + i as f32 * 1.7).max(0.0)
+            });
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(w, h, [12, 5, 3]);
+            expected.resize_fill_bg(w, h, [12, 5, 3]);
+            paint_solar_field(
+                &mut actual,
+                ph,
+                &flares,
+                [250, 240, 210],
+                [250, 160, 60],
+                [230, 70, 50],
+            );
+            paint_solar_reference(
+                &mut expected,
+                ph,
+                &flares,
+                [250, 240, 210],
+                [250, 160, 60],
+                [230, 70, 50],
+            );
+            assert_eq!(actual.rgba, expected.rgba, "{w}x{h}");
+        }
+    }
 }

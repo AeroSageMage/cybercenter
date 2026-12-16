@@ -8,6 +8,16 @@
 //! 5. `ZeroDay`  — Holographic Kernel Memory Matrix (ROP/Heap Spray vs ASLR/Canary/DEP)
 //! 6. `Onion`    — 3D Darknet Multi-Hop Onion Trace vs Honeypot/Sinkhole Counter-Trace
 
+// Include the actual TAU sample. Its sine differs slightly from sin(0).
+macro_rules! unit_circle {
+    ($n:literal) => {{
+        static TABLE: std::sync::OnceLock<[(f32, f32); $n + 1]> = std::sync::OnceLock::new();
+        TABLE.get_or_init(|| {
+            std::array::from_fn(|i| (i as f32 * std::f32::consts::TAU / $n as f32).sin_cos())
+        })
+    }};
+}
+
 pub mod breach;
 pub mod maze3d;
 pub mod onion;
@@ -19,7 +29,11 @@ pub mod zeroday;
 pub use sim::{BattlePhase, BattleSnap, OpsecCtrl, OpsecMode};
 
 use crate::{
-    holo::{self, color_rgb, fb::PixelFb, kitty, palette_hash, sig_hash},
+    holo::{
+        self, color_rgb,
+        fb::{PixelFb, blend_px_glow as add_glow},
+        kitty, palette_hash, sig_hash,
+    },
     palette::Palette,
     scenes::SceneState,
     theme::{self, BAR, BASE, MUTED, fg, right, row, write},
@@ -276,10 +290,11 @@ fn paint_emergency_wash(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors)
     let band = (fb.h / 16).clamp(1, 5);
     for y in 0..band {
         let a = strength * (1.0 - y as f32 / band as f32);
-        let b = fb.h - 1 - y;
-        for x in 0..fb.w {
-            fb.blend_add(x, y, cols.danger, a * 0.65);
-            fb.blend_add(x, b, cols.danger, a * 0.65);
+        for row in [y, fb.h - 1 - y] {
+            let offset = row * fb.w;
+            for px in &mut fb.rgba.as_chunks_mut::<4>().0[offset..offset + fb.w] {
+                add_glow(px, cols.danger, a * 0.65);
+            }
         }
     }
     let side = (fb.w / 24).clamp(1, 5);
@@ -391,15 +406,14 @@ fn blit_halfblock(buf: &mut Buffer, area: Rect, fb: &PixelFb) {
         let top_row = (cy * 2) * stride;
         let bot_row = (cy * 2 + 1) * stride;
         let y = area.y + cy as u16;
-        for cx in 0..w {
+        let row_start = usize::from(y - buf.area.y) * usize::from(buf.area.width)
+            + usize::from(area.x - buf.area.x);
+        for (cx, cell) in buf.content[row_start..row_start + w].iter_mut().enumerate() {
             let ti = top_row + cx * 4;
             let bi = bot_row + cx * 4;
             let fg_c = Color::Rgb(fb.rgba[ti], fb.rgba[ti + 1], fb.rgba[ti + 2]);
             let bg_c = Color::Rgb(fb.rgba[bi], fb.rgba[bi + 1], fb.rgba[bi + 2]);
-            buf[(area.x + cx as u16, y)]
-                .set_char('▀')
-                .set_fg(fg_c)
-                .set_bg(bg_c);
+            cell.set_char('▀').set_fg(fg_c).set_bg(bg_c);
         }
     }
 }
@@ -420,7 +434,9 @@ fn blit_ascii(
         let top_row = (cy * 2) * stride;
         let bot_row = (cy * 2 + 1) * stride;
         let y = area.y + cy as u16;
-        for cx in 0..w {
+        let row_start = usize::from(y - buf.area.y) * usize::from(buf.area.width)
+            + usize::from(area.x - buf.area.x);
+        for (cx, cell) in buf.content[row_start..row_start + w].iter_mut().enumerate() {
             let ti = top_row + cx * 4;
             let bi = bot_row + cx * 4;
             let r = (u16::from(fb.rgba[ti]) + u16::from(fb.rgba[bi])) / 2;
@@ -443,7 +459,7 @@ fn blit_ascii(
             } else {
                 Color::Rgb(r as u8, g as u8, b as u8)
             };
-            buf[(area.x + cx as u16, y)].set_char(ch).set_fg(color);
+            cell.set_char(ch).set_fg(color);
         }
     }
 }

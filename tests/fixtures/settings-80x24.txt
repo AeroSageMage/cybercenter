@@ -1,26 +1,26 @@
-┌ CYBERCENTER / SETTINGS ──────────────────────────────────────────────────────┐
+┌ [1] COMMANDS | [2] CONFIGURATIONS ───────────────────────────────────────────┐
 │ SECTIONS             1 MARKET TAPE                                           │
 │ Home                01/02  Control wall                                      │
-│ Dashboards                                                                   │
+│ Channels                                                                     │
 │ Display             ▸ Custom title                                           │
-│ Rotation              Accent color        cyan                               │
-│ Finnhub provider      Animation           On                                 │
-│ OpenSky provider      Animation speed     1                                  │
-│  1 MARKET TAPE        Symbols (CSV)       AAPL, MSFT, NVDA, GOOGL, AMZN, MET │
-│  2 WEATHER            Refresh seconds     30                                 │
-│  3 SOLAR ACTIVITY     Finnhub provider →                                     │
-│  4 AUDIO ANALYZER                                                            │
-│  5 WIREFRAME                                                                 │
-│  6 ORBITAL OBJECTS                                                           │
-│  7 AIR TRAFFIC                                                               │
-│  8 NETWORK THREATS                                                           │
-│  9 GLOBAL THREATS                                                            │
-│ 10 SYSTEM TELEMETRY                                                          │
-│ 11 MATRIX                                                                    │
-│ 12 STARFIELD                                                                 │
-│ 13 PLASMA                                                                    │
-│ ←/→ Section   ↑/↓ Field   Enter Edit                                         │
-│ [/] Dashboard   Ctrl+S Save   Esc Back                                       │
+│ Feeds & Refresh       Accent color        cyan                               │
+│ Dashboards            Animation           On                                 │
+│ Rotation              Animation speed     1                                  │
+│ Finnhub               Symbols (CSV)       AAPL, MSFT, NVDA, GOOGL, AMZN, ME… │
+│ OpenSky               Refresh seconds     30                                 │
+│ Top Bar               Finnhub provider →                                     │
+│  1 MARKET TAPE                                                               │
+│  2 WEATHER                                                                   │
+│  3 WEATHER RADAR                                                             │
+│  4 SOLAR ACTIVITY                                                            │
+│  5 AUDIO ANALYZER                                                            │
+│  6 WIREFRAME                                                                 │
+│  7 ORBITAL OBJECTS                                                           │
+│  8 AIR TRAFFIC                                                               │
+│  9 NETWORK THREATS                                                           │
+│ 10 GLOBAL THREATS                                                            │
+│ ←/→ Section   ↑/↓ Field   Enter Edit   Space Toggle                          │
+│ [/] Dashboard   Ctrl+S Save   Tab Commands   Esc Back                        │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: c53bd681c6d47ba1
+Styled buffer FNV: 605f2412320f422e

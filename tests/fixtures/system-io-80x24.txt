@@ -1,5 +1,4 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
@@ -18,9 +17,10 @@
  │ wlan0      UP 866M    199 KiB/s   106  nvme1n1   8.6 MiB/s  992 KiB/s    6 │
  │ wg0        UP 1000M  76.7 KiB/s  42.5  STORAGE MOUNTS            3 volumes │
  │                                        /           201 GiB / 512 GiB (39%) │
- ┃                                        /home       1.2 TiB / 2.0 TiB (59%) ┃
+ │                                        /home       1.2 TiB / 2.0 TiB (59%) │
+ ┃                                        /boot       268 MiB / 1.0 GiB (26%) ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: cff4828c2e14bfd6
+Styled buffer FNV: 6ed83c087387f362

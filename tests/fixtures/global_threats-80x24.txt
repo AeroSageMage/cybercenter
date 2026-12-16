@@ -1,16 +1,16 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 GLOBAL THREATS ──────────────────────────────────────────── [SIM] ━━┓
- ┃  All   World Grid   Geo-Relief   IP Stream  33,849 IPS · 14 CC · 8 VECTORS ┃
+ ┃  All   World Grid   Geo-Relief   IP Stream  [TOUR]                         ┃
  │ WORLD THREAT GRID · US                                                     │
+ │                                                          US       DECRYPT  │
+ │                         ⢀⢀⡤⠠⢄⡀                          +A0F:01F7+F9010A7: │
+ │                       ⣀⠖⠙⠄⣀⡀⡵⠝⠐⠄⡀                       7A:AFA9F111++++AAF │
+ │                      ⢰⠁⢀⢿⡎⠠⢹⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤9:97A70000FAFA:A09 │
+ │                      ⡇⡇⡎⠈⠈⠑⠉⠢⡀ ⠈⠈⡇                      9:000A0++++9A7:9+F │
+ │                      ⢱⡗⡇⡧⠤⠤⠈⡆⠈⢂⢲⢰⠁                       US-CENT  4759 IP  │
+ │                       ⠓⣵⡀⣀⣀⣇⠈⡀⢴⡕⠃                       198.51.100.10      │
+ │                         ⠉⠒⠢⠤⠟⠋⠁                          ms17-010-exploit  │
  │                                                                            │
- │                                   ⢀⠄⡄⠄⣠⡀                                   │
- │                                  ⢠⠋⢰⢒⠲⡀⠈⠁⡀                                 │
- │                                  ⡇⡸⠘⠤⠜⢄⡀⠈⡇                                 │
- │                                  ⠱⣱⡟⠒⠘⠄⠡⣧⠃                                 │
- │                                   ⠉⠓⠤⠤⠈⠋⠁                                  │
- │                                                                            │
- │ US US-CENT  4759 IPS  198.51.100.10                                        │
  │ IP ANALYSIS STREAM · LIVE FEED                                 112 SAMPLES │
  │ CAT CC IP ADDRESS       ASN      THREAT VECTOR        SEN  ST              │
  │▸ A  ID 192.0.2.204     AS7739   router-rce            6S  INSP             │
@@ -23,4 +23,4 @@
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 8e1335194ba41ed0
+Styled buffer FNV: d76c5c46e24214d0

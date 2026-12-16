@@ -15,7 +15,7 @@ done
 
 URL="https://github.com/masterhej/cybercenter"
 MAINTAINER="Aleksandr Oreskin <https://cyberfracture.com>"
-DESC="HiDPI terminal control wall with Kitty GPU graphics, live global feeds, 6-page telemetry, and audio DSP"
+DESC="HiDPI terminal control wall with HOLOCORE Kitty GPU graphics, Seismology, 2D/3D Weather Radar, Global Threats, 6-page telemetry, and audio DSP"
 BUILDDATE=$(date -u +%s)
 PKG_REL=1
 APK_REL=0
@@ -103,11 +103,13 @@ Architecture: ${deb_arch}
 Installed-Size: ${size_kib}
 Maintainer: ${MAINTAINER}
 Homepage: ${URL}
-Description: HiDPI Linux & macOS terminal control wall
+Description: HiDPI Linux, macOS & Windows terminal control wall
  Cybercenter is a single static Rust terminal dashboard featuring the HOLOCORE
- Kitty GPU graphics engine (with Braille and ASCII fallbacks), keyless live
- global feeds (orbital SGP4, airspace, ICBM threat radar, markets, weather,
- solar), 6-page system telemetry, and 7-mode real-time audio DSP.
+ SIMD/parallel Kitty GPU graphics engine (with Braille and ASCII fallbacks),
+ keyless live global feeds (USGS Seismology & PB2002 tectonics, 2D/3D RainViewer
+ & NHC/EONET/GDACS hurricane radar, NetAPI 2.5D Geo-Relief threats, orbital SGP4,
+ searchable airspace, markets, weather, solar), 6-view holographic OPSEC
+ Mainframe, 6-page system telemetry, and 7-mode real-time audio DSP.
 EOF
 
   (

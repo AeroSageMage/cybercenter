@@ -7,14 +7,8 @@ use ratatui::{
 
 pub(super) fn commands(frame: &mut Frame, state: &ViewState, query: &str, cursor: usize) -> Rect {
     let items = crate::commands::items(state, query);
-    let outer = theme::dialog_rect(frame.area(), (68, 18));
-    let inner = theme::dialog(
-        frame,
-        frame.area(),
-        (68, 18),
-        "COMMAND LINE",
-        &format!("{} matches", items.len()),
-    );
+    let outer = theme::dialog_rect(frame.area(), crate::commands::MENU_SIZE);
+    let inner = crate::commands::menu(frame, false, &format!("{} matches", items.len()));
     let inner = inset(inner, 1, 0);
     search_input(frame, inner, "~", query, "Find an action or channel");
     let list = list_area(inner);
@@ -23,7 +17,11 @@ pub(super) fn commands(frame: &mut Frame, state: &ViewState, query: &str, cursor
         .map(|c| (c.label.as_str(), c.hint))
         .collect::<Vec<_>>();
     results(frame, list, &entries, cursor);
-    hint(frame, inner, "↑↓ Select   Enter Run   Esc Close");
+    hint(
+        frame,
+        inner,
+        "↑↓ Select   Enter Run   Tab Configurations   Esc Close",
+    );
     outer
 }
 
@@ -35,7 +33,7 @@ pub(super) fn picker(
     cursor: usize,
 ) {
     let area = frame.area();
-    let slot = format!("CHANNEL {:02}", state.selected + 1);
+    let slot = format!("CHANNEL {:02}", state.channel_number(state.selected));
     let inner = theme::dialog(frame, area, (112, 34), "WIDGET LIBRARY", &slot);
     let inner = inset(inner, 1, 0);
     search_input(frame, inner, "/", query, "Search widgets");
@@ -46,7 +44,19 @@ pub(super) fn picker(
     } else {
         list.width
     };
-    let entries = items.iter().map(|k| (k.title(), "")).collect::<Vec<_>>();
+    let entries = items
+        .iter()
+        .map(|k| {
+            (
+                k.title(),
+                if state.config.is_channel_disabled(*k) {
+                    "[OFF]"
+                } else {
+                    ""
+                },
+            )
+        })
+        .collect::<Vec<_>>();
     results(
         frame,
         Rect {
@@ -79,7 +89,71 @@ pub(super) fn picker(
     }
 }
 
+pub(super) fn flights(frame: &mut Frame, area: Rect, search: &FlightSearch, data: &Sources) {
+    let points = data.get("flights").map_or(&[][..], |s| &s.points[..]);
+    let matches = search.matches(points);
+    let total = points.len() + search.remote_results.len();
+    let count = format!("{} / {} TRACKS", matches.len(), total);
+    let inner = theme::dialog(frame, area, (86, 17), "AIR TRAFFIC / FLIGHT SEARCH", &count);
+    if inner.is_empty() {
+        return;
+    }
+    let inner = inset(inner, 1, 0);
+    search_input(
+        frame,
+        inner,
+        "/",
+        &search.query,
+        "Callsign, ICAO24, registration, type, operator, country or squawk",
+    );
+    let list = list_area(inner);
+    let cursor = search.cursor.min(matches.len().saturating_sub(1));
+    let offset = (cursor + 1).saturating_sub(list.height as usize);
+    let labels: Vec<_> = matches
+        .iter()
+        .skip(offset)
+        .take(list.height as usize)
+        .map(|point| {
+            let Some(a) = &point.aircraft else {
+                return (point.label.clone(), "");
+            };
+            (
+                format!(
+                    "{:<10} {:<7} {:<10} {:<6} {} {}",
+                    point.label,
+                    a.icao.to_uppercase(),
+                    a.registration,
+                    a.aircraft_type,
+                    a.operator,
+                    a.country
+                ),
+                a.squawk.as_str(),
+            )
+        })
+        .collect();
+    let entries: Vec<_> = labels
+        .iter()
+        .map(|(name, code)| (name.as_str(), *code))
+        .collect();
+    results(frame, list, &entries, cursor.saturating_sub(offset));
+    hint(
+        frame,
+        inner,
+        &format!("↑↓ Select   Enter Lock   Esc Close   {}", search.status),
+    );
+}
+
 fn preview_widget(frame: &mut Frame, r: Rect, state: &ViewState, raw: &Sources, kind: Kind) {
+    if state.config.is_channel_disabled(kind) {
+        let inner = theme::plate(frame, r, "PREVIEW", "[OFF]", AMBER);
+        write(
+            frame.buffer_mut(),
+            inner,
+            "Enter to enable and place this widget",
+            fg(TEAL),
+        );
+        return;
+    }
     let mut widget = state
         .widgets()
         .iter()
@@ -194,7 +268,7 @@ pub(super) fn inspector(frame: &mut Frame, state: &ViewState, data: &Sources) ->
         frame.area(),
         (78, 19),
         "SOURCE INSPECTOR",
-        &format!("CH {:02}", state.selected + 1),
+        &format!("CH {:02}", state.channel_number(state.selected)),
     );
     let inner = inset(inner, 1, 0);
     write(
@@ -228,7 +302,7 @@ pub(super) fn help(frame: &mut Frame) -> Rect {
     let inner = theme::dialog(frame, frame.area(), (76, 26), "KEYBOARD", "CYBERCENTER");
     let inner = inset(inner, 1, 0);
     const KEYS: &[(&str, &str)] = &[
-        ("~ / ` / Ctrl+K", "Search commands and channels"),
+        ("~ / ` / Ctrl+K", "Commands / Tab for Configurations"),
         ("Tab / Shift+Tab", "Next / previous channel"),
         ("Enter / Esc", "Fullscreen / back (or double-click)"),
         ("1–9 / 0", "Fullscreen channels 1–10"),
@@ -240,8 +314,8 @@ pub(super) fn help(frame: &mut Frame) -> Rect {
         ("+ / − / V", "Zoom, cycle map / radar / list"),
         ("D / Drag", "Cycle mesh, audio, proj, plasma/stars/matrix"),
         ("E / W / X / B", "Theme / layout / CRT scanlines / reactive"),
-        ("S / G", "Channel settings / settings home"),
-        ("F", "OPSEC strike / next threat target"),
+        ("S / G", "Widget settings / Configurations"),
+        ("F / slash", "Flight search / F next event, storm or target"),
         ("F1–F12", "Select dashboard 1–12"),
         ("[ / ]", "Previous / next dashboard"),
         ("L / Space", "Rotate dashboards / pause motion"),

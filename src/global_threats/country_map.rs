@@ -9,7 +9,7 @@ use crate::{
     holo::{
         braille::BrailleGrid,
         color_rgb,
-        fb::{PixelFb, bayer4},
+        fb::{PixelFb, bayer4, blend_px_over},
         pip::PipId,
     },
     maps::{Globe, coasts_lod},
@@ -277,6 +277,7 @@ struct View {
     tilt: f64,
     offset: Pixel,
     scale: f32,
+    near_rad: f64,
     w: f32,
     h: f32,
     slab: f32,
@@ -301,6 +302,7 @@ impl View {
             tilt,
             offset: (0., 0.),
             scale: 1.,
+            near_rad: 0.,
             w,
             h,
             slab,
@@ -323,6 +325,7 @@ impl View {
             (w / 8.0).min(h / (8.0 * tilt as f32))
         };
         view.scale = zoom * fit.min(limit);
+        view.near_rad = (w.max(h) / view.scale).to_radians() as f64;
         view.offset = (
             (w - (hi.0 + lo.0) * view.scale) * 0.5,
             (h - (hi.1 + lo.1) * view.scale) * 0.5,
@@ -426,8 +429,10 @@ impl View {
     }
 
     fn near(&self, center: Vec3, sin_rad: f64) -> bool {
-        let radius = (self.w.max(self.h) / self.scale).to_radians() as f64;
-        dot(center, self.basis.front) >= (radius + sin_rad.asin()).min(std::f64::consts::PI).cos()
+        dot(center, self.basis.front)
+            >= (self.near_rad + sin_rad.asin())
+                .min(std::f64::consts::PI)
+                .cos()
     }
 
     fn ground_edge(
@@ -495,12 +500,22 @@ fn plateau(fb: &mut PixelFb, rings: &[&[Pixel]], progress: f32) {
         let shine = 1.0 - y as f32 * inv;
         let shade = if dist > 0.0 { 0.42 } else { 1.0 };
         let alpha = (shade * (46.0 + shine * 68.0)) as u32;
-        fb.blend_span_u8(y, l, r, base, 236);
-        fb.blend_span_u8(y, l, r, secondary, alpha);
         let hatch = if y.is_multiple_of(6) { 42 } else { 0 };
-        fb.blend_span_u8(y, l, r, primary, hatch + (wave * 158.0) as u32);
-        for x in (l..r).step_by(2) {
-            fb.blend_over_u8(x, y, primary, (bayer4(x, y) * 32.0) as u32);
+        let primary_alpha = hatch + (wave * 158.0) as u32;
+        let row = (y * fb.w + l) * 4;
+        for (xi, px) in fb.rgba[row..row + (r - l) * 4]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let x = l + xi;
+            blend_px_over(px, base, 236);
+            blend_px_over(px, secondary, alpha);
+            blend_px_over(px, primary, primary_alpha);
+            if xi.is_multiple_of(2) {
+                blend_px_over(px, primary, (bayer4(x, y) * 32.0) as u32);
+            }
         }
     });
 }
@@ -644,6 +659,44 @@ mod tests {
         let mut fb = PixelFb::default();
         fb.resize_clear(600, 240);
         assert_eq!(relief.gpu(&mut fb, 420), crown);
+    }
+
+    fn plateau_reference(fb: &mut PixelFb, rings: &[&[Pixel]], progress: f32) {
+        let pal = theme::pal();
+        let (primary, secondary) = (color_rgb(pal.primary), color_rgb(pal.secondary));
+        let base = color_rgb(pal.panel);
+        let scan = progress * fb.h as f32;
+        let inv = 1.0 / fb.h.max(1) as f32;
+        fb.fill_poly_even_odd(rings, 0, fb.h, |fb, y, l, r| {
+            let dist = y as f32 - scan;
+            let wave = (1.0 - dist.abs() / 9.0).max(0.0);
+            let shine = 1.0 - y as f32 * inv;
+            let shade = if dist > 0.0 { 0.42 } else { 1.0 };
+            let alpha = (shade * (46.0 + shine * 68.0)) as u32;
+            fb.blend_span_u8(y, l, r, base, 236);
+            fb.blend_span_u8(y, l, r, secondary, alpha);
+            let hatch = if y.is_multiple_of(6) { 42 } else { 0 };
+            fb.blend_span_u8(y, l, r, primary, hatch + (wave * 158.0) as u32);
+            for x in (l..r).step_by(2) {
+                fb.blend_over_u8(x, y, primary, (bayer4(x, y) * 32.0) as u32);
+            }
+        });
+    }
+
+    #[test]
+    fn fused_plateau_matches_span_reference_bit_exactly() {
+        let outer = [(-8.0, -6.0), (104.0, -4.0), (96.0, 70.0), (-4.0, 62.0)];
+        let hole = [(20.0, 12.0), (48.0, 16.0), (44.0, 40.0), (18.0, 34.0)];
+        let rings: [&[Pixel]; 2] = [&outer, &hole];
+        for progress in [0.0, 0.42, 1.0] {
+            let mut actual = PixelFb::default();
+            let mut expected = PixelFb::default();
+            actual.resize_fill_bg(112, 72, [8, 12, 14]);
+            expected.resize_fill_bg(112, 72, [8, 12, 14]);
+            plateau(&mut actual, &rings, progress);
+            plateau_reference(&mut expected, &rings, progress);
+            assert_eq!(actual.rgba, expected.rgba, "progress={progress}");
+        }
     }
 
     #[test]

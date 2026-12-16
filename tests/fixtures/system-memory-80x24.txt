@@ -1,5 +1,4 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
@@ -18,9 +17,10 @@
  │   PID    ST THR  COMMAND                           CPU %   MEM %      RSS  │
  │ ▸  1482  R   12  render-worker       ▰▰▰▰▰▰▰▰▰▰▰  127.8%   6.5%   2.1 GiB  │
  │    3641  R   16  rustc               ▰▰▰▰▰▰▰····   86.5%   4.5%   1.4 GiB  │
- ┃    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  ┃
+ │    1051  S    8  compositor          ▰▰▰▰·······   41.4%   2.6%   860 MiB  │
+ ┃     912  S    4  postgres            ▰··········   15.0%   2.2%   720 MiB  ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 6ddd0dea9f000217
+Styled buffer FNV: 7aae592e0a840b99

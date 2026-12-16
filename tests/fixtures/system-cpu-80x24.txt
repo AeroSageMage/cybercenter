@@ -1,15 +1,15 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
  │ CORE MATRIX    12 CPUs  BLADES  (T Mode)  CPU UTILIZATION            31.3% │
  │ C00 ▰·········  15%  C06 ▰▰▰▰▰·····  55%  Kernel 7.9%           Peak 60.9% │
  │ C01 ▰·········  14%  C07 ▰▰▰▰······  40%  100 ⠁ ⠁ ⠉ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠉ ⠁ ⠁⠁⠁ ⠁⠈ │
- │ C02 ▰▰▰·······  20%  C08 ▰▰▰·······  30%      ⠁   ⠈⢀   ⠁    ⠁   ⠈    ⠁   ⠈ │
- │ C03 ▰▰▰·······  26%  C09 ▰▰▰·······  32%  50  ⠅ ⠄⡠⠊⠁⠓⢄⠄⠁⠄ ⠄ ⠅ ⠄ ⢀⠤⠔⠒⠢⠤⣀⣀⡀⠈ │
- │ C04 ▰▰▰▰······  32%  C10 ▰▰▰▰······  34%      ⠒⠒⠊⢕⢕⠅  ⠉⠒⠒⠒⠉⠑⠒⠒⠒⠒⠊ ⠅⠅⠅⢕ ⠅⠈⠒ │
- │ C05 ▰▰▰▰······  46%  C11 ▰▰▰·······  31%  0   ⠤⠤⠤⠒⠊⠉⠉⠒⠲⠤⠤⠤⠤⠤⠤⠤⠔⠒⠒⠒⠒⠒⠤⠤⠤⠤⠒⠢ │
+ │ C02 ▰▰▰·······  20%  C08 ▰▰▰·······  30%      ⠁   ⠈    ⠁    ⠁   ⠈    ⠁   ⠈ │
+ │ C03 ▰▰▰·······  26%  C09 ▰▰▰·······  32%      ⠁   ⣠⠶⣄  ⠁    ⠁   ⠈ ⢀⣀⡀⠁   ⠈ │
+ │ C04 ▰▰▰▰······  32%  C10 ▰▰▰▰······  34%  50  ⣀ ⢠⠊⢕⢕⠈⠒⢤⣀⠁⢀⣀⡀⠁ ⠁ ⡰⠋⠁⠅⠈⠉⠒⠔⠢⡀ │
+ │ C05 ▰▰▰▰······  46%  C11 ▰▰▰·······  31%      ⠅⠉⠁⢕⢕⣀⡀ ⢐⠅⠉⠁⢐⠈⠉⠉⠉⠉⠈ ⠅⠅⠅⢕ ⠅⢕⠈ │
+ │                                           0   ⠤⠤⠴⠒⠉⢕⠈⠉⠒⠤⠤⠤⠤⠤⠤⠔⠒⠒⠒⠉⠒⠒⠢⠤⠤⠔⠒⠒ │
  │                                           −60s                         now │
  │ BUSIEST PROCESSES               SORT CPU DESC   V Sort  T Flip  ↑/↓ Select │
  │   PID    ST THR  COMMAND                           CPU %   MEM %      RSS  │
@@ -23,4 +23,4 @@
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 3dd01c326345a0b0
+Styled buffer FNV: 23442d8551035226

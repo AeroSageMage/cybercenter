@@ -1,5 +1,4 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 NETWORK THREATS ─────────────────────────────────────────── [SIM] ━━┓
  ┃SOURCES                  REPORTS                  ACTIVE IPS                ┃
  │6                        333                      33,849                    │
@@ -12,15 +11,16 @@
  │05  203.0.113.19      ━━━·················· 18  ssh-bruteforce ━······· 2767│
  │06  198.51.100.4      ━····················· 9  ssh-tunnel-ab… ········ 1742│
  │                                                telnet-brutef… ········ 1569│
- │ GLOBAL THREAT VECTORS  /  INCOMING TO SAN FRANCISCBALLISTIC INTERCEPT VIEW │
- │                ⠁⢀⠤⠔◆⡦◆⠤◆⠒⠒⠂⠢◆◆⠤⢄⣀⣀⣀⣀⡀⠈                   ORIGIN  HITS  ST  │
- │                ⢠⠎⣔⊕◆◆⡋⡆⠿⠚⠑⢉▲⣿▲▲⣀⠈⠑⠢⣄⢸⡛⠟⠛                 US      4759  APO │
- │                ⠘⡄⢟⢄⣡⣼⠃⡎⣆ ⠃⡜⠉⠑⠻⣄⠈◆⢆▲▲⠁⠁ ⠂                 UA      3197  TER │
- │                ⠃⠘⠢⢍⣉⠤⠊⢇▲⢶⠄⠈⠉⡆⢀⣼⠊ ⠊▲⢇⢔⡦ ⠂                 CN      2519  IMP │
- │                ⠃ ⠃ ⠃ ⠃◆⠴⠁⠃ ⠊⠘⠊⠈⠊ ⠊ ⠑⠒⠾ ⠢                 AR      1801  BOO │
- ┃                ⢀⢀⣠⠤⠤⠤⠤⣽⣖⣀⣀⠤⠤⠤⠤⠔⠒⠦⠒⠒⠒⠒⠢⢤⡀                 IN      1692  APO ┃
+ │ GLOBAL THREAT FLOWS  /  INGRESS TO SAN FRANCISCO     LIVE PACKET TELEMETRY │
+ │              ⠁ ⠈⣀⣀◆⡀◆◆⠤◆⠒⠒⠶⠤◆◆⠤⢤⣀ ⠈⣀⡀⠁ ⠁                 CC   IPS  ST      │
+ │              ⠒⢠⢊⣠⡲◆◆⠿⡁⣯⡣⠖⠛⠳▲▲▲▲⢄⠓⠉⠒⢤⡀⠉⢩⠭⡵⠖               US   4759 TRA     │
+ │              ⡁⢎⢸⢎⊕⢋▲⡠⡇⡅⡀ ⡁⣐⠷⠳⠮⣗⢛⠱◆⠈▲⠈▲⠟⡁ ⡀               UA   3197 INS     │
+ │              ⡁⠘⢆⡑⠛⠛⢡⠜⡕⠺⣄⡀⡁⠣⠤⡀⡈⢙⡲⠁⠈⠑▲⣫⡀⢀⡁ ⡀               CN   2519 DRO     │
+ │              ⠁ ⠈⠈⠉⠉⠁⠁⢣◆▲⠎⠁ ⠈⢕⠈⡼⠆⠁ ⠈ ⢩⠗⠛⢇                 AR   1801 SYN     │
+ │              ⠁ ⠉ ⠁⠁⠁⠁⢸▲⠁ ⠁ ⠉⠈⠉ ⠁⠁⠁⠈⠁⠈⠉⠙⠃ ⠑               IN   1692 TRA     │
+ ┃              ⠁ ⣠⠤⠤⠤⠤⠤⢤⣶⣀⣀⡠⠤⠤⠔⠴⠒⠒⠒⠒⠒⠒⠒⠒⠒⠒⣤⠁               RU   1497 TRA     ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 931d92cb68886b08
+Styled buffer FNV: 25515fac28f89b89

@@ -1,5 +1,4 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 SYSTEM TELEMETRY ────────────────────────────────────────── [SIM] ━━┓
  ┃  Overview   Cores   Memory   GPU   Net & I/O   Tasks      ←/→ D View · V/T ┃
  │ phosphor-07   Linux 6.12.0-demo                                  Up 5d 08h │
@@ -15,6 +14,7 @@
  │    4112  R    4  cybercenter         ▰··········    7.5%   0.0%  14.0 MiB  │
  │     614  S    2  wireguard-d         ···········    5.6%   0.1%  28.0 MiB  │
  │     421  S    1  journald            ···········    3.8%   0.2%  64.0 MiB  │
+ │     288  D    1  nvme-sync           ···········    3.0%   0.0%  12.0 MiB  │
  │ SELECTED PROCESS                     PID 1482  PPID 1  STATE R  THREADS 12 │
  │  CMD  /usr/bin/render-worker --threads=12 --vk-queue=async                 │
  │  CPU 127.8%   RSS 2.1 GiB (6.53% of host)   Host procs 186 (4 runnable, 1… │
@@ -23,4 +23,4 @@
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 7b23e6c843ced6d3
+Styled buffer FNV: 807eb681ba52d2e2

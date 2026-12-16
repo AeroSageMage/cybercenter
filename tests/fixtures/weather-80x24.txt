@@ -1,7 +1,6 @@
- ▞▞  CYBERCENTER  /  01/02  Control wall                   DEMO    00:00:01 UTC
-
+▌CYBERCENTER ┃ 01/02 ▸ Control wall         ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
  ┏━━ ▸ 05 WEATHER ─────────────────────────────────────────────────── [SIM] ━━┓
- ┃ San Francisco                                                        1 / 3 ┃
+ ┃ San Francisco                                                 [TOUR] 1 / 3 ┃
  │           ⣀⣀⢄  ⠇ ⣠                                                         │
  │         ⡖⠉  ⠙⣶⠉⠉⢲       18.0°C  Partly cloudy                              │
  │     ⢀⡤⠒⠒⠁ ⠈⠉⠁⢿⣉⣉⡾⡄⠉⠁    Feels 17°   RH 62%                                 │
@@ -18,9 +17,10 @@
  │7 m/s     10 m/s     6 m/s      4 m/s      8 m/s      9 m/s      5 m/s      │
  │                                                                            │
  │                                                                            │
- ┃←/→ City   T Tour                                                           ┃
+ │                                                                            │
+ ┃←/→/Click City   T Lock/Tour                                                ┃
  ┗━━────────────────────────────────────────────────────────────────────────━━┛
 ────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Esc Back  W Layout  E Theme  R Replace          ▸ RUN
 
-Styled buffer FNV: 434669a2b38f5247
+Styled buffer FNV: 64d8b350c09a96b3

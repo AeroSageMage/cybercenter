@@ -1,5 +1,5 @@
 # Cybercenter configuration version 2. An empty dashboard collection is
-# initialized in memory with the default fourteen widget positions and written
+# initialized in memory with the default sixteen widget positions and written
 # as stable dashboard/widget IDs on the first successful save. A wireframe
 # widget accepts mesh = "trefoil", "torus", "mobius", "klein", "lorenz",
 # "harmonic_sphere", "tesseract", "double_helix", "dyson_core", "black_hole",
@@ -17,6 +17,7 @@ crt_scanlines = false
 fx_transitions = true
 audio_reactive = true
 ticker = true
+disabled_channels = []
 
 # These values seed a new dashboard and preserve values from legacy configs.
 # Once dashboards are saved, feed lists and refresh values belong to each
@@ -45,3 +46,23 @@ flights = 120
 weather = 900
 threats = 900
 solar = 300
+seismology = 300
+radar = 600
+
+# Slim 1-2 row HOLOCORE top bar mounted flush at row 0 (zero top padding).
+# style: "auto" (1 row standard, 2 rows wide when ai_usage = true), "compact" (1 row),
+#        "dual" (always 2 rows when row2 has active modules), or "off" (hidden).
+# ai_usage: false by default — press U or set true to switch to the usage HUD layout.
+# Bring your own usage tracker via either:
+#   ai_source  = "/path/to/usage.json"     (or $CYBERCENTER_USAGE_SOURCE)
+#   ai_command = "my-tracker-script --json" (or $CYBERCENTER_USAGE_CMD)
+# Modules: "brand", "dashboard", "ticker", "vitality", "controls", "mode", "clock",
+#          "ai_lanes", "ai_quotas", "ai_activity", "ai_reviews", "spacer".
+[top_bar]
+style = "auto"
+ai_usage = false
+ai_refresh_secs = 5
+ai_source = ""
+ai_command = ""
+row1 = ["brand", "dashboard", "ticker", "spacer", "vitality", "mode", "clock"]
+row2 = ["ai_lanes", "ai_quotas", "spacer", "ai_activity", "ai_reviews"]

@@ -1,52 +1,52 @@
-
-  █▀▀▀ █  █ █▀▀▄ █▀▀▀ █▀▀▄ █▀▀▀ █▀▀▀ █▄ █ ▀▀█▀ █▀▀▀ █▀▀▄    DASHBOARD  01 / 02                                              FEED MODE        CLOCK
-  █    ▀▄▄▀ █▀▀▄ █▀▀  ██▀  █    █▀▀  █▀▄█   █  █▀▀  ██▀     Control wall                                                    OFFLINE DEMO     00:00:01 UTC
-  █▄▄▄   █  █▄▄▀ █▄▄▄ █ ▀▄ █▄▄▄ █▄▄▄ █ ▀█   █  █▄▄▄ █ ▀▄    [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions
-
- ┌ CHANNELS ────── 01–14 ──┐ ┏━━ ▸ 05 WIREFRAME ─────────────────────────────────────────────────────────── [SYNTH] ━━┓ ┌ 10 SYSTEM TELEMETRY ─────────── SIM ┐
- │                         │ ┃ TREFOIL KNOT                                                                  YAW 011° ┃ │ CPU                           31.3% │
- │ 01 MARKET TAPE          │ │    ·       ·       ·       ·     ⢀⡀⡠⢤⣴⡒⠒⠒⢤⡤⠤⣀      ·       ·       ·       ·       ·   │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
- │    AAPL 81.71 +3.0%     │ │                               ⢀⢤⡸⠁⠈⠣⢄⠤⠬⠭⡿⠣⠤⢄⢀⠉⠢⢄                                       │ │     ⠁    ⠁⡀   ⠁    ⠈    ⠈    ⠈    ⠈ │
- │ 02 WEATHER              │ │                             ⡠⢚⠕⢁⢧⠔⠊⣁⠈⢆⠤⢴⠁   ⢸⠉⠢⢄⡀                                      │ │ 50  ⠅ ⠄⢀⠴⠋⠈⠢⣀ ⠅ ⠄ ⠄⠈⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
- │    San Francisco 18.0°C │ │                           ⢀⢜⠎⢁⡰⠁⢘⣔⠉ ⢀⠘⡄⢺⠒⠒⠤⠤⡎ ⣀⠴⠑⢔⢲                                    │ │     ⠒⠒⠚⠁ ⠁⢕⢕⠈⠉⠓⠒⠒⠉⠑⠒⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
- │ 03 SOLAR ACTIVITY       │ │    ·       ·       ·     ⣀⢄⣀⣀⠁⡠⠒⠁⢈⢶⣉⠥⢠⠃⡺⢄⣀⡤⠎⠈⠒⢄  ⡨⢣⣀⣀⣀⣀⣀⢀⣀ ·       ·       ·       ·   │ │ 0   ⠤⠤⠤⠔⠒⠉⠉⠑⠒⠲⠤⠤⠤⠤⠤⠤⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
- │    FLARE C1.3           │ │                         ⡰⠣⡀⡜⠈⠑⠢⢄⠔⣁⠜⡬⠈⠁    ⠈⢳⣀⣠⣬⡶⢸⡄⠓⠳⠒⠒⢀⠜⠁⠤⢱⠒⠢⢄                         │ │ MEM  ▰▰▰▰▰▰▰▰▰············    43.3% │
- │ 04 AUDIO ANALYZER       │ │                        ⢠⠃⡎⠈⠓⠤⣀⡀⠎⠉⢆⠊     ⢀⢠⠖⠒⢤⠁ ⣀⠈⣷⠒⠒⠉⠉⡎⠉⠉⠉⠑⡇⠦⣀⣑⣄                       │ │ GPU  ▰▰▰▰▰▰▰···········  39%  V:50% │
- │    Audio deck: wave, FF…│ │                        ⡎⢰⣱⠁ ⡜⢠⠈⠉⠚⠁⢒⡲⠚⢠⠜⠉⠉⡇⠢⣀⣤⠑⡄⠒⠒⢹⡄⠉⠉⢸⠉⠑⠒⠤⢠⠃⠉⠉⢏⠫⡑⢀                     │ │ NET  ▃▄▆▆▅▅▃▃▄▇█▆▃▃ ↓1.5M/s ↑425K/s │
- │▸05 WIREFRAME            │ │    ·       ·       ·   ⡇⢸⡇ ·⡇⡸⢰⢹⣎⣀⣸⡀ ⡇ ⣘⡤⠸⡀⠺⡁ ⠘⡄⣀⣸⣧⣒⣒⠈⣆⣉⠉⢠⠎⠤⣀ ⠈⠂⠑⣸ ·       ·       ·   │ │ DISK ▂▃▅▇▄▁▃▂██▃▂▁▃▆ R31M/s W5.7M/s │
- │    Trefoil knot         │ │                ┌ COMMAND LINE ──────────────────────────────────────── 18 matches ┐    │ │ 186 processes             Load 2.82 │
- │ 06 ORBITAL OBJECTS      │ │                │                                                                  │    │ │                                     │
- │    23 objects           │ │                │  ~ channel▏                                                      │    │ └─────────────────────────────────────┘
- │ 07 AIR TRAFFIC          │ │    +       +   │                                                                  │+   │
- │    36 aircraft          │ │                │   Inspect channel source                                      A  │    │ ┌ 14 OPSEC MAINFRAME ────────── OPSEC ┐
- │ 08 NETWORK THREATS      │ │                │   Channel settings                                            S  │    │ │  Breach   Maze3D   Pipes4D   Term   │
- │    6 reported sources   │ │                │   Next channel page                                        PgDn  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 09 GLOBAL THREATS       │ │    ·       ·   │ ▸ Previous channel page                                    PgUp  │·   │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    33849 IPs · 14 CC    │ │                │   Channel 01  MARKET TAPE                                  Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 10 SYSTEM TELEMETRY     │ │       Y        │   Channel 02  WEATHER                                      Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    CPU  31.3%           │ │       ·        │   Channel 03  SOLAR ACTIVITY                               Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 11 MATRIX               │ │    ·  +····X   │   Channel 04  AUDIO ANALYZER                               Jump  │·   │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    Falling glyphs       │ │        Z       │   Channel 05  WIREFRAME                                    Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 12 STARFIELD            │ │                │   Channel 06  ORBITAL OBJECTS                              Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    Depth projection     │ │                │   Channel 07  AIR TRAFFIC                                  Jump  │    │ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 13 PLASMA               │ ┃ D  Change model│                                                                  │ 14 ┃ │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    Interference field   │ ┗━━──────────────│ ↑↓ Select   Enter Run   Esc Close                                │──━━┛ └─────────────────────────────────────┘
- │ 14 OPSEC MAINFRAME      │                  └──────────────────────────────────────────────────────────────────┘
- │    Mainframe breach: 3D…│ ┌ 01 MARKET TAPE ─────────────────── SIM ┐ ┌ 06 ORBITAL OBJECTS ──────────────── SIM ┐ ┌ 04 AUDIO ANALYZER ───────────────── SIM ┐
- │                         │ │  SYM     LAST     DELTA         TREND  │ │ ORBITAL VIEW   1/23          TOUR  1.0x │ │  Wave   FFT   XY Phase   Waterfall      │
- │                         │ │ ▸ AAPL    81.71 ▲ +3.0%  ▁▁▁▁▂▃▄▅▅▅█▇▆ │ │      ⢀ ⢀⣀⡤⢄⠄⡀              RECON   SYNC │ │  MICROPHONE         DEMO  PK -3.5 dBFS  │
- │                         │ │ ● MSFT   290.19 ▲ +0.2%  █▇▅▆▆▃▁▂▁▁▃▇▅ │ │      ⠠⠦⠤⠤⠤⠒⠊⠈⠍⡆ ⠄         ··*+:+░*▒▒░:▒·│ │ ⢄⡀    ⠈⣠⡀    ⠁⣄    ⠈⢀⣀⡀  ⠈  ⣤   ⠁ ⢀⢄    │
- │                         │ │ ● NVDA    84.55 ▼ -0.4%  ▆▆▃▂▃▆▁▂▁▄▄█▂ │ │     ⡜⣳⢀⠞⠻⠿⢽⡊⠈⢠⠃⠐          ░▒▓░▒++░*▒+▓░▒│ │ ⠄⠑⠻⡄⢀⡤⡜ ⠛⠓⡄⢀⢄⠞⠈⠑⠺⡀⢠⡤⠞ ⠓⠳⡄⣀⢄⠎⠈⠛⢲⡀⢠⡤⠎ ⠳⢳⡀ │
- │                         │ │ ● GOOGL  232.32 ▼ -0.1%  ▇█▇▆▇▇▅▄▃▂▂▁▁ │ │    ⢰⡇⡇⢇⣀ ⠈⢸⠛╵⠋⠛⢸⠠         ░▓▒▒*▓░·**░▒·░│ │    ⠘⠃ ⠈   ⠙⠉ ⠁   ⠘⠃⠈    ⠙⠁     ⠉⠃     ⠙ │
- │                         │ │  AAPL  81.71  +3.0%        OHLC · EMA  │ │     ⣿⡏⠉⢹⢱⡀╌⡴⊕⡹╌⠄          ▓***▓▓▒▒:**++*│ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰··|·  RMS -9.8 dBFS │
- │                         │ │   82.38 ⠁ ⠁ ⠁ ⠁ ⢰⡄⡠⢦⡀ ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⠁ ⢀⢀ │ │     ⠘⢂⡤⢀⢀⡠⠊⠉╷⢀⡰⠁          ▒*▓+·++░░··*░░│ │  SPEAKERS           DEMO  PK -4.8 dBFS  │
- │                         │ │               ⡼⠋⠏⠙⠁⠅⢹               ⡜⢐ │ │      ⠈⠒⠊⡁⠖⠒⠠⠊⠉            SAR RECON LEO │ │  ⢀    ⠈      ⠁⡀    ⠈     ⠈⡀     ⠁     ⣀ │
- │                         │ │              ⡦⠇⢐⢕⢐⢐⠅⢸              ⢸⢕⢐ │ │          ⠂                EU / ESA      │ │ ⠳⠏⢶⢣⢠ ⠈   ⢠⣄⠟⠞⢧⢷⢠⡀ ⠈  ⢀⢤⡎⠷⠹⡞⣆⣀  ⠁  ⣤⡸⠣⠋ │
- │                         │ │   79.80 ⢶⡄ ⠂⢸⢕⠂⢐⢕⢐⢐⠅⠘⡄ ⠂⠐ ⠂⠐⡰⣀⢰⢆⡶⡇⣄⠇⢕⢐ │ │KESTREL-01                   ALT 421.0 km│ │ ⠁ ⠁⠈⠁⠷⢳⡴⣤⠻⠏ ⠁⠁⠁ ⠉⢱⠾⣴⢆⡏⠞⠈⠁⠈⠁ ⠉⠸⠜⣆⣶⡼⠳⠁⠁ ⠁ │
- │                         │ │         ⢕⠘⢤⠺⠃⢕ ⢐⢕⢐⢐⠅⢕⣷⡄ ⣄  ⣠⠃⠘⠊⠈⠅⠿⠈ ⢕⢐ │ │#90000   92.8 min   51.6° inc            │ │       ⠈⠁     ⠁     ⠁     ⠈     ⠈⠁       │
- │ 14 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │←/→ Pick  +/- Zoom  V View  T Tour       │ │ ▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰·|··  RMS -10.3 dBFS │
+▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
+ ┌ CHANNELS ────── 01–16 ──┐ ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────── [SIM] ━━┓ ┌ 12 SYSTEM TELEMETRY ─────────── SIM ┐
+ │                         │ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave              ←/→ D Mode ┃ │ CPU                           31.3% │
+ │ 01 MARKET TAPE          │ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
+ │    AAPL 81.71 +┌ [1] COMMANDS | [2] CONFIGURATIONS ─────────────────────────────────────────────────────────────────────────── 20 matches ┐    ⠈    ⠈    ⠈ │
+ │ 02 WEATHER     │                                                                                                                          │⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
+ │    San Francisc│  ~ channel▏                                                                                                              │⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
+ │ 03 WEATHER RADA│                                                                                                                          │⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
+ │    6 storms · 6│   Inspect channel source                                                                                              A  │······    43.3% │
+ │ 04 SOLAR ACTIVI│   Channel settings                                                                                                    S  │···  39%  V:50% │
+ │    FLARE C1.3  │   Next channel page                                                                                                PgDn  │↓1.5M/s ↑425K/s │
+ │▸05 AUDIO ANALYZ│ ▸ Previous channel page                                                                                            PgUp  │ R31M/s W5.7M/s │
+ │    Audio deck: │   Channel 01  MARKET TAPE                                                                                          Jump  │      Load 2.82 │
+ │ 06 WIREFRAME   │   Channel 02  WEATHER                                                                                              Jump  │                │
+ │    Trefoil knot│   Channel 03  WEATHER RADAR                                                                                        Jump  │                │
+ │ 07 ORBITAL OBJE│   Channel 04  SOLAR ACTIVITY                                                                                       Jump  │                │
+ │    23 objects  │   Channel 05  AUDIO ANALYZER                                                                                       Jump  │────────────────┘
+ │ 08 AIR TRAFFIC │   Channel 06  WIREFRAME                                                                                            Jump  │
+ │    36 aircraft │   Channel 07  ORBITAL OBJECTS                                                                                      Jump  │───────── OPSEC ┐
+ │ 09 NETWORK THRE│   Channel 08  AIR TRAFFIC                                                                                          Jump  │ipes4D   Term   │
+ │    6 reported s│   Channel 09  NETWORK THREATS                                                                                      Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 10 GLOBAL THREA│   Channel 10  GLOBAL THREATS                                                                                       Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    33849 IPs · │   Channel 11  SEISMOLOGY                                                                                           Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 11 SEISMOLOGY  │   Channel 12  SYSTEM TELEMETRY                                                                                     Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    44 events · │   Channel 13  MATRIX                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 12 SYSTEM TELEM│   Channel 14  STARFIELD                                                                                            Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    CPU  31.3%  │   Channel 15  PLASMA                                                                                               Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 13 MATRIX      │   Channel 16  OPSEC MAINFRAME                                                                                      Jump  │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    Falling glyp│                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 14 STARFIELD   │                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │    Depth projec│                                                                                                                          │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 15 PLASMA      │                                                                                                                          │────────────────┘
+ │    Interference│                                                                                                                          │
+ │ 16 OPSEC MAINFR│                                                                                                                          │─────────── SIM ┐
+ │    Mainframe br│                                                                                                                          │Relief  [TOUR]  │
+ │                │                                                                                                                          │PS              │
+ │                │                                                                                                                          │ 4759 IPS       │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │ploit AS14061   │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │                                                                                                                          │                │
+ │                │ ↑↓ Select   Enter Run   Tab Configurations   Esc Close                                                                   │                │
+ │                └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                │
+ │ 16 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │←/→ Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
  └─────────────────────────┘ └────────────────────────────────────────┘ └─────────────────────────────────────────┘ └─────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  ~ Commands  Tab Channel  Enter Focus  W Layout  E Theme  R Replace  A Source  S Settings  D Mode  X CRT  Z Help  Q Quit                  ▸ RUN  /  MINT · DESK
 
-Styled buffer FNV: 47e49af02a938b35
+Styled buffer FNV: fdb9a6aeb9dc23a8

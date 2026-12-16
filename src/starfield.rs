@@ -12,7 +12,9 @@ use crate::{
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
 use std::{
+    cell::RefCell,
     f64::consts::{FRAC_PI_4, TAU},
+    rc::Rc,
     sync::OnceLock,
 };
 
@@ -280,6 +282,138 @@ fn star_color(seed: u64, cols: &[[u8; 3]; 4]) -> [u8; 3] {
     }
 }
 
+type StarCacheKey = (u64, usize, u32);
+
+#[derive(Clone, Copy)]
+struct DeepStar {
+    ca_spread: f64,
+    sa_spread: f64,
+    base: f64,
+    rate: f64,
+    rgb: [u8; 3],
+}
+
+#[derive(Clone, Copy)]
+struct GalaxyStar {
+    r_norm: f64,
+    base_ang: f64,
+    speed: f64,
+    y_jit: f64,
+    rgb: [u8; 3],
+    core_r: f32,
+    halo_r: f32,
+    alpha: f32,
+}
+
+fn build_deep_stars(seed: u64, count: usize, cols: &[[u8; 3]; 4]) -> Vec<DeepStar> {
+    (0..count)
+        .map(|i| {
+            let s = mix(seed ^ (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let s2 = mix(s ^ 0x2545_f491);
+            let s3 = mix(s2 ^ 0x517c_c1b7);
+            let (sa, ca) = (unit(s) * TAU).sin_cos();
+            let spread = 0.04 + unit(s2).powf(1.22) * 1.12;
+            DeepStar {
+                ca_spread: ca * spread,
+                sa_spread: sa * spread,
+                base: unit(s3),
+                rate: 0.0036 + unit(s3 >> 12) * 0.0068,
+                rgb: star_color(s, cols),
+            }
+        })
+        .collect()
+}
+
+fn cached_deep_stars(
+    seed: u64,
+    count: usize,
+    pal: Palette,
+    cols: &[[u8; 3]; 4],
+) -> Rc<Vec<DeepStar>> {
+    let key: StarCacheKey = (seed, count, palette_hash(pal));
+    thread_local! {
+        static DEEP_STARS: RefCell<Vec<(StarCacheKey, Rc<Vec<DeepStar>>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+    DEEP_STARS.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, stars)) = cache.iter().find(|(k, _)| *k == key) {
+            return Rc::clone(stars);
+        }
+        let stars = Rc::new(build_deep_stars(seed, count, cols));
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push((key, Rc::clone(&stars)));
+        stars
+    })
+}
+
+fn build_galaxy_stars(
+    seed: u64,
+    count: usize,
+    cols: &[[u8; 3]; 4],
+    alert: [u8; 3],
+) -> Vec<GalaxyStar> {
+    let arms = 2.0 + ((seed & 1) as f64);
+    (0..count)
+        .map(|i| {
+            let s = mix(seed ^ (i as u64 + 17).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let s2 = mix(s ^ 0xbf58_476d);
+            let r_norm = unit(s).powf(1.50);
+            let arm = (i as f64 % arms) * (TAU / arms);
+            let scatter = (unit(s2) - 0.5) * (0.45 + 0.95 * r_norm);
+            let rgb = if r_norm < 0.22 {
+                cols[3]
+            } else if (s & 7) == 0 {
+                alert
+            } else if (s & 3) == 0 {
+                cols[1]
+            } else {
+                cols[2]
+            };
+            let bright = (1.0 - r_norm * 0.55) as f32;
+            let core_r = 0.55 + (1.0 - r_norm as f32) * 1.15;
+            GalaxyStar {
+                r_norm,
+                base_ang: arm + r_norm * 4.4 + scatter,
+                speed: 1.25 - 0.45 * r_norm,
+                y_jit: (unit(s2 >> 16) - 0.5) * 0.08 * (1.0 - r_norm * 0.5),
+                rgb,
+                core_r,
+                halo_r: core_r * 2.6,
+                alpha: 0.30 + 0.62 * bright,
+            }
+        })
+        .collect()
+}
+
+fn cached_galaxy_stars(
+    seed: u64,
+    count: usize,
+    pal: Palette,
+    cols: &[[u8; 3]; 4],
+    alert: [u8; 3],
+) -> Rc<Vec<GalaxyStar>> {
+    let key: StarCacheKey = (seed, count, palette_hash(pal));
+    thread_local! {
+        static GALAXY_STARS: RefCell<Vec<(StarCacheKey, Rc<Vec<GalaxyStar>>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+    GALAXY_STARS.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, stars)) = cache.iter().find(|(k, _)| *k == key) {
+            return Rc::clone(stars);
+        }
+        let stars = Rc::new(build_galaxy_stars(seed, count, cols, alert));
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push((key, Rc::clone(&stars)));
+        stars
+    })
+}
+
 fn bg_sky_pinpoints(fb: &mut PixelFb, seed: u64, tick: u64, cols: &[[u8; 3]; 4], count: usize) {
     let (w, h) = (fb.w as f32, fb.h as f32);
     let t = tick as f64 * 0.04;
@@ -301,26 +435,19 @@ fn gpu_deep_space(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
     let cols = star_palette(pal);
     let count = ((fb.w * fb.h) / 1500).clamp(240, 760);
     bg_sky_pinpoints(fb, seed, tick, &cols, count / 3);
-    for i in 0..count {
-        let s = mix(seed ^ (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let s2 = mix(s ^ 0x2545_f491);
-        let s3 = mix(s2 ^ 0x517c_c1b7);
-        let (sa, ca) = (unit(s) * TAU).sin_cos();
-        let spread = 0.04 + unit(s2).powf(1.22) * 1.12;
-        let base = unit(s3);
-        let rate = 0.0036 + unit(s3 >> 12) * 0.0068;
-        let z = 1.0 - (base + tick as f64 * rate).fract() * 0.96;
-        let px = cx + (ca * spread / z) as f32 * focal;
-        let py = cy + (sa * spread / z) as f32 * focal;
+    let stars = cached_deep_stars(seed, count, pal, &cols);
+    for star in stars.iter() {
+        let z = 1.0 - (star.base + tick as f64 * star.rate).fract() * 0.96;
+        let px = cx + (star.ca_spread / z) as f32 * focal;
+        let py = cy + (star.sa_spread / z) as f32 * focal;
         if px < -8.0 || px > w + 8.0 || py < -8.0 || py > h + 8.0 {
             continue;
         }
         let close = ((1.0 - z) / 0.96).clamp(0.0, 1.0) as f32;
-        let rgb = star_color(s, &cols);
         let core_r = 0.60 + close * close * 2.25;
         let halo_r = core_r * (2.0 + close * 1.2);
         let alpha = (0.24 + 0.76 * close.sqrt()).clamp(0.18, 1.0);
-        fb.dot_glow(px, py, rgb, core_r, halo_r, alpha, true);
+        fb.dot_glow(px, py, star.rgb, core_r, halo_r, alpha, true);
         if close > 0.78 {
             fb.dot_glow(px, py, cols[0], core_r * 0.52, core_r * 1.05, 0.95, true);
         }
@@ -342,42 +469,18 @@ fn gpu_spiral_galaxy(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
     let rot = tick as f64 * 0.0085;
     let tilt = 0.50_f64;
     let count = ((fb.w * fb.h) / 900).clamp(480, 1300);
-    let arms = 2.0 + ((seed & 1) as f64);
-    for i in 0..count {
-        let s = mix(seed ^ (i as u64 + 17).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let s2 = mix(s ^ 0xbf58_476d);
-        let r_norm = unit(s).powf(1.50);
-        let arm = (i as f64 % arms) * (TAU / arms);
-        let scatter = (unit(s2) - 0.5) * (0.45 + 0.95 * r_norm);
-        let spiral = arm + r_norm * 4.4 + scatter - rot * (1.25 - 0.45 * r_norm);
+    let stars = cached_galaxy_stars(seed, count, pal, &cols, alert);
+    for star in stars.iter() {
+        let spiral = star.base_ang - rot * star.speed;
         let (sa, ca) = spiral.sin_cos();
-        let gx = ca * r_norm;
-        let gy = sa * r_norm * tilt + (unit(s2 >> 16) - 0.5) * 0.08 * (1.0 - r_norm * 0.5);
+        let gx = ca * star.r_norm;
+        let gy = sa * star.r_norm * tilt + star.y_jit;
         let px = cx + gx as f32 * rad * 1.18;
         let py = cy + gy as f32 * rad;
         if px < -4.0 || px > w + 4.0 || py < -4.0 || py > h + 4.0 {
             continue;
         }
-        let rgb = if r_norm < 0.22 {
-            cols[3]
-        } else if (s & 7) == 0 {
-            alert
-        } else if (s & 3) == 0 {
-            cols[1]
-        } else {
-            cols[2]
-        };
-        let bright = (1.0 - r_norm * 0.55) as f32;
-        let core_r = 0.55 + (1.0 - r_norm as f32) * 1.15;
-        fb.dot_glow(
-            px,
-            py,
-            rgb,
-            core_r,
-            core_r * 2.6,
-            0.30 + 0.62 * bright,
-            true,
-        );
+        fb.dot_glow(px, py, star.rgb, star.core_r, star.halo_r, star.alpha, true);
     }
 }
 

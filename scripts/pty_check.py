@@ -103,6 +103,9 @@ def run_case(stack, binary, initial_size, exit_kind, duration, trace_path, resiz
             first_output = time.monotonic() - started
         age = time.monotonic() - started
         if navigate and not navigated and age >= 0.12:
+            os.write(master, b"~\t\t")  # switch to Configurations and back
+            os.write(master, b"toggle fullscreen\r")  # run the command
+            os.write(master, b"8/CC201\rt")  # find a demo flight, lock, resume tour
             os.write(master, b"\t\r")  # select next panel and expand it
             os.write(master, b"a\x1b")  # open/close source inspector
             navigated = True

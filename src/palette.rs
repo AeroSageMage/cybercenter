@@ -128,31 +128,93 @@ impl Palette {
 
     #[inline(always)]
     pub fn remap_color(self, color: Color) -> Color {
-        if self == PHOSPHOR_MINT {
-            return color;
-        }
         let Color::Rgb(r, g, b) = color else {
             return color;
         };
-        match (r, g, b) {
-            (7, 15, 17) => self.base,
-            (11, 23, 25) => self.panel,
-            (18, 37, 37) => self.bar,
-            (5, 11, 14) => self.night_bg,
-            (33, 60, 56) => self.grid,
-            (54, 86, 77) => self.edge,
-            (132, 165, 153) => self.muted,
-            (221, 236, 222) => self.text,
-            (164, 248, 177) => self.primary,
-            (87, 210, 181) => self.secondary,
-            (253, 193, 113) => self.warn,
-            (247, 146, 130) => self.alert,
-            (235, 161, 255) | (209, 159, 204) => self.reticle,
-            (119, 165, 194) | (128, 180, 224) => self.kernel,
-            (31, 91, 70) | (38, 91, 73) => self.fill_a,
-            (74, 159, 116) | (95, 72, 47) => self.fill_b,
-            _ => color,
+        let (packed_gb, slot) = MINT_R_LUT[usize::from(r)];
+        if slot == 0xFF || packed_gb != pack_gb(g, b) || self == PHOSPHOR_MINT {
+            return color;
         }
+        remap_table(self)[usize::from(slot)]
+    }
+}
+
+const fn pack_gb(g: u8, b: u8) -> u16 {
+    ((g as u16) << 8) | b as u16
+}
+
+const fn build_mint_r_lut() -> [(u16, u8); 256] {
+    let mut lut = [(0u16, 0xFFu8); 256];
+    lut[7] = (pack_gb(15, 17), 0);
+    lut[11] = (pack_gb(23, 25), 1);
+    lut[18] = (pack_gb(37, 37), 2);
+    lut[5] = (pack_gb(11, 14), 3);
+    lut[33] = (pack_gb(60, 56), 4);
+    lut[54] = (pack_gb(86, 77), 5);
+    lut[132] = (pack_gb(165, 153), 6);
+    lut[221] = (pack_gb(236, 222), 7);
+    lut[164] = (pack_gb(248, 177), 8);
+    lut[87] = (pack_gb(210, 181), 9);
+    lut[253] = (pack_gb(193, 113), 10);
+    lut[247] = (pack_gb(146, 130), 11);
+    lut[235] = (pack_gb(161, 255), 12);
+    lut[209] = (pack_gb(159, 204), 12);
+    lut[119] = (pack_gb(165, 194), 13);
+    lut[128] = (pack_gb(180, 224), 13);
+    lut[31] = (pack_gb(91, 70), 14);
+    lut[38] = (pack_gb(91, 73), 14);
+    lut[74] = (pack_gb(159, 116), 15);
+    lut[95] = (pack_gb(72, 47), 15);
+    lut
+}
+
+const MINT_R_LUT: [(u16, u8); 256] = build_mint_r_lut();
+const SKIP_SPAN_CAP: usize = 32;
+
+#[inline(always)]
+fn remap_table(target: Palette) -> [Color; 16] {
+    [
+        target.base,
+        target.panel,
+        target.bar,
+        target.night_bg,
+        target.grid,
+        target.edge,
+        target.muted,
+        target.text,
+        target.primary,
+        target.secondary,
+        target.warn,
+        target.alert,
+        target.reticle,
+        target.kernel,
+        target.fill_a,
+        target.fill_b,
+    ]
+}
+
+#[inline(always)]
+fn remap_color_fast(table: &[Color; 16], color: Color) -> Color {
+    let Color::Rgb(r, g, b) = color else {
+        return color;
+    };
+    let (packed_gb, slot) = MINT_R_LUT[usize::from(r)];
+    if slot != 0xFF && packed_gb == pack_gb(g, b) {
+        return table[usize::from(slot)];
+    }
+    color
+}
+
+#[inline(always)]
+fn remap_cell_fast(cell: &mut ratatui::buffer::Cell, table: &[Color; 16]) {
+    cell.fg = remap_color_fast(table, cell.fg);
+    cell.bg = remap_color_fast(table, cell.bg);
+}
+
+#[inline(always)]
+fn remap_slice_fast(slice: &mut [ratatui::buffer::Cell], table: &[Color; 16]) {
+    for cell in slice {
+        remap_cell_fast(cell, table);
     }
 }
 
@@ -164,35 +226,80 @@ pub fn remap_buffer(
     remap_buffer_skip(buf, area, target, &[]);
 }
 
-fn collect_skip_spans(skip: &[ratatui::layout::Rect], y: u16, out: &mut [(u16, u16); 16]) -> usize {
+fn collect_skip_spans(
+    skip: &[ratatui::layout::Rect],
+    y: u16,
+    left: u16,
+    right: u16,
+    out: &mut [(u16, u16); SKIP_SPAN_CAP],
+) -> Option<usize> {
     let mut n = 0;
     for r in skip {
-        if y >= r.top() && y < r.bottom() && n < out.len() {
-            out[n] = (r.left(), r.right());
+        if y < r.top() || y >= r.bottom() {
+            continue;
+        }
+        let l = r.left().max(left);
+        let rr = r.right().min(right);
+        if l < rr {
+            if n == out.len() {
+                return None;
+            }
+            out[n] = (l, rr);
             n += 1;
         }
     }
-    n
+    Some(n)
 }
 
-fn remap_row(
+fn merge_skip_spans(spans: &mut [(u16, u16)], n: usize) -> usize {
+    spans[..n].sort_unstable_by_key(|span| span.0);
+    let mut out = 0;
+    for i in 0..n {
+        let (l, r) = spans[i];
+        if out > 0 && l <= spans[out - 1].1 {
+            spans[out - 1].1 = spans[out - 1].1.max(r);
+        } else {
+            spans[out] = (l, r);
+            out += 1;
+        }
+    }
+    out
+}
+
+fn remap_row_spans(
     slice: &mut [ratatui::buffer::Cell],
     left: u16,
     spans: &[(u16, u16)],
-    target: Palette,
+    table: &[Color; 16],
 ) {
-    if spans.is_empty() {
-        for cell in slice {
-            cell.fg = target.remap_color(cell.fg);
-            cell.bg = target.remap_color(cell.bg);
+    let mut cur = 0usize;
+    for &(l, r) in spans {
+        let start = usize::from(l.saturating_sub(left)).min(slice.len());
+        let stop = usize::from(r.saturating_sub(left)).min(slice.len());
+        if cur < start {
+            remap_slice_fast(&mut slice[cur..start], table);
         }
-        return;
+        cur = cur.max(stop);
     }
+    if cur < slice.len() {
+        remap_slice_fast(&mut slice[cur..], table);
+    }
+}
+
+fn remap_row_scan(
+    slice: &mut [ratatui::buffer::Cell],
+    left: u16,
+    y: u16,
+    skip: &[ratatui::layout::Rect],
+    table: &[Color; 16],
+) {
     for (off, cell) in slice.iter_mut().enumerate() {
-        let x = left + off as u16;
-        if !spans.iter().any(|&(l, r)| x >= l && x < r) {
-            cell.fg = target.remap_color(cell.fg);
-            cell.bg = target.remap_color(cell.bg);
+        let x = left.saturating_add(off as u16);
+        let skipped = skip
+            .iter()
+            .any(|r| y >= r.top() && y < r.bottom() && x >= r.left() && x < r.right());
+        if !skipped {
+            remap_cell_fast(cell, table);
         }
     }
 }
@@ -210,19 +317,21 @@ pub fn remap_buffer_skip(
     if clipped.is_empty() {
         return;
     }
+    let table = remap_table(target);
     let buf_w = usize::from(buf.area.width);
     let x0 = usize::from(clipped.left() - buf.area.x);
     let x1 = x0 + usize::from(clipped.width);
-    let mut spans = [(0u16, 0u16); 16];
+    let mut spans = [(0u16, 0u16); SKIP_SPAN_CAP];
     for y in clipped.top()..clipped.bottom() {
-        let n = collect_skip_spans(skip, y, &mut spans);
         let row = usize::from(y - buf.area.y) * buf_w;
-        remap_row(
-            &mut buf.content[row + x0..row + x1],
-            clipped.left(),
-            &spans[..n],
-            target,
-        );
+        let slice = &mut buf.content[row + x0..row + x1];
+        match collect_skip_spans(skip, y, clipped.left(), clipped.right(), &mut spans) {
+            Some(n) => {
+                let merged = merge_skip_spans(&mut spans, n);
+                remap_row_spans(slice, clipped.left(), &spans[..merged], &table);
+            }
+            None => remap_row_scan(slice, clipped.left(), y, skip, &table),
+        }
     }
 }
 
@@ -373,6 +482,103 @@ const ULTRAVIOLET: Palette = Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    const REFERENCE_MAP: [((u8, u8, u8), usize); 20] = [
+        ((7, 15, 17), 0),
+        ((11, 23, 25), 1),
+        ((18, 37, 37), 2),
+        ((5, 11, 14), 3),
+        ((33, 60, 56), 4),
+        ((54, 86, 77), 5),
+        ((132, 165, 153), 6),
+        ((221, 236, 222), 7),
+        ((164, 248, 177), 8),
+        ((87, 210, 181), 9),
+        ((253, 193, 113), 10),
+        ((247, 146, 130), 11),
+        ((235, 161, 255), 12),
+        ((209, 159, 204), 12),
+        ((119, 165, 194), 13),
+        ((128, 180, 224), 13),
+        ((31, 91, 70), 14),
+        ((38, 91, 73), 14),
+        ((74, 159, 116), 15),
+        ((95, 72, 47), 15),
+    ];
+
+    fn reference_table(target: Palette) -> [Color; 16] {
+        [
+            target.base,
+            target.panel,
+            target.bar,
+            target.night_bg,
+            target.grid,
+            target.edge,
+            target.muted,
+            target.text,
+            target.primary,
+            target.secondary,
+            target.warn,
+            target.alert,
+            target.reticle,
+            target.kernel,
+            target.fill_a,
+            target.fill_b,
+        ]
+    }
+
+    fn reference_remap_color(target: Palette, color: Color) -> Color {
+        if target == PHOSPHOR_MINT {
+            return color;
+        }
+        let Color::Rgb(r, g, b) = color else {
+            return color;
+        };
+        let table = reference_table(target);
+        for (key, slot) in REFERENCE_MAP {
+            if key == (r, g, b) {
+                return table[slot];
+            }
+        }
+        color
+    }
+
+    fn reference_remap_skip(buf: &mut Buffer, area: Rect, target: Palette, skip: &[Rect]) {
+        if target == PHOSPHOR_MINT {
+            return;
+        }
+        let clipped = area.intersection(buf.area);
+        if clipped.is_empty() {
+            return;
+        }
+        for y in clipped.top()..clipped.bottom() {
+            for x in clipped.left()..clipped.right() {
+                let skipped = skip
+                    .iter()
+                    .any(|r| y >= r.top() && y < r.bottom() && x >= r.left() && x < r.right());
+                if !skipped {
+                    let cell = &mut buf[(x, y)];
+                    cell.fg = reference_remap_color(target, cell.fg);
+                    cell.bg = reference_remap_color(target, cell.bg);
+                }
+            }
+        }
+    }
+
+    fn seeded_buffer(area: Rect) -> Buffer {
+        let mut buf = Buffer::empty(area);
+        for (i, cell) in buf.content.iter_mut().enumerate() {
+            let ((r, g, b), _) = REFERENCE_MAP[i % REFERENCE_MAP.len()];
+            cell.fg = rgb(r, g, b);
+            cell.bg = if i % 3 == 0 {
+                rgb(1, 2, 3)
+            } else {
+                rgb(b, r, g)
+            };
+        }
+        buf
+    }
 
     fn luminance(color: Color) -> f32 {
         let Color::Rgb(r, g, b) = color else {
@@ -481,5 +687,101 @@ mod tests {
         assert_eq!(palette.ink(Color::White), palette.text);
         assert_eq!(palette.ink(Color::DarkGray), palette.muted);
         assert_eq!(palette.ink(Color::Indexed(42)), Color::Indexed(42));
+    }
+    #[test]
+    fn all_mint_rgb_triples_match_reference_across_themes() {
+        for theme in ThemeId::ALL {
+            let palette = theme.palette();
+            for ((r, g, b), _) in REFERENCE_MAP {
+                let color = rgb(r, g, b);
+                assert_eq!(
+                    palette.remap_color(color),
+                    reference_remap_color(palette, color),
+                    "{} {:?}",
+                    theme.name(),
+                    color
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn non_matching_and_non_rgb_colors_stay_untouched() {
+        let unchanged = [
+            Color::Reset,
+            Color::Green,
+            Color::Indexed(42),
+            rgb(1, 2, 3),
+            rgb(7, 15, 18),
+            rgb(8, 15, 17),
+            rgb(255, 238, 180),
+        ];
+        for theme in ThemeId::ALL {
+            let palette = theme.palette();
+            for color in unchanged {
+                assert_eq!(palette.remap_color(color), color);
+            }
+        }
+    }
+
+    #[test]
+    fn overlapping_unsorted_skip_rects_are_bit_exact() {
+        let area = Rect::new(0, 0, 40, 12);
+        let target = ThemeId::AmberCrt.palette();
+        let mut skip = Vec::new();
+        for i in 0..24u16 {
+            let x = (71u16 - i * 3) % 37;
+            skip.push(Rect::new(x, 0, 4, 12));
+        }
+        let mut actual = seeded_buffer(area);
+        let mut reference = actual.clone();
+        remap_buffer_skip(&mut actual, area, target, &skip);
+        reference_remap_skip(&mut reference, area, target, &skip);
+        assert_eq!(actual, reference);
+    }
+
+    #[test]
+    fn more_than_32_skip_rects_fall_back_without_dropping_any() {
+        let area = Rect::new(0, 0, 40, 12);
+        let target = ThemeId::Ultraviolet.palette();
+        let mut skip = Vec::new();
+        for i in 0..40u16 {
+            skip.push(Rect::new((i * 7) % 38, 0, 3, 12));
+        }
+        let mut actual = seeded_buffer(area);
+        let mut reference = actual.clone();
+        remap_buffer_skip(&mut actual, area, target, &skip);
+        reference_remap_skip(&mut reference, area, target, &skip);
+        assert_eq!(actual, reference);
+    }
+
+    #[test]
+    fn touching_skip_spans_merge_and_stay_bit_exact() {
+        let area = Rect::new(0, 0, 32, 8);
+        let target = ThemeId::ArcticRadar.palette();
+        let skip = [
+            Rect::new(12, 0, 8, 8),
+            Rect::new(6, 0, 6, 8),
+            Rect::new(0, 0, 6, 8),
+            Rect::new(20, 0, 2, 8),
+        ];
+        let mut actual = seeded_buffer(area);
+        let mut reference = actual.clone();
+        remap_buffer_skip(&mut actual, area, target, &skip);
+        reference_remap_skip(&mut reference, area, target, &skip);
+        assert_eq!(actual, reference);
+    }
+
+    #[test]
+    fn non_zero_buffer_origin_is_bit_exact() {
+        let buf_area = Rect::new(7, 5, 30, 9);
+        let draw_area = Rect::new(3, 2, 36, 12);
+        let target = ThemeId::CrimsonOps.palette();
+        let skip = [Rect::new(10, 5, 5, 4), Rect::new(24, 8, 6, 4)];
+        let mut actual = seeded_buffer(buf_area);
+        let mut reference = actual.clone();
+        remap_buffer_skip(&mut actual, draw_area, target, &skip);
+        reference_remap_skip(&mut reference, draw_area, target, &skip);
+        assert_eq!(actual, reference);
     }
 }
