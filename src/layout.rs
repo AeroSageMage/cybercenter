@@ -190,10 +190,10 @@ pub fn page_size(mode: DeskLayout, body: Rect, capacity: usize) -> usize {
 }
 
 /// Picks default ControlDesk side pins from `page` excluding `hero`, preserving the classic
-/// 16-channel Control Wall composition when present.
+/// Control Wall composition when present.
 pub fn default_desk_pins(page: &[usize], hero: usize) -> [Option<usize>; 5] {
     let order: &[usize] = match page.len() {
-        16 => &[11, 15, 0, 6, 4, 9],
+        16.. => &[11, 15, 0, 6, 4, 9],
         14.. => &[9, 13, 0, 5, 3, 8],
         13 => &[8, 12, 0, 5, 3, 9],
         _ => &[8, 9, 0, 5, 3, 7],

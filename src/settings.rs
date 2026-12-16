@@ -382,7 +382,7 @@ impl Settings {
     }
     fn replace_slot_kind(&mut self, slot: usize, kind: Kind) {
         let count = self.config.dashboards[self.dashboard].widgets.len();
-        if slot > count || (slot == count && count == 16) {
+        if slot > count || (slot == count && count == crate::config::MAX_DASHBOARD_WIDGETS) {
             return;
         }
         if slot == count {
@@ -1450,7 +1450,7 @@ impl Settings {
             );
             add(Field::Slot(i), &label, value);
         }
-        if widgets.len() < 16 {
+        if widgets.len() < crate::config::MAX_DASHBOARD_WIDGETS {
             add(Field::AddSlot, "Add widget", "Open picker".into());
         }
     }

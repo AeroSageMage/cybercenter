@@ -910,8 +910,8 @@ pub fn panel_count(state: &ViewState) -> usize {
 pub fn capacity(width: u16, height: u16) -> usize {
     if width < 64 || height < 18 {
         1
-    } else if width >= 132 && height >= 34 {
-        16
+    } else if width >= 132 && height >= 28 {
+        24
     } else {
         6
     }
@@ -1283,7 +1283,7 @@ fn instance_snapshots<'a>(
 fn demo_sources_get(sig: u64) -> Option<std::sync::Arc<Sources>> {
     DEMO_SOURCES.with(|cache| {
         let borrow = cache.borrow();
-        let slot = (sig as usize) & 15;
+        let slot = (sig as usize) & 31;
         borrow[slot]
             .as_ref()
             .filter(|(k, _)| *k == sig)
@@ -1293,7 +1293,7 @@ fn demo_sources_get(sig: u64) -> Option<std::sync::Arc<Sources>> {
 
 fn demo_sources_put(sig: u64, sources: &std::sync::Arc<Sources>) {
     DEMO_SOURCES.with(|cache| {
-        let slot = (sig as usize) & 15;
+        let slot = (sig as usize) & 31;
         cache.borrow_mut()[slot] = Some((sig, std::sync::Arc::clone(sources)));
     });
 }
@@ -1301,7 +1301,7 @@ fn demo_sources_put(sig: u64, sources: &std::sync::Arc<Sources>) {
 type DemoSourcesSlot = Option<(u64, std::sync::Arc<Sources>)>;
 
 thread_local! {
-    static DEMO_SOURCES: std::cell::RefCell<[DemoSourcesSlot; 16]> =
+    static DEMO_SOURCES: std::cell::RefCell<[DemoSourcesSlot; 32]> =
         std::cell::RefCell::new(std::array::from_fn(|_| None));
 }
 
@@ -1469,7 +1469,7 @@ fn demo_cache_key(key: &str, widget: &crate::config::Widget, seed: u64, q_tick: 
 fn demo_cache_get(sig: u64) -> Option<Snapshot> {
     DEMO_CACHE.with(|cache| {
         let borrow = cache.borrow();
-        let slot = (sig as usize) & 15;
+        let slot = (sig as usize) & 31;
         borrow[slot]
             .as_ref()
             .filter(|(k, _)| *k == sig)
@@ -1479,13 +1479,13 @@ fn demo_cache_get(sig: u64) -> Option<Snapshot> {
 
 fn demo_cache_put(sig: u64, snap: &Snapshot) {
     DEMO_CACHE.with(|cache| {
-        let slot = (sig as usize) & 15;
+        let slot = (sig as usize) & 31;
         cache.borrow_mut()[slot] = Some((sig, snap.clone()));
     });
 }
 
 thread_local! {
-    static DEMO_CACHE: std::cell::RefCell<[Option<(u64, Snapshot)>; 16]> =
+    static DEMO_CACHE: std::cell::RefCell<[Option<(u64, Snapshot)>; 32]> =
         std::cell::RefCell::new(std::array::from_fn(|_| None));
 }
 
@@ -2056,7 +2056,7 @@ mod tests {
     #[test]
     fn source_info_distinguishes_local_art() {
         assert!(source_lines(Kind::Matrix, &BTreeMap::new(), 0)[0].contains("LOCAL"));
-        assert_eq!(panel_count(&state()), 16);
+        assert_eq!(panel_count(&state()), 24);
         assert_eq!(utc_stamp(1_704_067_200), "2024-01-01 00:00:00 UTC");
         let display = BTreeMap::new();
         assert!(
@@ -2114,6 +2114,7 @@ mod tests {
     #[test]
     fn live_missing_data_is_honest_and_ascii_is_complete() {
         let mut view = state();
+        view.selected = 0;
         view.mode = Mode::Live;
         view.ascii = true;
         view.tick = 30;
@@ -2157,7 +2158,7 @@ mod tests {
         view.config.dashboards[0].widgets[4].kind = Kind::Weather;
         assert_eq!(view.widget().kind, Kind::Weather);
         assert!(text(&screen(160, 50, &view)).contains("5 WEATHER"));
-        assert_eq!(panel_count(&view), 16);
+        assert_eq!(panel_count(&view), 24);
     }
     #[test]
     fn duplicate_instances_resolve_only_their_own_snapshots() {

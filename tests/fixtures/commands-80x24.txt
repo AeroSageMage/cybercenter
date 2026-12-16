@@ -1,4 +1,4 @@
-┌ [Tab] COMMANDS | CONFIGURATIONS ───────────────────────────────── 19 matches ┐
+┌ [Tab] COMMANDS | CONFIGURATIONS ───────────────────────────────── 27 matches ┐
 │                                                                              │
 │  ~ channel▏                                                                  │
 │                                                                              │
@@ -23,4 +23,4 @@
 │ ↑↓ Select   Enter Run   Tab Configurations   Esc Close                       │
 └──────────────────────────────────────────────────────────────────────────────┘
 
-Styled buffer FNV: b47196cd7575dee0
+Styled buffer FNV: 80736c2faff3d363

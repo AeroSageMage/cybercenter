@@ -1,52 +1,52 @@
 ▌CYBERCENTER ┃ 01/02 ▸ Control wall ┃ » [INFO · THREAT] NetAPI feed: 33,849 compromised IPs across 14 regions               ▂▃▃▅ 42%  ┃  ◆ DEMO  ┃ 00:00:01 UTC▐
- ┌ CHANNELS ────── 01–16 ──┐ ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────── [SIM] ━━┓ ┌ 12 SYSTEM TELEMETRY ─────────── SIM ┐
- │                         │ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave                A/D Mode ┃ │ CPU                           31.3% │
- │ 01 MARKET TAPE         3│ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
- │    AAPL 81.71 +┌ [Tab] COMMANDS | CONFIGURATIONS ─────────────────────────────────────────────────────────────────────────────────────────┐    ⠈    ⠈    ⠈ │
- │ 02 WEATHER     │ SECTIONS                      1 MARKET TAPE                                                                              │⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
- │    San Francisc│ Home                         01/02  Control wall                                                                         │⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
- │ 03 WEATHER RADA│ Visible Widgets                                                                                                          │⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
- │    6 storms · 6│ Channels                     ▸ Widget type              MARKET TAPE  ▸ Replace                                           │······    43.3% │
- │ 04 SOLAR ACTIVI│ Display                        Custom title                                                                              │···  39%  V:50% │
- │    FLARE C1.3  │ Feeds & Refresh                Accent color             cyan                                                             │↓1.5M/s ↑425K/s │
- │▸05 AUDIO ANALYZ│ Dashboards                     Animation                On                                                               │ R31M/s W5.7M/s │
- │    Audio deck: │ Rotation                       Animation speed          1                                                                │      Load 2.82 │
- │ 06 WIREFRAME   │ Finnhub                        Symbols (CSV)            AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, SPY                   │                │
- │    Trefoil knot│ OpenSky                        Refresh seconds          30                                                               │                │
- │ 07 ORBITAL OBJE│ Top Bar                        Finnhub provider →                                                                        │                │
- │    23 objects  │  1 MARKET TAPE                                                                                                           │────────────────┘
- │ 08 AIR TRAFFIC │  2 WEATHER                                                                                                               │
- │    36 aircraft │  3 WEATHER RADAR                                                                                                         │───────── OPSEC ┐
- │ 09 NETWORK THRE│  4 SOLAR ACTIVITY                                                                                                        │ipes4D   Term   │
- │    6 reported s│  5 AUDIO ANALYZER                                                                                                        │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 10 GLOBAL THREA│  6 WIREFRAME                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    33849 IPs · │  7 ORBITAL OBJECTS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 11 SEISMOLOGY  │  8 AIR TRAFFIC                                                                                                           │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    44 events · │  9 NETWORK THREATS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 12 SYSTEM TELEM│ 10 GLOBAL THREATS                                                                                                        │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    CPU  31.3%  │ 11 SEISMOLOGY                                                                                                            │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 13 MATRIX      │ 12 SYSTEM TELEMETRY                                                                                                      │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    Falling glyp│ 13 MATRIX                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 14 STARFIELD   │ 14 STARFIELD                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │    Depth projec│ 15 PLASMA                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
- │ 15 PLASMA      │ 16 OPSEC MAINFRAME                                                                                                       │────────────────┘
- │    Interference│                                                                                                                          │
- │ 16 OPSEC MAINFR│                                                                                                                          │─────────── SIM ┐
- │    Mainframe br│                                                                                                                          │Relief  [TOUR]  │
- │                │                                                                                                                          │PS              │
- │                │                                                                                                                          │ 4759 IPS       │
- │                │                                                                                                                          │                │
- │                │                                                                                                                          │ploit AS14061   │
- │                │                                                                                                                          │                │
+ ┌ CHANNELS ────── 01–24 ──┐ ┏━━ ▸ 05 AUDIO ANALYZER ──────────────────────────────────────────────────────── [SIM] ━━┓ ┌ 12 SYSTEM TELEMETRY ─────────── SIM ┐
+ │ 01 MARKET TAPE         3│ ┃  Wave   FFT   XY Phase   Waterfall   Radial   VU/RTA   3D Wave                A/D Mode ┃ │ CPU                           31.3% │
+ │ 02 WEATHER             ·│ │  MICROPHONE                                                        DEMO  PK -3.5 dBFS  │ │ 100 ⠁ ⠁ ⠁⠁⠁ ⠁ ⠁ ⠁ ⠁⠈⠁ ⠁ ⠉ ⠁ ⠁⠈⠁ ⠁ ⠉ │
+ │ 03 WEATHER RADA┌ [Tab] COMMANDS | CONFIGURATIONS ─────────────────────────────────────────────────────────────────────────────────────────┐    ⠈    ⠈    ⠈ │
+ │ 04 SOLAR ACTIVI│ SECTIONS                      1 MARKET TAPE                                                                              │⠄ ⠄ ⢀⠤⠤⠒⠒⠤⢄⣀⣀⡀⠌ │
+ │▸05 AUDIO ANALYZ│ Home                         01/02  Control wall                                                                         │⠒⠒⠒⠒⠋ ⠅⠅⠅⠅⢐⠅⢕⠈⠒ │
+ │ 06 WIREFRAME   │ Visible Widgets                                                                                                          │⠤⠤⠔⠒⠒⠒⠒⠒⠦⠤⠤⠤⠴⠒⠢ │
+ │ 07 ORBITAL OBJE│ Channels                     ▸ Widget type              MARKET TAPE  ▸ Replace                                           │······    43.3% │
+ │ 08 AIR TRAFFIC │ Display                        Custom title                                                                              │···  39%  V:50% │
+ │ 09 NETWORK THRE│ Feeds & Refresh                Accent color             cyan                                                             │↓1.5M/s ↑425K/s │
+ │ 10 GLOBAL THREA│ Dashboards                     Animation                On                                                               │ R31M/s W5.7M/s │
+ │ 11 SEISMOLOGY  │ Rotation                       Animation speed          1                                                                │      Load 2.82 │
+ │ 12 SYSTEM TELEM│ Finnhub                        Symbols (CSV)            AAPL, MSFT, NVDA, GOOGL, AMZN, META, TSLA, SPY                   │                │
+ │ 13 MATRIX      │ OpenSky                        Refresh seconds          30                                                               │                │
+ │ 14 STARFIELD   │ Top Bar                        Finnhub provider →                                                                        │                │
+ │ 15 PLASMA      │  1 MARKET TAPE                                                                                                           │────────────────┘
+ │ 16 OPSEC MAINFR│  2 WEATHER                                                                                                               │
+ │ 17 COASTAL SIGN│  3 WEATHER RADAR                                                                                                         │───────── OPSEC ┐
+ │ 18 GRID PULSE  │  4 SOLAR ACTIVITY                                                                                                        │ipes4D   Term   │
+ │ 19 WAVE WATCH  │  5 AUDIO ANALYZER                                                                                                        │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 20 RIVER GAUGE │  6 WIREFRAME                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 21 YIELD CURVE │  7 ORBITAL OBJECTS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 22 AIR QUALITY │  8 AIR TRAFFIC                                                                                                           │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 23 STATUS DECK │  9 NETWORK THREATS                                                                                                       │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │ 24 RELEASE RADA│ 10 GLOBAL THREATS                                                                                                        │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 11 SEISMOLOGY                                                                                                            │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 12 SYSTEM TELEMETRY                                                                                                      │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 13 MATRIX                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 14 STARFIELD                                                                                                             │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 15 PLASMA                                                                                                                │▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│
+ │                │ 16 OPSEC MAINFRAME                                                                                                       │────────────────┘
+ │                │ 17 COASTAL SIGNAL                                                                                                        │
+ │                │ 18 GRID PULSE                                                                                                            │─────────── SIM ┐
+ │                │ 19 WAVE WATCH                                                                                                            │Relief  [TOUR]  │
+ │                │ 20 RIVER GAUGE                                                                                                           │PS              │
+ │                │ 21 YIELD CURVE                                                                                                           │ 4759 IPS       │
+ │                │ 22 AIR QUALITY                                                                                                           │                │
+ │                │ 23 STATUS DECK                                                                                                           │ploit AS14061   │
+ │                │ 24 RELEASE RADAR                                                                                                         │                │
  │                │                                                                                                                          │                │
  │                │                                                                                                                          │                │
  │                │                                                                                                                          │                │
  │                │ ↑/↓ or W/S Field   Enter/E/Space Activate   ←/A/Esc Sections                                                             │                │
  │                │ [/] Dashboard   Ctrl+S Save   Tab Commands                                                                               │                │
  │                └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                │
- │ 16 channels             │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │W/S Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
+ │                         │ │   77.23 ⢕⢕⠈⠅⠅⢕⡀⢐⢕⢐⢐⠅⢕⠛⠣⠎⠈⣶⢾⠁⠅⠅⠅⠅⠅⢕⡀ ⢕⢐ │ │W/S Pick  +/- Zoom  V View  T Lock/Tour  │ │                                         │
  └─────────────────────────┘ └────────────────────────────────────────┘ └─────────────────────────────────────────┘ └─────────────────────────────────────────┘
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  WASD Move  E Engage  R Replace  G Config  V Layout  T Rotate  Tab Ch  C Theme  X Src  ~ Cmds  Z Help  QQ Quit     ▸ RUN  /  MINT · DESK  /  30 FPS  /  ROTATE
 
-Styled buffer FNV: 6fb8306c97e6d379
+Styled buffer FNV: 388ca416c2dfa65b

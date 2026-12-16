@@ -60,45 +60,6 @@ pub(super) fn draw_into(frame: &mut Frame, state: &ViewState, raw: &Sources, hit
     footer(frame, area, state, hits);
 }
 
-struct SnapshotCache<'a> {
-    entries: Vec<(usize, ReadySources<'a>)>,
-}
-
-impl<'a> SnapshotCache<'a> {
-    fn new() -> Self {
-        Self {
-            entries: Vec::with_capacity(22),
-        }
-    }
-
-    fn insert(&mut self, index: usize, sources: ReadySources<'a>) {
-        self.entries.push((index, sources));
-    }
-
-    fn get_or_insert_with(
-        &mut self,
-        index: usize,
-        make: impl FnOnce() -> ReadySources<'a>,
-    ) -> &ReadySources<'a> {
-        let pos = match self.entries.iter().position(|(i, _)| *i == index) {
-            Some(pos) => pos,
-            None => {
-                self.entries.push((index, make()));
-                self.entries.len() - 1
-            }
-        };
-        &self.entries[pos].1
-    }
-
-    fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    fn iter(&self) -> impl Iterator<Item = (usize, &ReadySources<'a>)> {
-        self.entries.iter().map(|(i, sources)| (*i, sources))
-    }
-}
-
 fn wall(
     frame: &mut Frame,
     area: Rect,
@@ -109,21 +70,18 @@ fn wall(
 ) {
     let count = capacity(frame.area().width, frame.area().height);
     let plan = state.layout_plan(area, count, enabled);
-    let mut cached = SnapshotCache::new();
     if let Some(rail) = plan.rail {
-        for &index in enabled.iter().skip(plan.page_start).take(plan.page_len) {
-            cached.insert(index, instance_snapshots(state, index, raw));
-        }
-        directory(frame, rail, state, &plan, &cached, hits);
+        let end = (plan.page_start + plan.page_len).min(enabled.len());
+        let indices = &enabled[plan.page_start..end];
+        directory(frame, rail, state, &plan, indices, hits);
     }
     let rail_focused = plan.rail.is_some()
         && state.nav.focus == FocusMode::Mainframe
         && state.nav.zone == DeskZone::Rail;
     for slot in plan.panes_slice().iter().flatten() {
-        let data =
-            cached.get_or_insert_with(slot.index, || instance_snapshots(state, slot.index, raw));
+        let data = instance_snapshots(state, slot.index, raw);
         let pfocus = pane_focus(state, slot.index, rail_focused);
-        pane(frame, slot.rect, state, slot.index, pfocus, data, hits);
+        pane(frame, slot.rect, state, slot.index, pfocus, &data, hits);
     }
 }
 
@@ -138,16 +96,16 @@ fn pane_focus(state: &ViewState, index: usize, rail_focused: bool) -> PaneFocus 
     }
 }
 
-fn directory<'a>(
+fn directory(
     frame: &mut Frame,
     rect: Rect,
     state: &ViewState,
     plan: &LayoutPlan,
-    data: &SnapshotCache<'a>,
+    indices: &[usize],
     hits: &mut HitMap,
 ) {
     let start = plan.page_start;
-    let tag = format!("{:02}–{:02}", start + 1, start + data.len());
+    let tag = format!("{:02}–{:02}", start + 1, start + indices.len());
     let rail_focus = if state.nav.focus == FocusMode::Mainframe && state.nav.zone == DeskZone::Rail
     {
         PaneFocus::Highlighted
@@ -171,73 +129,34 @@ fn directory<'a>(
     if inner.is_empty() {
         return;
     }
-    let stride = ((inner.height.saturating_sub(1) as usize / data.len().max(1)).clamp(1, 3)) as u16;
-    let top = u16::from(inner.height as usize > data.len() * stride as usize + 1);
-    for (n, (i, sources)) in data.iter().enumerate() {
-        let y = top + n as u16 * stride;
-        hits.push(
-            Rect::new(
-                inner.x,
-                inner.y + y,
-                inner.width,
-                stride.min(inner.height.saturating_sub(y)),
-            ),
-            HitTarget::RailSlot(i),
-        );
-        directory_entry(frame, row(inner, y), state, plan, i);
-        if stride > 1 {
-            directory_summary(frame, row(inner, y + 1), state, i, sources);
-        }
-    }
-    directory_footer(
-        frame,
-        inner,
-        state,
-        start,
-        data.len(),
-        top + data.len() as u16 * stride,
-    );
-}
-
-fn directory_summary(
-    frame: &mut Frame,
-    r: Rect,
-    state: &ViewState,
-    i: usize,
-    sources: &dyn SnapshotLookup,
-) {
-    let w = &state.widgets()[i];
-    let mut s = summary(w, sources);
-    if state.mode == Mode::Default && origin(w.kind, sources, state.mode) == "SIM" {
-        s = format!("SIM · {s}");
-    }
-    theme::ellipsize(frame.buffer_mut(), inset_left(r, 4), &s, fg(MUTED));
-}
-
-fn directory_footer(
-    frame: &mut Frame,
-    inner: Rect,
-    state: &ViewState,
-    start: usize,
-    count: usize,
-    used: u16,
-) {
-    if used >= inner.height {
-        return;
-    }
     let size = capacity(frame.area().width, frame.area().height);
     let pages = panel_count(state).div_ceil(size);
-    let status = if pages > 1 {
-        format!(" PgUp/Dn  {}/{}", start / size + 1, pages)
-    } else {
-        format!(" {count} channels")
-    };
-    write(
-        frame.buffer_mut(),
-        row(inner, inner.height - 1),
-        &status,
-        fg(MUTED),
-    );
+    let show_pager = pages > 1 && inner.height > 1;
+    let rows = usize::from(inner.height.saturating_sub(u16::from(show_pager)));
+    let scroll = rail_scroll(indices, state.selected, rows);
+    for (n, &i) in indices.iter().skip(scroll).take(rows).enumerate() {
+        let line = row(inner, n as u16);
+        hits.push(line, HitTarget::RailSlot(i));
+        directory_entry(frame, line, state, plan, i);
+    }
+    if show_pager {
+        let status = format!(" PgUp/Dn  {}/{}", start / size + 1, pages);
+        write(
+            frame.buffer_mut(),
+            row(inner, inner.height - 1),
+            &status,
+            fg(MUTED),
+        );
+    }
+}
+
+fn rail_scroll(indices: &[usize], selected: usize, rows: usize) -> usize {
+    if indices.len() <= rows || rows == 0 {
+        return 0;
+    }
+    let pos = indices.iter().position(|&i| i == selected).unwrap_or(0);
+    pos.saturating_sub(rows / 2)
+        .min(indices.len().saturating_sub(rows))
 }
 
 fn directory_entry(frame: &mut Frame, r: Rect, state: &ViewState, plan: &LayoutPlan, i: usize) {
@@ -280,130 +199,6 @@ fn rail_slot_badge(plan: &LayoutPlan, widget_index: usize, ascii: bool) -> &'sta
         _ if ascii => ".",
         _ => "·",
     }
-}
-
-fn inset_left(r: Rect, n: u16) -> Rect {
-    let n = r.width.min(n);
-    Rect::new(r.x + n, r.y, r.width - n, r.height)
-}
-
-fn summary(widget: &Widget, sources: &dyn SnapshotLookup) -> String {
-    if let Some(text) = structural_summary(widget, sources) {
-        return text;
-    }
-    let Some(key) = widget.kind.source_key() else {
-        return widget.kind.description().into();
-    };
-    let Some(s) = sources.get(key) else {
-        return "AWAITING SOURCE".into();
-    };
-    finish_summary(s, kind_summary(widget.kind, s))
-}
-
-fn structural_summary(widget: &Widget, sources: &dyn SnapshotLookup) -> Option<String> {
-    match widget.kind {
-        Kind::Wireframe => Some(widget.mesh.name().into()),
-        Kind::Globe => {
-            let mut count = 0;
-            sources.visit(&mut |_, snap| count += snap.points.len());
-            Some(format!("{count} map points"))
-        }
-        _ => None,
-    }
-}
-
-fn kind_summary(kind: Kind, s: &Snapshot) -> String {
-    match kind {
-        _ if !s.has_observations() && s.error.is_some() => "SOURCE ERROR".into(),
-        _ if !s.has_observations() => "AWAITING SOURCE".into(),
-        Kind::Satellites => format!("{} objects", s.points.len()),
-        Kind::Threats => threat_summary(s),
-        Kind::GlobalThreats => global_threat_summary(s),
-        Kind::Weather => weather_summary(s),
-        Kind::Seismology => s
-            .seismic
-            .as_ref()
-            .map(|r| format!("{} events · M{:.1}", r.events.len(), r.max_magnitude))
-            .unwrap_or_default(),
-        Kind::WeatherRadar => s
-            .radar
-            .as_ref()
-            .map(|r| format!("{} storms · {} active", r.cyclones.len(), r.active_count))
-            .unwrap_or_default(),
-        Kind::Flights => format!("{} aircraft", s.points.len()),
-        Kind::System => system_summary(s),
-        Kind::GridPulse => grid_summary(s),
-        _ => generic_line_summary(s),
-    }
-}
-
-fn threat_summary(s: &Snapshot) -> String {
-    s.threats
-        .as_ref()
-        .and_then(|r| r.sources.as_ref())
-        .map(|r| format!("{} reported sources", r.len()))
-        .unwrap_or_else(|| format!("{} map points", s.points.len()))
-}
-
-fn global_threat_summary(s: &Snapshot) -> String {
-    s.threats
-        .as_ref()
-        .and_then(|r| r.indicators.as_ref())
-        .map(|i| format!("{} IPs · {} CC", i.total, i.countries.len()))
-        .unwrap_or_else(|| "World threat grid".into())
-}
-
-fn weather_summary(s: &Snapshot) -> String {
-    s.lines
-        .first()
-        .map(|line| {
-            let fields: Vec<_> = line
-                .split_whitespace()
-                .take_while(|field| !field.contains("°C"))
-                .collect();
-            let city = fields.join(" ");
-            let temp = line
-                .split_whitespace()
-                .find(|field| field.contains("°C"))
-                .unwrap_or("");
-            format!("{city} {temp}")
-        })
-        .unwrap_or_default()
-}
-
-fn grid_summary(s: &Snapshot) -> String {
-    s.grid.as_ref().map_or_else(
-        || "AWAITING SOURCE".into(),
-        |g| match (&g.mix, g.periods.len()) {
-            (Some(mix), n) if n > 0 => format!("{} fuels · {n} periods", mix.fuels.len()),
-            (Some(mix), _) => format!("{} fuel shares", mix.fuels.len()),
-            (None, n) => format!("{n} periods"),
-        },
-    )
-}
-
-fn generic_line_summary(s: &Snapshot) -> String {
-    s.lines
-        .first()
-        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-        .unwrap_or_else(|| "AWAITING SOURCE".into())
-}
-
-fn finish_summary(s: &Snapshot, detail: String) -> String {
-    if s.error.is_some() && s.has_observations() && !s.source.starts_with("LOCAL DISPLAY DATA") {
-        format!("CACHED · {detail}")
-    } else {
-        detail
-    }
-}
-
-fn system_summary(s: &Snapshot) -> String {
-    let cpu = match s.host.as_deref() {
-        Some(h) => h.latest().and_then(|v| v.cpu).map(|c| c.busy),
-        None => s.values.first().copied(),
-    };
-    cpu.map(|v| format!("CPU  {v:.1}%"))
-        .unwrap_or_else(|| "CPU sampling".into())
 }
 
 pub(super) fn origin(kind: Kind, data: &dyn SnapshotLookup, mode: Mode) -> &'static str {
@@ -930,39 +725,46 @@ mod tests {
 
     #[test]
     fn rail_distinguishes_waiting_failure_cached_and_simulated() {
-        let widget = Widget::new(Kind::Weather, &crate::config::Config::default());
         let mut data = Sources::new();
         assert_eq!(origin(Kind::Weather, &data, Mode::Live), "WAIT");
-        assert_eq!(summary(&widget, &data), "AWAITING SOURCE");
         let mut snapshot = Snapshot {
             error: Some("timed out".into()),
             ..Snapshot::default()
         };
         data.insert("weather".into(), snapshot.clone());
         assert_eq!(origin(Kind::Weather, &data, Mode::Live), "ERROR");
-        assert_eq!(summary(&widget, &data), "SOURCE ERROR");
         snapshot.lines.push("San Francisco 12°C".into());
         data.insert("weather".into(), snapshot.clone());
         assert_eq!(origin(Kind::Weather, &data, Mode::Live), "CACHED");
-        assert_eq!(summary(&widget, &data), "CACHED · San Francisco 12°C");
         snapshot.source = "LOCAL DISPLAY DATA".into();
         data.insert("weather".into(), snapshot);
         assert_eq!(origin(Kind::Weather, &data, Mode::Default), "SIM");
-        assert_eq!(summary(&widget, &data), "San Francisco 12°C");
     }
 
     #[test]
-    fn grid_rail_reports_live_data_instead_of_waiting() {
-        let widget = Widget::new(Kind::GridPulse, &crate::config::Config::default());
-        let mut snapshot = Snapshot::default();
-        crate::grid_view::demo(&mut snapshot);
-        let data = Sources::from([("grid".into(), snapshot)]);
-        assert_eq!(summary(&widget, &data), "6 fuels · 96 periods");
+    fn condensed_rail_lists_all_24_channels_without_footer_or_padding() {
+        let state = control_desk_state(24, 16);
+        let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &state, &Sources::new()))
+            .unwrap();
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("01–24"));
+        assert!(text.contains("17 COASTAL SIGNAL"));
+        assert!(text.contains("24 RELEASE RADAR"));
+        assert!(!text.contains("24 channels"));
+        assert!(!text.contains("16 channels"));
     }
 
     #[test]
-    fn control_desk_page_two_with_28_widgets_does_not_overflow_snapshot_cache() {
-        let state = control_desk_state(28, 20);
+    fn control_desk_page_two_with_28_widgets_renders_cleanly() {
+        let state = control_desk_state(28, 25);
         assert_eq!(state.enabled_widget_indices().len(), 28);
         let mut terminal = Terminal::new(TestBackend::new(160, 50)).unwrap();
         terminal

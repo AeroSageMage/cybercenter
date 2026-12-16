@@ -89,7 +89,7 @@ try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
   - Two-stage desk focus keeps multi-widget navigation predictable: in **Mainframe** mode, `WASD` and arrow keys traverse visible panes spatially; press **`E` / `Enter`** to **Engage** a widget (solid border + dynamic widget footer) so `WASD` / arrows control its tabs, items, or 3D camera, press **`E` / `Enter`** again for **Fullscreen**, and press **`Esc`** to drop back one level at a time.
   - Disable or re-enable any of the 39 built-in channels in **Configurations → Channels** (`Space`/`Enter`) — disabled channels are hidden from the desk and navigation and consume zero rendering or network polling.
 - **Tier 1 Control-Wall Workflow & Tier 2 Live Channel Expansion:**
-  - Tier 1 highlights: **lean 1-16 widget dashboards** keep exactly the panes you configure; Config provides **Add/Delete slots**; the **description-searchable Widget Picker** matches titles, config keys, and feed descriptions; `X` opens a **scrollable wrapped Source Inspector**; Solar Activity plots the **NOAA 3h Kp timeline** in observed/estimated/predicted 3-hour bins; and opt-in `CYBERCENTER_KITTY_ZLIB=1` compresses Kitty graphics on slow SSH links.
+  - Tier 1 highlights: **lean 1–24 widget dashboards** keep exactly the panes you configure, and the default Control Wall displays all **24 channels** (`01–24`, including all 8 Tier 2 channels) on a condensed single-row `CHANNELS` rail; Config provides **Add/Delete slots**; the **description-searchable Widget Picker** matches titles, config keys, and feed descriptions; `X` opens a **scrollable wrapped Source Inspector**; Solar Activity plots the **NOAA 3h Kp timeline** in observed/estimated/predicted 3-hour bins; and opt-in `CYBERCENTER_KITTY_ZLIB=1` compresses Kitty graphics on slow SSH links.
   - Eight opt-in **HOLOCORE GPU Tier 2 live channels** — **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar** — are available from the Widget Picker and demonstrated together in [`examples/research-wall.toml`](examples/research-wall.toml).
 - **16-Channel Control Wall, Channel-Only OPSEC Mainframe & Polish Fixes:**
   - Default Control Wall expanded to 16 channels (adding **Weather Radar** and **Seismology**; **OPSEC Mainframe** is now strictly a standard channel with no special CLI flags or errant shortcuts).
@@ -312,7 +312,7 @@ live channels, with dashboard transitions enabled. Use `[` / `]` to switch
 between **Bay Area Field Desk** and **Operations Desk**. Replace `--demo`
 with `--live` to request the public feeds. The grids have their most room at
 132×34 or larger; focus a pane with `E` for a full-size chart. An explicit
-dashboard in the config file may contain a lean **1–16 widget** set;
+dashboard in the config file may contain a lean **1–24 widget** set;
 Cybercenter keeps exactly the panes you configured. Use **Configurations →
 Visible Widgets → Add widget** to add a pane, or press **Delete** on a
 selected slot to stage removal. Save with **Ctrl+S**. The last pane cannot

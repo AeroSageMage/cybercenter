@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub const MAX_DASHBOARD_WIDGETS: usize = 24;
 pub(crate) const COASTAL_DEFAULT_STATION: &str = "9414290";
 pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 3] =
     ["ratatui/ratatui", "starship/starship", "burntsushi/ripgrep"];
@@ -1104,6 +1105,14 @@ impl Dashboard {
             Starfield,
             Plasma,
             Opsec,
+            Coastal,
+            GridPulse,
+            WaveWatch,
+            RiverGauge,
+            YieldCurve,
+            AirQuality,
+            StatusDeck,
+            ReleaseRadar,
         ];
         Self {
             id: new_id(),
@@ -1167,8 +1176,8 @@ impl Dashboard {
         if self.name.trim().is_empty() || !valid_label(&self.name) {
             return Err("dashboard name must contain 1–80 characters".into());
         }
-        if !(1..=16).contains(&self.widgets.len()) {
-            return Err("each dashboard requires one to sixteen positions".into());
+        if !(1..=MAX_DASHBOARD_WIDGETS).contains(&self.widgets.len()) {
+            return Err("each dashboard requires one to twenty-four positions".into());
         }
         for widget in &self.widgets {
             valid_id(&widget.id, ids)?;
