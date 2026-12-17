@@ -1,6 +1,5 @@
 /target
 /dist
 /.venv
-/.agy-router
 *.tmp
 
