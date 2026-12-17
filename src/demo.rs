@@ -51,6 +51,22 @@ pub fn solar(s: &mut Snapshot, seed: u64, tick: u64) {
         ("kp".into(), kp),
         ("wind".into(), vec![428.]),
     ]);
+    s.solar_wind = Some(std::sync::Arc::new(SolarWind {
+        start: demo_epoch(tick) / 60 * 60 - (SolarWind::BINS as u64 - 1) * 60,
+        minutes: (0..SolarWind::BINS)
+            .map(|i| {
+                let x = i as f64;
+                let front = (-((x - 40.) / 10.).powi(2)).exp();
+                SolarWindMinute {
+                    bz_nt: (i != 19).then_some(
+                        3.4 * (x * 0.18 + phase).sin() + 1.7 * (x * 0.71).sin() - 9.0 * front,
+                    ),
+                    pressure_npa: (i != 19)
+                        .then_some(1.3 + 0.28 * (x * 0.51 + phase).cos() + 6.4 * front),
+                }
+            })
+            .collect(),
+    }));
     s.lines = vec!["FLARE  C1.3".into(), "SOLAR WIND 428 km/s".into()];
 }
 pub fn threats(s: &mut Snapshot) {

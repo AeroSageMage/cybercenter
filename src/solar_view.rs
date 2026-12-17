@@ -31,7 +31,26 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
     };
     write(buf, row(image, top_h - 1), label, fg(MUTED));
     let readout = Rect::new(r.x + w + 1, r.y, r.width.saturating_sub(w + 1), top_h);
-    metrics(buf, readout, s);
+    if readout.width >= 66 && readout.height >= 12 {
+        let metrics_w = 34;
+        metrics(
+            buf,
+            Rect {
+                width: metrics_w,
+                ..readout
+            },
+            s,
+        );
+        let scope = Rect::new(
+            readout.x + metrics_w + 1,
+            readout.y,
+            readout.width - metrics_w - 1,
+            readout.height,
+        );
+        crate::solar_wind_view::render(buf, scope, state, s);
+    } else {
+        metrics(buf, readout, s);
+    }
     let h = r.height - top_h;
     if h < 2 {
         return;

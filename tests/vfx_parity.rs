@@ -499,3 +499,39 @@ fn vfx_gpu_and_unicode_determinism_and_optional_baseline_parity() {
         assert_eq!(ua, ub, "{name}: non-deterministic Unicode");
     }
 }
+
+#[test]
+fn solar_upstream_scope_is_additive_and_deterministic() {
+    let mint = build_state(
+        Some(Kind::Solar),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let compact = render_gpu_direct(&mint, 80, 24);
+    let wide_a = render_gpu_direct(&mint, 160, 50);
+    let wide_b = render_gpu_direct(&mint, 160, 50);
+    assert_eq!(
+        wide_a.len(),
+        compact.len() + 1,
+        "wide Solar Activity should add exactly 1 unified HOLOCORE solar-wind slot"
+    );
+    assert_eq!(
+        encode_frame_pack(&wide_a),
+        encode_frame_pack(&wide_b),
+        "wide Solar Activity GPU render must be deterministic"
+    );
+    let amber = build_state(
+        Some(Kind::Solar),
+        ThemeId::AmberCrt,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let wide_amber = render_gpu_direct(&amber, 160, 50);
+    assert_eq!(wide_amber.len(), wide_a.len());
+    assert_ne!(
+        encode_frame_pack(&wide_a),
+        encode_frame_pack(&wide_amber),
+        "wide Solar Activity must adapt to active phosphor theme"
+    );
+}

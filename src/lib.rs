@@ -53,6 +53,7 @@ mod plot;
 pub mod scope;
 mod scope_fx;
 mod solar_view;
+mod solar_wind_view;
 pub mod telemetry;
 mod theme;
 mod threat_view;

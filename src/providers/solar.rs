@@ -1,7 +1,10 @@
-use super::{Acquired, FeedError, acquired, get, snapshot};
-use crate::model::{KpPeriod, KpPhase, Snapshot, sanitize};
+use super::{Acquired, FeedError, acquired, finish_response, get, http_error, snapshot};
+use crate::model::{KpPeriod, KpPhase, Snapshot, SolarWind, SolarWindMinute, sanitize};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
+
+const GEOSPACE: &str =
+    "https://services.swpc.noaa.gov/products/geospace/propagated-solar-wind-1-hour.json";
 
 const PRODUCTS: [(&str, &str); 4] = [
     (
@@ -25,13 +28,14 @@ const PRODUCTS: [(&str, &str); 4] = [
 const KP_HISTORY: &str = "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json";
 
 pub(super) fn fetch(agent: &ureq::Agent) -> Result<Acquired, FeedError> {
-    fetch_products(agent, &PRODUCTS, KP_HISTORY)
+    fetch_products(agent, &PRODUCTS, KP_HISTORY, Some(GEOSPACE))
 }
 
 fn fetch_products(
     agent: &ureq::Agent,
     products: &[(&str, &str)],
     kp_history: &str,
+    geospace_url: Option<&str>,
 ) -> Result<Acquired, FeedError> {
     let mut snap = snapshot("solar", "NOAA SWPC", 0);
     let mut failure = FeedError::new("No solar measurements in response");
@@ -53,10 +57,104 @@ fn fetch_products(
             }
         }
     }
+    if failure.retry_after.is_none()
+        && let Some(url) = geospace_url
+    {
+        attach_geospace(agent, url, &mut snap, &mut failure);
+    }
     if snap.lines.is_empty() {
         return Err(failure);
     }
     Ok(acquired(snap).respecting_retry_after(failure.retry_after))
+}
+
+fn attach_geospace(agent: &ureq::Agent, url: &str, snap: &mut Snapshot, failure: &mut FeedError) {
+    // Optional small product: never let a slow or malformed upstream wind payload drop core solar data.
+    match fetch_geospace(agent, url) {
+        Ok(wind) => {
+            if snap.lines.is_empty() {
+                snap.observed = wind.end();
+                snap.lines.push("SOLAR WIND / NOAA GEOSPACE".into());
+            }
+            snap.solar_wind = Some(Arc::new(wind));
+        }
+        Err(error) => {
+            if snap.lines.is_empty() || error.retry_after.is_some() {
+                *failure = error;
+            }
+        }
+    }
+}
+
+fn fetch_geospace(agent: &ureq::Agent, url: &str) -> Result<SolarWind, FeedError> {
+    let response = agent
+        .get(url)
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(5)))
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|error| http_error(error, None))?;
+    let (raw, _, _) = finish_response(response, 64 * 1024)?;
+    geospace(&raw)
+}
+
+fn geospace(raw: &str) -> Result<SolarWind, FeedError> {
+    let invalid = || FeedError::new("No usable NOAA geospace solar wind");
+    let rows: Vec<Vec<Value>> =
+        serde_json::from_str(raw).map_err(|e| FeedError::new(e.to_string()))?;
+    let (header, rows) = rows.split_first().ok_or_else(invalid)?;
+    let column = |key: &str| header.iter().position(|v| v.as_str() == Some(key));
+    let time = column("time_tag").ok_or_else(invalid)?;
+    let cols = ["bz", "density", "speed"].map(column);
+    let mut bins = merge_wind_minutes(rows, time, cols);
+    let end = *bins.last_key_value().ok_or_else(invalid)?.0;
+    let start = end.saturating_sub((SolarWind::BINS as u64 - 1) * 60);
+    let minutes: Vec<_> = (0..SolarWind::BINS)
+        .map(|i| bins.remove(&(start + i as u64 * 60)).unwrap_or_default())
+        .collect();
+    if !minutes
+        .iter()
+        .any(|m| m.bz_nt.is_some() || m.pressure_npa.is_some())
+    {
+        return Err(invalid());
+    }
+    Ok(SolarWind { start, minutes })
+}
+
+fn wind_minute(row: &[Value], [bz, density, speed]: [Option<usize>; 3]) -> SolarWindMinute {
+    let field = |i: Option<usize>, lo: f64, hi: f64| {
+        let v = row.get(i?)?;
+        let n = v.as_f64().or_else(|| v.as_str()?.parse().ok())?;
+        (lo..=hi).contains(&n).then_some(n)
+    };
+    let pressure_npa = field(density, 0.0, 300.0)
+        .zip(field(speed, 100.0, 3_000.0))
+        // Proton dynamic pressure in nPa: m_p * n(cm^-3) * v(km/s)^2.
+        .map(|(n, v)| 1.672_621_9e-6 * n * v * v);
+    SolarWindMinute {
+        bz_nt: field(bz, -500.0, 500.0),
+        pressure_npa,
+    }
+}
+
+fn merge_wind_minutes(
+    rows: &[Vec<Value>],
+    time: usize,
+    cols: [Option<usize>; 3],
+) -> BTreeMap<u64, SolarWindMinute> {
+    let mut bins = BTreeMap::<u64, SolarWindMinute>::new();
+    for row in rows {
+        let stamp = row.get(time).map_or(0, timestamp);
+        if stamp == 0 {
+            continue;
+        }
+        let next = wind_minute(row, cols);
+        let slot = bins.entry(stamp / 60 * 60).or_default();
+        slot.bz_nt = next.bz_nt.or(slot.bz_nt);
+        slot.pressure_npa = next.pressure_npa.or(slot.pressure_npa);
+    }
+    bins
 }
 
 fn ingest(snap: &mut Snapshot, key: &str, raw: &str) -> Result<(), FeedError> {
@@ -244,6 +342,7 @@ mod tests {
                 ("wind", &address),
             ],
             &address,
+            None,
         )
         .unwrap();
         worker.join().unwrap();
@@ -291,6 +390,7 @@ mod tests {
             &agent,
             &[("kp_outlook", &format!("{base}/outlook"))],
             &format!("{base}/history"),
+            None,
         )
         .unwrap();
         worker.join().unwrap();
@@ -330,6 +430,37 @@ mod tests {
         assert_eq!(snap.observed, 0);
         assert!(!snap.histories.contains_key("kp"));
         assert!(snap.solar_kp.is_some());
+    }
+
+    #[test]
+    fn geospace_keeps_signed_bz_partial_rows_and_real_gaps() {
+        let wind = geospace(
+            r#"[
+            ["speed","bz","density","time_tag","propagated_time_tag"],
+            [400,-6.5,"5","2026-12-16T19:02:00Z","2026-12-16T19:30:00Z"],
+            [390,0,2,"2026-12-16T18:02:00Z","2026-12-16T19:30:00Z"],
+            [400,-999,-999,"2026-12-16T19:05:00Z","2026-12-16T19:45:00Z"],
+            [400,8,null,"2026-12-16T19:04:00Z","2026-12-16T19:45:00Z"],
+            [400,null,3,"2026-12-16T19:04:00Z","2026-12-16T19:46:00Z"]
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(wind.minutes.len(), SolarWind::BINS);
+        assert_eq!(wind.end(), timestamp(&Value::from("2026-12-16T19:05:00Z")));
+        assert_eq!(wind.minutes[56].bz_nt, Some(-6.5));
+        assert!((wind.minutes[56].pressure_npa.unwrap() - 1.3381).abs() < 1e-4);
+        assert_eq!(wind.minutes[57], SolarWindMinute::default());
+        assert_eq!(wind.minutes[58].bz_nt, Some(8.));
+        assert!(wind.minutes[58].pressure_npa.is_some());
+        assert_eq!(wind.minutes[59], SolarWindMinute::default());
+    }
+
+    #[test]
+    fn geospace_rejects_empty_headers_and_wholly_missing_measurements() {
+        assert!(geospace(r#"[]"#).is_err());
+        assert!(geospace(r#"[["bz"],[1]]"#).is_err());
+        assert!(geospace(r#"[["bz","time_tag"],[null,"2026-12-16T19:05:00Z"]]"#).is_err());
+        assert!(geospace(r#"[["bz","time_tag"],[0,"2026-12-16T19:05:00Z"]]"#).is_ok());
     }
 
     #[test]

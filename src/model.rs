@@ -459,6 +459,29 @@ pub struct KpPeriod {
     pub phase: KpPhase,
 }
 
+/// One minute of upstream L1 solar-wind observations from NOAA SWPC Geospace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SolarWindMinute {
+    pub bz_nt: Option<f64>,
+    pub pressure_npa: Option<f64>,
+}
+
+/// 60 one-minute upstream solar-wind bins, oldest first; missing readings stay `None`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SolarWind {
+    pub start: u64,
+    pub minutes: Vec<SolarWindMinute>,
+}
+
+impl SolarWind {
+    pub const BINS: usize = 60;
+
+    pub fn end(&self) -> u64 {
+        self.start
+            .saturating_add(self.minutes.len().saturating_sub(1) as u64 * 60)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: String,
@@ -498,6 +521,8 @@ pub struct Snapshot {
     pub release_radar: Option<Arc<ReleaseRadar>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solar_kp: Option<Arc<Vec<KpPeriod>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solar_wind: Option<Arc<SolarWind>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -556,6 +581,7 @@ impl Snapshot {
             || self.treasury.is_some()
             || self.release_radar.is_some()
             || self.solar_kp.is_some()
+            || self.solar_wind.is_some()
     }
 
     fn has_system_series(&self) -> bool {
