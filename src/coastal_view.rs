@@ -13,7 +13,7 @@ use crate::{
 };
 use ratatui::{buffer::Buffer, layout::Rect};
 use std::{
-    f32::consts::{FRAC_PI_2, TAU},
+    f32::consts::{FRAC_PI_2, PI, TAU},
     sync::Arc,
 };
 
@@ -124,7 +124,7 @@ impl Phase {
         };
         let rate = rate(a, b)?;
         let (lo, hi) = range(history.iter().filter_map(|s| s.predicted));
-        // Clockwise phase portrait of the predicted tide. Noon is high water,
+        // Rising tide on the right, falling on the left. Noon is high water,
         // six o'clock is low water. Infer the quadrature scale from this window.
         let max_rate = history
             .array_windows()
@@ -132,7 +132,7 @@ impl Phase {
             .map(f64::abs)
             .fold(0.0, f64::max);
         let level = (2.0 * b.predicted? - lo - hi) / (hi - lo).max(1e-6);
-        let angle = (-rate / max_rate.max(1e-6)).atan2(level) as f32 - FRAC_PI_2;
+        let angle = (rate / max_rate.max(1e-6)).atan2(level) as f32 - FRAC_PI_2;
         Some(Self { angle, rate })
     }
     fn label(self) -> &'static str {
@@ -170,9 +170,9 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, state: &SceneState) {
     } else {
         0
     };
-    let body = header(buf, area, state, snap, report, &data);
+    let (body, live) = header(buf, area, state, snap, report, &data);
     if wide {
-        cards(buf, body, left, &data);
+        cards(buf, body, left, &data, state.ascii);
     } else {
         write(
             buf,
@@ -185,7 +185,7 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, state: &SceneState) {
     if area.width < 25 || area.height < 8 {
         return;
     }
-    instruments(buf, body, state, &data, left, wide);
+    instruments(buf, body, state, &data, left, wide, live);
 }
 
 fn header(
@@ -195,28 +195,25 @@ fn header(
     snap: &Snapshot,
     report: &CoastalReport,
     data: &Hydro,
-) -> Rect {
+) -> (Rect, bool) {
     let title = format!(
         "{} / {}",
         plot::source(&report.station, state.ascii),
         if state.demo { "DEMO" } else { "NOAA" }
     );
-    let age = state.clock.saturating_sub(data.last.time) / 60;
-    let status = freshness(state, snap, data, age);
-    let ink = if !state.demo && (age > 18 || snap.error.is_some()) {
-        AMBER
-    } else {
-        MUTED
-    };
-    plot::heading(buf, area, &title, &status, ink)
+    let seconds = state.clock.saturating_sub(data.last.time);
+    let live = state.demo || (seconds <= 18 * 60 && snap.error.is_none());
+    let status = freshness(state, snap, data, seconds / 60, live);
+    let ink = if live { MUTED } else { AMBER };
+    (plot::heading(buf, area, &title, &status, ink), live)
 }
 
-fn freshness(state: &SceneState, snap: &Snapshot, data: &Hydro, age: u64) -> String {
+fn freshness(state: &SceneState, snap: &Snapshot, data: &Hydro, age: u64, live: bool) -> String {
     if state.demo {
         "Simulated data".into()
     } else if snap.error.is_some() {
         format!("NOAA refresh failed / {age} min old")
-    } else if age > 18 {
+    } else if !live {
         format!("STALE / {age} min old")
     } else {
         format!(
@@ -230,7 +227,11 @@ fn freshness(state: &SceneState, snap: &Snapshot, data: &Hydro, age: u64) -> Str
     }
 }
 
-fn cards(buf: &mut Buffer, area: Rect, left: u16, data: &Hydro) {
+fn divider(ascii: bool) -> &'static str {
+    if ascii { "|" } else { "│" }
+}
+
+fn cards(buf: &mut Buffer, area: Rect, left: u16, data: &Hydro, ascii: bool) {
     write(
         buf,
         row(area, 0),
@@ -263,11 +264,22 @@ fn cards(buf: &mut Buffer, area: Rect, left: u16, data: &Hydro) {
         (delta, "OBS - TIDE".into(), theme::TEAL),
         (rate, turn, TEXT),
     ];
-    let width = area.width - left;
+    let width = area.width - left - 3;
     for (i, (value, note, ink)) in items.iter().enumerate() {
-        let x = left + i as u16 * width / 4;
-        let w = left + (i as u16 + 1) * width / 4 - x;
-        let card = Rect::new(area.x + x, area.y, w, 2);
+        let i = i as u16;
+        let x = area.x + left + i * width / 4 + i;
+        let w = (i + 1) * width / 4 - i * width / 4;
+        let card = Rect::new(x, area.y, w, 2);
+        if i > 0 {
+            for y in area.y..card.bottom() {
+                write(
+                    buf,
+                    Rect::new(x - 1, y, 1, 1),
+                    divider(ascii),
+                    fg(theme::TEAL),
+                );
+            }
+        }
         theme::fill(buf, row(card, 0), BAR);
         write(buf, row(card, 0), value, bold(*ink));
         write(buf, row(card, 1), note, fg(MUTED));
@@ -281,6 +293,7 @@ fn instruments(
     data: &Hydro,
     left: u16,
     wide: bool,
+    live: bool,
 ) {
     let x = if wide { left } else { 0 };
     let legend = Rect::new(area.x + x, area.y + 2, area.width - x, 1);
@@ -304,7 +317,7 @@ fn instruments(
     let sig = signature(data.axes, data.forecast, data.samples);
     if left > 0 {
         let hero = Rect::new(area.x, scope.y, left, height + dial);
-        column(buf, hero, state, data, dial, sig);
+        column(buf, hero, state, data, dial, sig, live);
     }
     chart(buf, scope, state, data, sig);
     let axis_bar = Rect::new(scope.x, scope.bottom(), scope.width, 1);
@@ -320,7 +333,7 @@ fn instruments(
     );
     telemetry(buf, lower, data.history);
     if wide {
-        ledger(buf, lower, data);
+        ledger(buf, lower, data, state.ascii);
     }
 }
 
@@ -391,9 +404,51 @@ fn telemetry(buf: &mut Buffer, area: Rect, samples: &[CoastalSample]) {
     }
 }
 
-fn ledger(buf: &mut Buffer, area: Rect, data: &Hydro) {
+fn ledger_row(buf: &mut Buffer, line: Rect, fields: [&str; 5], ascii: bool, heading: bool) {
+    let style = if heading { bold(MUTED) } else { fg(TEXT) };
+    let mut left = line.x;
+    for (value, pct) in fields.into_iter().zip([15u16, 35, 55, 75, 100]) {
+        let end = line.x + (u32::from(line.width) * u32::from(pct) / 100) as u16;
+        if left > line.x {
+            write(buf, Rect::new(left, line.y, 1, 1), divider(ascii), fg(GRID));
+        }
+        write(
+            buf,
+            Rect::new(left + 1, line.y, end.saturating_sub(left + 1), 1),
+            value,
+            style,
+        );
+        left = end;
+    }
+}
+
+fn sample_row(buf: &mut Buffer, line: Rect, s: &CoastalSample, ascii: bool) {
+    let obs = s.observed.unwrap_or_default();
+    let pred = s
+        .predicted
+        .map_or_else(|| "--".into(), |v| format!("{v:.2}"));
+    let delta = s
+        .predicted
+        .map_or_else(|| "--".into(), |v| format!("{:+.2}", obs - v));
+    let quality = if s.preliminary { "preliminary" } else { "--" };
+    ledger_row(
+        buf,
+        line,
+        [
+            &plot::utc(s.time),
+            &format!("{obs:.2}"),
+            &pred,
+            &delta,
+            quality,
+        ],
+        ascii,
+        false,
+    );
+}
+
+fn ledger(buf: &mut Buffer, area: Rect, data: &Hydro, ascii: bool) {
     let mut y = 1;
-    if area.height >= 7 {
+    if area.height >= 9 {
         write(buf, row(area, y), &data.comparison(), bold(TEXT));
         right(buf, row(area, y), "RATE / PREDICTED TIDE", fg(theme::TEAL));
         y += 1;
@@ -407,14 +462,15 @@ fn ledger(buf: &mut Buffer, area: Rect, data: &Hydro) {
             &format!("24h RANGE {:.2} m   /   {n} OBSERVATIONS", hi - lo),
             fg(theme::TEAL),
         );
-        y += 2;
+        y += 1;
     }
     if area.height - y >= 5 {
-        write(
+        ledger_row(
             buf,
             row(area, y),
-            " UTC       OBS / m     TIDE / m    DELTA / m    QUALITY",
-            bold(MUTED),
+            ["UTC", "OBS / m", "TIDE / m", "DELTA / m", "QUALITY"],
+            ascii,
+            true,
         );
         y += 1;
     }
@@ -425,43 +481,63 @@ fn ledger(buf: &mut Buffer, area: Rect, data: &Hydro) {
         .filter(|s| s.observed.is_some())
         .take(4)
     {
-        let obs = s.observed.unwrap_or_default();
-        let pred = s
-            .predicted
-            .map_or_else(|| "--".into(), |v| format!("{v:.2}"));
-        let delta = s
-            .predicted
-            .map_or_else(|| "--".into(), |v| format!("{:+.2}", obs - v));
-        let quality = if s.preliminary { "preliminary" } else { "--" };
-        let label = format!(
-            " {}    {obs:>7.2}     {pred:>7}     {delta:>7}       {quality}",
-            plot::utc(s.time)
-        );
-        write(buf, row(area, y), &label, fg(TEXT));
+        sample_row(buf, row(area, y), s, ascii);
         y += 1;
     }
-    if area.height.saturating_sub(y) >= 4 {
-        let line = row(area, y + 1);
-        write(buf, line, "24h RESIDUAL", bold(theme::TEAL));
-        let (lo, hi) = range(
-            data.history
-                .iter()
-                .filter_map(|s| Some(s.observed? - s.predicted?)),
-        );
-        if lo.is_finite() {
-            right(
-                buf,
-                line,
-                &format!("MIN {lo:+.2} m   /   MAX {hi:+.2} m"),
-                fg(TEXT),
-            );
-        }
+    if area.height - y >= 2 {
+        residual_meter(buf, row(area, y), data.history, ascii);
+        y += 2;
+    }
+    if area.height - y >= 2 {
+        write(buf, row(area, y), "RESIDUAL = OBS - TIDE", fg(MUTED));
+        right(buf, row(area, y), "ZERO CENTRED  /  METRES", fg(MUTED));
     }
     if y < area.height {
         let footer = row(area, area.height - 1);
         theme::fill(buf, footer, BAR);
         write(buf, footer, "UTC  /  6 MIN SAMPLES", bold(theme::TEAL));
         right(buf, footer, "MLLW  /  METRES", fg(MUTED));
+    }
+}
+
+fn residual_meter(buf: &mut Buffer, title: Rect, samples: &[CoastalSample], ascii: bool) {
+    let (lo, hi) = range(
+        samples
+            .iter()
+            .filter_map(|s| Some(s.observed? - s.predicted?)),
+    );
+    write(
+        buf,
+        title,
+        "24H SURGE RESIDUAL RANGE METER",
+        bold(theme::TEAL),
+    );
+    let line = Rect {
+        y: title.y + 1,
+        ..title
+    };
+    if !lo.is_finite() || !hi.is_finite() {
+        write(buf, line, "NO PAIRED SAMPLES", fg(MUTED));
+        return;
+    }
+    right(buf, title, &format!("SPAN {:.2} m", hi - lo), fg(TEXT));
+    write(buf, line, &format!("MIN {lo:+.2} m"), fg(TEXT));
+    right(buf, line, &format!("MAX {hi:+.2} m"), fg(TEXT));
+    let half = line.width.saturating_sub(29) / 2;
+    let center = line.x + line.width / 2;
+    let scale = lo.abs().max(hi.abs()).max(0.001);
+    let position = |v: f64| (f64::from(center) + (v / scale) * f64::from(half)).round() as u16;
+    let span = position(lo)..=position(hi);
+    let (track, bar) = if ascii { ("-", "=") } else { ("⠤", "⣿") };
+    for x in center - half..=center + half {
+        let (glyph, ink) = if x == center {
+            ("0", TEXT)
+        } else if span.contains(&x) {
+            (bar, if x < center { theme::TEAL } else { AMBER })
+        } else {
+            (track, MUTED)
+        };
+        write(buf, Rect::new(x, line.y, 1, 1), glyph, bold(ink));
     }
 }
 
@@ -521,13 +597,17 @@ fn chart(buf: &mut Buffer, area: Rect, state: &SceneState, data: &Hydro, sig: u6
     });
 }
 
-fn column(buf: &mut Buffer, area: Rect, state: &SceneState, data: &Hydro, dial: u16, source: u64) {
-    let sig = holo::sig_hash(&[
-        810,
-        source,
-        stage::anim_step(state.tick, CYCLE),
-        u64::from(dial),
-    ]);
+fn column(
+    buf: &mut Buffer,
+    area: Rect,
+    state: &SceneState,
+    data: &Hydro,
+    dial: u16,
+    source: u64,
+    live: bool,
+) {
+    let tick = if live { state.tick } else { 0 };
+    let sig = holo::sig_hash(&[810, source, stage::anim_step(tick, CYCLE), u64::from(dial)]);
     let scale = Rect {
         height: area.height - dial,
         ..area
@@ -535,7 +615,7 @@ fn column(buf: &mut Buffer, area: Rect, state: &SceneState, data: &Hydro, dial: 
     let gpu = plot::panel(state, area, sig, |pix| {
         let height = (pix.h * usize::from(scale.height) + usize::from(area.height / 2))
             / usize::from(area.height);
-        cutaway(pix, data, height, state.tick);
+        cutaway(pix, data, height, tick);
     });
     if !gpu {
         with_braille(scale, buf, state.ascii, state.reduced_color, |g| {
@@ -545,7 +625,7 @@ fn column(buf: &mut Buffer, area: Rect, state: &SceneState, data: &Hydro, dial: 
     staff_labels(buf, scale, data.axes, state.ascii);
     if dial > 0 {
         let footer = Rect::new(area.x, scale.bottom(), area.width, dial);
-        phase_labels(buf, footer, data.phase, state, gpu);
+        phase_labels(buf, footer, data, state, gpu);
     }
 }
 
@@ -582,7 +662,8 @@ fn staff_labels(buf: &mut Buffer, area: Rect, axes: plot::Axes, ascii: bool) {
     }
 }
 
-fn phase_labels(buf: &mut Buffer, area: Rect, phase: Option<Phase>, state: &SceneState, gpu: bool) {
+fn phase_labels(buf: &mut Buffer, area: Rect, data: &Hydro, state: &SceneState, gpu: bool) {
+    let phase = data.phase;
     let pal = theme::pal();
     let w = area.width * 43 / 100;
     if !gpu {
@@ -603,15 +684,28 @@ fn phase_labels(buf: &mut Buffer, area: Rect, phase: Option<Phase>, state: &Scen
         );
     }
     let text = Rect::new(area.x + w, area.y, area.width - w, area.height);
-    let mid = area.height / 2;
+    let y = (area.height - 6) / 2;
     let name = phase.map_or("UNAVAILABLE", Phase::label);
     let rate = phase.map_or_else(|| "RATE --".into(), |p| format!("{:+.3} m/h", p.rate));
-    for (y, s, c) in [
-        (mid - 1, "TIDAL PHASE", pal.secondary),
-        (mid, name, pal.warn),
-        (mid + 1, &rate, pal.text),
+    let (next, countdown) = data.next_turn().map_or_else(
+        || ("NEXT --".into(), String::new()),
+        |(kind, t)| {
+            let minutes = t.saturating_sub(data.last.time) / 60;
+            (
+                format!("NEXT {kind} {}Z", plot::utc(t)),
+                format!("IN {}h{:02}m", minutes / 60, minutes % 60),
+            )
+        },
+    );
+    for (line, s, c) in [
+        (y, "TIDAL PHASE", pal.secondary),
+        (y + 1, "HW 12h / LW 6h", pal.muted),
+        (y + 2, name, pal.warn),
+        (y + 3, &rate, pal.text),
+        (y + 4, &next, pal.primary),
+        (y + 5, &countdown, pal.text),
     ] {
-        pip::put_pal_text(buf, row(text, y), s, c, true, state.ascii);
+        pip::put_pal_text(buf, row(text, line), s, c, true, state.ascii);
     }
 }
 
@@ -647,7 +741,7 @@ fn cutaway(pix: &mut PixelFb, data: &Hydro, height: usize, tick: u64) {
         }
     });
     // Clip the complete strokes, including their halos and the surface blip,
-    // to the same scanlines as the Bayer fill.
+    // to the same staff and seabed boundary as the water volume.
     thread_local! {
         static WATER: std::cell::RefCell<PixelFb> = std::cell::RefCell::default();
     }
@@ -677,7 +771,7 @@ fn water_column(pix: &mut PixelFb, data: &Hydro, tick: u64) {
     let obs = y(data.observed());
     let phase = stage::anim_phase(tick, CYCLE);
     let water = color_rgb(theme::pal().secondary);
-    basin(pix, obs.ceil() as usize, water);
+    basin(pix, obs.ceil() as usize, phase);
     if axes.contains_zero() {
         pix.line_aa(
             (pix.w as f32 * STAFF_X, y(0.0)),
@@ -727,14 +821,57 @@ fn basin_spans(
     });
 }
 
-fn basin(pix: &mut PixelFb, top: usize, water: [u8; 3]) {
-    let mid = (top + pix.h) / 2;
-    // Clip each scanline separately so a 2x2 Bayer cell cannot straddle the bed.
+type Point = (f32, f32);
+
+fn depth(w: f32, h: f32) -> Point {
+    ((0.05 * w).min(14.0), -(0.045 * h).min(10.0))
+}
+
+fn extrude(p: Point, d: Point, t: f32) -> Point {
+    (p.0 + d.0 * t, p.1 + d.1 * t)
+}
+
+fn bed_at(rim: &[Point], x: f32) -> f32 {
+    let i = rim[..9].partition_point(|p| p.0 < x).clamp(1, 8);
+    let (a, b) = (rim[i - 1], rim[i]);
+    a.1 + (b.1 - a.1) * (x - a.0) / (b.0 - a.0)
+}
+
+fn basin(pix: &mut PixelFb, top: usize, phase: f32) {
+    let pal = theme::pal();
+    let (w, h) = (pix.w as f32, pix.h as f32);
+    let rim = contour(w, h, 0.0);
+    let depth = (rim[8].1 - top as f32).max(1.0);
+    let light = color_rgb(pal.primary);
+    let water = color_rgb(pal.secondary);
+    let dark = color_rgb(pal.night_bg);
+    // Sample optical transmission at six boundaries, then interpolate across
+    // five bands. Spans keep both tint and opacity continuous without stipple.
+    let transmission = [0., 0.2, 0.4, 0.6, 0.8, 1.].map(|z: f32| (-2.6 * z).exp());
+    let shafts = [0.46, 0.65, 0.83].map(|u| {
+        let x = w * u + 3.0 * (TAU * (phase + u)).sin();
+        let reach = (bed_at(&rim, x - w * 0.04) - top as f32) * 0.45;
+        (x, reach)
+    });
     basin_spans(pix, pix.h, top, |pix, y, start, end| {
-        let (density, alpha) = if y < mid { (0.63, 91) } else { (0.38, 72) };
-        for x in (start..end).step_by(2) {
-            if fb::bayer4(x >> 1, y >> 1) < density {
-                pix.blend_span_u8(y, x, (x + 2).min(end), water, alpha);
+        let dy = (y - top) as f32;
+        let z = (5.0 * dy / depth).min(5.0);
+        let i = (z as usize).min(4);
+        let density = transmission[i] + (transmission[i + 1] - transmission[i]) * (z - i as f32);
+        let tint = stage::lerp_rgb(water, light, 0.42 * density);
+        let ink = stage::lerp_rgb(dark, tint, 0.24 + 0.76 * density);
+        pix.blend_span_u8(y, start, end, ink, (46.0 + 69.0 * density).round() as u32);
+        for (x, reach) in shafts {
+            if dy < reach {
+                let t = dy / reach;
+                let center = x + 0.08 * w * t;
+                let alpha = (7.0 * (1.0 - t)).round() as u32;
+                for fraction in [0.25, 0.5, 0.75, 1.0] {
+                    let r = w * (0.04 + 0.02 * t) * fraction;
+                    let left = start.max((center - r) as usize);
+                    let right = end.min((center + r) as usize);
+                    pix.blend_span_u8(y, left, right, light, alpha);
+                }
             }
         }
     });
@@ -756,31 +893,128 @@ fn section_line(
     );
 }
 
-fn seawall(pix: &mut PixelFb, height: usize) {
+fn masonry(pix: &mut PixelFb, height: usize, rim: &[Point]) {
     let pal = theme::pal();
-    let rim = contour(pix.w as f32, height as f32, height as f32);
     let rock = color_rgb(pal.night_bg);
-    let edge = color_rgb(pal.secondary);
-    pix.fill_poly_even_odd(&[&rim], 0, height, |pix, y, start, end| {
-        pix.blend_span_u8(y, start, end, rock, 222);
-        for x in start..end {
-            if (x + y).is_multiple_of(11) || (x + 2 * y).is_multiple_of(17) {
-                pix.blend_over(x, y, edge, 0.10 + 0.32 * fb::bayer4(x, y));
-            }
+    let stone = color_rgb(pal.edge);
+    let course = (height / 18).max(5);
+    let block = course * 2;
+    let face = rim[4].0 as usize;
+    pix.fill_poly_even_odd(&[rim], 0, height, |pix, y, start, end| {
+        pix.blend_span_u8(y, start, end, rock, 225);
+        let end = end.min(face);
+        if y > (height * 3 / 4) || end <= start {
+            return;
+        }
+        let row = y / course;
+        let bevel = match y % course {
+            0 => 0,
+            1 => 155,
+            _ => 64 + (row % 3) as u32 * 9,
+        };
+        pix.blend_span_u8(y, start, end, stone, bevel);
+        for joint in ((row % 2) * course..end).step_by(block) {
+            pix.blend_span_u8(y, joint, joint + 1, rock, 228);
+            pix.blend_span_u8(y, joint + 1, (joint + 2).min(end), stone, bevel);
         }
     });
-    for &[a, b] in rim[..9].array_windows() {
-        section_line(pix, height, a, b, edge, (0.90, 1.9, 0.80), true);
-        section_line(
-            pix,
-            height,
-            (a.0, a.1 + 4.0),
-            (b.0, b.1 + 4.0),
-            edge,
-            (0.55, 0.0, 0.48),
-            true,
-        );
+}
+
+fn bulkhead(pix: &mut PixelFb, height: usize, rim: &[Point]) {
+    let pal = theme::pal();
+    let steel = color_rgb(pal.muted);
+    let shadow = color_rgb(pal.night_bg);
+    let radius = (pix.w as f32 * 0.009).clamp(1.0, 5.0);
+    for i in 0..=4 {
+        let x = pix.w as f32 * (0.22 + i as f32 * 0.0275);
+        let head = bed_at(rim, x + radius);
+        let toe = height as f32 * 0.75;
+        for (dx, hw, ink, alpha) in [
+            (0.0, radius, shadow, 0.96),
+            (-radius * 0.6, 0.55, steel, 0.75),
+            (radius * 0.6, 0.55, steel, 0.34),
+        ] {
+            section_line(
+                pix,
+                height,
+                (x + dx, head),
+                (x + dx, toe),
+                ink,
+                (hw, 0.0, alpha),
+                false,
+            );
+        }
+        for y in [head, toe - 2.0] {
+            section_line(
+                pix,
+                height,
+                (x - radius, y),
+                (x + radius, y),
+                steel,
+                (0.6, 0.0, 0.8),
+                false,
+            );
+        }
     }
+    // The lip casts a narrow shadow onto the first block course.
+    for (a, b) in [(rim[0], rim[1]), (rim[2], rim[3])] {
+        for (dy, hw, ink, alpha) in [
+            (4.0, 1.5, shadow, 0.94),
+            (2.0, 1.25, steel, 0.58),
+            (0.0, 0.55, color_rgb(pal.text), 0.86),
+        ] {
+            section_line(
+                pix,
+                height,
+                (a.0, a.1 + dy),
+                (b.0, b.1 + dy),
+                ink,
+                (hw, 0.0, alpha),
+                false,
+            );
+        }
+    }
+}
+
+fn strata(pix: &mut PixelFb, height: usize, rim: &[Point], ink: [u8; 3]) {
+    // Offset in screen y at each rock column. Both AA samples stay below the rim.
+    for x in rim[4].0.ceil() as usize..pix.w {
+        let bed = bed_at(rim, x as f32);
+        for (offset, alpha) in [(5.0, 0.54), (12.0, 0.30), (21.0, 0.14)] {
+            let y = bed + offset;
+            let row = y as usize;
+            if row < height {
+                pix.blend_over(x, row, ink, alpha * (1.0 - y.fract()));
+            }
+            if row + 1 < height {
+                pix.blend_over(x, row + 1, ink, alpha * y.fract());
+            }
+        }
+    }
+}
+
+fn seawall(pix: &mut PixelFb, height: usize) {
+    let pal = theme::pal();
+    let (w, h) = (pix.w as f32, height as f32);
+    let rim = contour(w, h, h);
+    let d = depth(w, h);
+    let edge = color_rgb(pal.secondary);
+    let steel = color_rgb(pal.muted);
+    masonry(pix, height, &rim);
+    strata(pix, height, &rim, edge);
+    for (i, &[a, b]) in rim[..9].array_windows().enumerate() {
+        let (c, e) = (extrude(b, d, 1.0), extrude(a, d, 1.0));
+        let (ink, alpha) = match i {
+            0 | 2 => (steel, 124),
+            1 | 3 => (edge, 48),
+            _ => (edge, 72),
+        };
+        stage::fill_scan_quad(pix, [a, b, c, e], ink, alpha);
+        section_line(pix, height, e, c, edge, (0.55, 0.0, 0.53), true);
+        section_line(pix, height, a, e, steel, (0.55, 0.0, 0.72), true);
+        section_line(pix, height, a, b, edge, (0.78, 1.1, 0.80), true);
+    }
+    bulkhead(pix, height, &rim);
 }
 
 fn staff(pix: &mut PixelFb, axes: plot::Axes, height: usize) {
@@ -788,27 +1022,30 @@ fn staff(pix: &mut PixelFb, axes: plot::Axes, height: usize) {
     let x = pix.w as f32 * STAFF_X;
     let h = height as f32;
     let ink = color_rgb(pal.text);
-    section_line(
-        pix,
+    let rail = x.ceil() as usize;
+    pix.fill_rect_over(
+        rail.saturating_sub(3),
+        0,
+        3,
         height,
-        (x, 0.0),
-        (x, h),
         color_rgb(pal.night_bg),
-        (3.4, 0.0, 0.96),
-        false,
+        0.98,
     );
     section_line(
         pix,
         height,
-        (x, 0.0),
-        (x, h),
-        ink,
-        (0.85, 1.15, 0.91),
+        (x - 2.5, 0.0),
+        (x - 2.5, h),
+        color_rgb(pal.muted),
+        (0.5, 0.0, 0.67),
         false,
     );
+    section_line(pix, height, (x, 0.0), (x, h), ink, (0.78, 0.8, 0.98), false);
     for i in marks(axes) {
         let y = elevation(axes, height, f64::from(i) / 10.0);
-        let (len, alpha) = if i % 5 == 0 {
+        let (len, alpha) = if i == 0 {
+            (x * 0.38, 1.0)
+        } else if i % 5 == 0 {
             (x * 0.31, 1.0)
         } else {
             (x * 0.14, 0.68)
@@ -818,8 +1055,16 @@ fn staff(pix: &mut PixelFb, axes: plot::Axes, height: usize) {
             height,
             (x - 1.0, y),
             (x + len, y),
-            ink,
-            (0.65, 0.6, alpha),
+            if i == 0 {
+                color_rgb(pal.secondary)
+            } else {
+                ink
+            },
+            if i == 0 {
+                (1.0, 1.5, alpha)
+            } else {
+                (0.56, 0.0, alpha)
+            },
             true,
         );
     }
@@ -829,48 +1074,89 @@ fn ribbon(pix: &mut PixelFb, obs: f32, phase: f32) {
     let pal = theme::pal();
     let front = color_rgb(pal.primary);
     let back = color_rgb(pal.secondary);
-    let x0 = pix.w as f32 * STAFF_X;
-    let span = pix.w as f32 - 1.0 - x0;
-    let points = |t: f32| {
-        let x = x0 + span * t;
-        let y = obs + 1.5 * (TAU * (3.5 * t - phase)).sin() * (t * 12.0).min(1.0);
-        (
-            (x, y),
-            (x + span * 0.07 * t, y - (span * 0.062).min(14.0) * t),
-        )
+    let specular = color_rgb(pal.text);
+    let w = pix.w as f32;
+    let d = depth(w, pix.h as f32);
+    let x0 = w * STAFF_X;
+    let crest = |t: f32| {
+        let ripple = 1.5 * (TAU * (3.5 * t - phase)).sin() * (t * 12.0).min(1.0);
+        (x0 + (w - 1.0 - x0) * t, obs + ripple)
     };
-    let mut prev = points(0.0);
+    let mut a = crest(0.0);
     for i in 1..=48 {
-        let next = points(i as f32 / 48.0);
-        pix.fill_quad_over([prev.0, next.0, next.1, prev.1], back, 0.42);
-        pix.line_aa(prev.1, next.1, back, 0.55, 0.9, 0.8, true);
-        if i % 4 == 0 {
-            pix.line_aa(next.0, next.1, front, 0.5, 0.0, 0.61, true);
+        let b = crest(i as f32 / 48.0);
+        let rear = extrude(b, d, 1.0);
+        pix.fill_quad_over([a, b, rear, extrude(a, d, 1.0)], back, 0.27);
+        for (z, alpha) in [(0.32, 0.40), (0.58, 0.31), (0.79, 0.22), (1.0, 0.56)] {
+            pix.line_aa(
+                extrude(a, d, z),
+                extrude(b, d, z),
+                back,
+                0.55,
+                0.0,
+                alpha,
+                true,
+            );
         }
-        pix.line_aa(prev.0, next.0, front, 0.94, 2.6, 0.94, true);
-        prev = next;
+        if i % 4 == 0 {
+            let mid = extrude(b, d, 0.5);
+            pix.line_aa(b, mid, front, 0.5, 0.0, 0.46, true);
+            pix.line_aa(mid, rear, front, 0.5, 0.0, 0.22, true);
+        }
+        pix.line_aa(a, b, front, 0.83, 2.2, 0.92, true);
+        a = b;
     }
-    pix.pixel_blip(x0, obs, front, color_rgb(pal.text), 3);
+    // Deterministic glints follow the crest without reseeding at cycle wrap.
+    for i in 0..(pix.w / 18).min(35) {
+        let seed = i as f32 * 0.618_034;
+        let pulse = (TAU * (phase + seed)).sin();
+        let t = (seed + 0.43).fract() + 0.003 * pulse;
+        let (x, y) = extrude(crest(t), d, (seed * 2.3).fract());
+        pix.pixel_blip(
+            x,
+            y,
+            front,
+            stage::lerp_rgb(back, specular, 0.54 + 0.38 * pulse),
+            0,
+        );
+    }
+    let foot = (x0, obs);
+    let crown = extrude(foot, d, 1.0);
+    pix.line_aa(foot, crown, front, 1.0, 2.8, 0.9, true);
+    pix.line_aa(foot, crown, specular, 0.55, 0.0, 0.98, false);
+    pix.dot_glow(x0, obs, front, 1.4, 4.0, 0.85, true);
+    pix.pixel_blip(x0, obs, front, specular, 3);
 }
 
 fn residual(pix: &mut PixelFb, obs: f32, pred: f32, phase: f32) {
     let pal = theme::pal();
     let x = pix.w as f32 * 0.86;
+    let x0 = pix.w as f32 * STAFF_X;
     let amber = color_rgb(pal.warn);
-    let staff = (pix.w as f32 * STAFF_X).ceil() as usize;
-    for u in (staff..pix.w).step_by(10) {
+    let steel = color_rgb(pal.text);
+    for u in (x0.ceil() as usize..pix.w).step_by(10) {
         pix.line_aa(
             (u as f32, pred),
             ((u + 5) as f32, pred),
             amber,
-            0.74,
-            1.3,
-            0.91,
+            0.66,
+            1.0,
+            0.9,
             true,
         );
     }
     let dy = obs - pred;
-    if dy.abs() < 0.5 {
+    let radius = (x * 0.05).clamp(3.0, 13.0);
+    if dy.abs() < 1.0 {
+        pix.line_aa(
+            (x - radius, obs),
+            (x + radius, obs),
+            steel,
+            0.55,
+            0.0,
+            1.0,
+            false,
+        );
         return;
     }
     let ink = if dy < 0.0 {
@@ -878,7 +1164,7 @@ fn residual(pix: &mut PixelFb, obs: f32, pred: f32, phase: f32) {
     } else {
         color_rgb(pal.secondary)
     };
-    let radius = (x * 0.05).clamp(3.0, 13.0);
+    pix.line_aa((x0, obs), (x, obs), steel, 0.5, 0.0, 0.36, true);
     pix.fill_quad_over(
         [
             (x - radius, pred),
@@ -887,78 +1173,116 @@ fn residual(pix: &mut PixelFb, obs: f32, pred: f32, phase: f32) {
             (x - radius, obs),
         ],
         ink,
-        0.35,
+        0.2,
     );
-    for d in [-radius, radius] {
-        pix.line_aa((x + d, pred), (x + d, obs), ink, 0.9, 3.2, 0.98, true);
+    pix.line_aa((x, pred), (x, obs), ink, 0.72, 1.6, 0.85, true);
+    for i in (3..dy.abs() as usize).step_by(3) {
+        let y = pred + i as f32 * dy.signum();
+        let length = if i % 15 == 0 { 0.7 } else { 0.34 };
+        pix.line_aa(
+            (x, y),
+            (x + radius * length, y),
+            steel,
+            0.5,
+            0.0,
+            0.72,
+            true,
+        );
     }
+    flow_chevrons(pix, (x, pred), dy, radius, phase);
+    for (y, sign, color) in [
+        (obs, -dy.signum(), color_rgb(pal.primary)),
+        (pred, dy.signum(), amber),
+    ] {
+        let left = x - radius * 1.24;
+        let right = x + radius * 1.24;
+        let bevel = y + sign * (0.25 * dy.abs()).min(1.8);
+        pix.line_aa((left, bevel), (right, bevel), color, 0.8, 1.4, 0.82, true);
+        pix.line_aa((left, y), (right, y), steel, 0.62, 0.0, 0.96, false);
+    }
+}
+
+fn flow_chevrons(pix: &mut PixelFb, (x, pred): Point, dy: f32, radius: f32, phase: f32) {
     let depth = dy.abs().min(radius * 0.69);
     let count = (dy.abs() / (2.5 * radius)).ceil() as usize;
+    let ink = color_rgb(theme::pal().text);
     for i in 0..count {
-        let offset = (i as f32 + phase) / count as f32;
+        let offset = (i as f32 + (phase + 0.5).fract()) / count as f32;
         let y = pred + (dy.abs() - depth) * offset * dy.signum();
         let tip = (x, y + depth * dy.signum());
+        let alpha = 0.96 * (PI * offset).sin();
         for d in [-radius, radius] {
-            pix.line_aa(
-                (x + d * 0.82, y),
-                tip,
-                color_rgb(pal.text),
-                0.72,
-                0.8,
-                0.96,
-                true,
-            );
+            pix.line_aa((x + d * 0.82, y), tip, ink, 0.72, 0.8, alpha, true);
         }
     }
-    pix.line_aa(
-        (x - radius, obs),
-        (x + radius, obs),
-        ink,
-        1.3,
-        2.6,
-        1.0,
-        true,
-    );
 }
 
 fn clock_geometry(pix: &PixelFb, top: usize) -> ((f32, f32), f32) {
     let cx = pix.w as f32 * 0.215;
     let cy = (pix.h - top) as f32 * 0.5;
-    ((cx, top as f32 + cy), cx.min(cy) * 0.83)
+    ((cx, top as f32 + cy), (cx.min(cy) * 0.86).min(cy - 6.0))
+}
+
+fn polar((x, y): Point, r: f32, angle: f32) -> Point {
+    let (s, c) = angle.sin_cos();
+    (x + r * c, y + r * s)
 }
 
 fn clock_face(pix: &mut PixelFb, top: usize) {
     let pal = theme::pal();
-    let ((x, y), r) = clock_geometry(pix, top);
-    let ink = color_rgb(pal.secondary);
-    pix.hline_1px(top, ink, 0.9, 1);
-    pix.ring_aa(x, y, r, ink, 0.92, 1.8, 0.9, true);
-    pix.ring_aa(x, y, 0.71 * r, ink, 0.54, 0.0, 0.58, false);
-    for i in 0..12 {
-        let (s, c) = (TAU * i as f32 / 12.0).sin_cos();
-        let p = |f: f32| (x + r * c * f, y + r * s * f);
-        let major = i % 3 == 0;
-        pix.line_aa(
-            p(if major { 0.72 } else { 0.85 }),
-            p(1.0),
-            color_rgb(pal.text),
-            0.82,
-            0.5,
-            0.88,
-            true,
-        );
+    let (center @ (x, y), r) = clock_geometry(pix, top);
+    let ebb = color_rgb(pal.secondary);
+    let flood = color_rgb(pal.primary);
+    let steel = color_rgb(pal.text);
+    pix.hline_1px(top, ebb, 0.9, 1);
+    if r < 6.0 {
+        return;
+    }
+    pix.dot_glow(x, y, color_rgb(pal.night_bg), r, 1.0, 0.86, false);
+    pix.ring_aa(x, y, r, color_rgb(pal.muted), 1.1, 0.8, 0.83, false);
+    pix.ring_aa(x, y, 0.90 * r, steel, 0.55, 0.0, 0.58, false);
+    for (start, ink) in [(-FRAC_PI_2, flood), (FRAC_PI_2, ebb)] {
+        let guide = |i: usize| polar(center, 0.95 * r, start + PI * i as f32 / 16.0);
+        for i in 0..16 {
+            pix.line_aa(guide(i), guide(i + 1), ink, 0.62, 0.0, 0.66, true);
+        }
+    }
+    for i in 0..24 {
+        let at = |f| polar(center, r * f, TAU * i as f32 / 24.0);
+        pix.line_aa(at(0.81), at(0.89), steel, 0.5, 0.0, 0.73, true);
+    }
+    for (i, ink) in [flood, steel, ebb, steel].into_iter().enumerate() {
+        let at = |f| polar(center, r * f, FRAC_PI_2 * i as f32);
+        pix.line_aa(at(0.68), at(0.97), ink, 1.05, 0.6, 0.96, true);
     }
 }
 
 fn needle(pix: &mut PixelFb, top: usize, phase: Phase) {
     let pal = theme::pal();
-    let ((x, y), r) = clock_geometry(pix, top);
-    let (s, c) = phase.angle.sin_cos();
-    let tip = (x + 0.88 * r * c, y + 0.88 * r * s);
+    let (center @ (x, y), r) = clock_geometry(pix, top);
+    if r < 6.0 {
+        return;
+    }
     let hot = color_rgb(pal.warn);
-    pix.line_aa((x, y), tip, hot, 1.18, 3.8, 0.99, true);
-    pix.dot_glow(tip.0, tip.1, hot, 1.7, 4.1, 0.91, true);
-    pix.pixel_blip(x, y, hot, color_rgb(pal.text), 3);
+    let steel = color_rgb(pal.text);
+    // Flood runs counterclockwise from LW to HW, so earlier phases have larger angles.
+    let trail = |i: usize| {
+        polar(
+            center,
+            0.84 * r,
+            phase.angle + 28_f32.to_radians() * i as f32 / 3.0,
+        )
+    };
+    for (i, alpha) in [76, 44, 18].into_iter().enumerate() {
+        stage::fill_scan_tri(pix, center, trail(i), trail(i + 1), hot, alpha);
+    }
+    let tip = trail(0);
+    let shoulder = |sign| polar(center, (r * 0.06).max(1.6), phase.angle + sign * FRAC_PI_2);
+    pix.fill_tri_over(shoulder(-1.0), shoulder(1.0), tip, hot, 0.92);
+    pix.line_aa(center, tip, hot, 0.73, 2.7, 0.97, true);
+    pix.dot_glow(tip.0, tip.1, steel, 0.8, 1.5, 0.82, true);
+    pix.ring_aa(x, y, 4.1, steel, 0.6, 0.0, 0.84, false);
+    pix.pixel_blip(x, y, hot, steel, 3);
 }
 
 fn section_wire(g: &mut BrailleGrid, data: &Hydro) {
@@ -966,8 +1290,16 @@ fn section_wire(g: &mut BrailleGrid, data: &Hydro) {
     let y = |v| data.axes.y(v) * h;
     let x = w * f64::from(STAFF_X);
     let obs = y(data.observed());
-    g.line((0.0, h * 0.1), (x, 0.79 * h), GRID, 1);
-    g.line((x, 0.79 * h), (w, h), theme::TEAL, 1);
+    let rim = contour(w as f32, h as f32, h as f32);
+    let bed = |x: f64| f64::from(bed_at(&rim, x as f32)).floor();
+    for &[a, b] in rim[..9].array_windows() {
+        g.line(
+            (a.0.into(), a.1.into()),
+            (b.0.into(), b.1.into()),
+            theme::TEAL,
+            1,
+        );
+    }
     g.line((x, 0.0), (x, h), TEXT, 2);
     for i in marks(data.axes) {
         let at = y(f64::from(i) / 10.0);
@@ -980,8 +1312,7 @@ fn section_wire(g: &mut BrailleGrid, data: &Hydro) {
     }
     let mut level = |at: f64, ink, step| {
         for u in (x.ceil() as usize..=w as usize).step_by(step) {
-            let bed = h * (0.79 + 0.21 * (u as f64 - x) / (w - x));
-            if at <= bed {
+            if at.round() <= bed(u as f64) {
                 g.dot(u as f64, at, ink, 0);
             }
         }
@@ -996,11 +1327,29 @@ fn section_wire(g: &mut BrailleGrid, data: &Hydro) {
         } else {
             AMBER
         };
-        g.line((w * 0.86, obs), (w * 0.86, y(pred)), ink, 4);
+        let u = (w * 0.86).round();
+        let bottom = obs.max(y(pred)).min(bed(u));
+        let top = obs.min(y(pred));
+        if top <= bottom {
+            g.line((u, top), (u, bottom), ink, 4);
+        }
     }
-    g.area_fill((x, obs), (w, obs), h, GRID);
-    g.line((x, obs), (w, obs), MINT, 5);
+    wire_fill(g, x, obs, &rim);
 }
+
+fn wire_fill(g: &mut BrailleGrid, x: f64, obs: f64, rim: &[Point]) {
+    let w = g.width() - 1.0;
+    for u in x.ceil() as usize..=w as usize {
+        let floor = f64::from(bed_at(rim, u as f32)).floor();
+        if obs.round() <= floor {
+            g.dot(u as f64, obs, MINT, 5);
+            for v in (obs.ceil() as usize + u % 2..=floor as usize).step_by(4) {
+                g.dot(u as f64, v as f64, GRID, 0);
+            }
+        }
+    }
+}
+
 fn tide_braille(
     grid: &mut BrailleGrid,
     axes: plot::Axes,
@@ -1074,10 +1423,7 @@ fn draw_tides(
         );
     }
     if let Some(cut) = forecast {
-        let x = grid.x(cut);
-        let left = x.round() as usize;
-        pix.fill_rect_over(left, 0, pix.w.saturating_sub(left), pix.h, amber, 0.10);
-        pix.line_aa((x, 0.0), (x, pix.h as f32), amber, 0.8, 4.0, 0.95, true);
+        forecast_region(pix, grid.x(cut), amber);
     }
     for &[a, b] in samples.array_windows() {
         if b.time.saturating_sub(a.time) <= STEP {
@@ -1092,6 +1438,68 @@ fn draw_tides(
         color_rgb(pal.primary),
         false,
     );
+    if let Some(cut) = forecast {
+        comparison_whisker(pix, &grid, cut, samples);
+    }
+    stage::draw_chamber_frame(pix, color_rgb(pal.edge), color_rgb(pal.secondary));
+}
+
+fn forecast_region(pix: &mut PixelFb, x: f32, amber: [u8; 3]) {
+    let left = x.round() as usize;
+    pix.fill_rect_over(left, 0, pix.w.saturating_sub(left), pix.h, amber, 0.06);
+    pix.line_aa((x, 0.0), (x, pix.h as f32), amber, 0.65, 2.0, 0.66, true);
+    let right = pix.w as f32 - 2.0;
+    let arm = ((right - x) * 0.2).clamp(2.0, 12.0);
+    for (y, dy) in [(2.0, arm), (pix.h as f32 - 2.0, -arm)] {
+        for (u, dx) in [(x, arm), (right, -arm)] {
+            pix.line_aa((u, y), (u + dx, y), amber, 0.75, 0.8, 0.86, true);
+            pix.line_aa((u, y), (u, y + dy), amber, 0.75, 0.8, 0.86, true);
+        }
+    }
+}
+
+fn comparison_whisker(pix: &mut PixelFb, grid: &plot::Grid, cut: u64, samples: &[CoastalSample]) {
+    let Some(last) = samples
+        .iter()
+        .rev()
+        .find(|s| s.time <= cut && s.observed.is_some())
+    else {
+        return;
+    };
+    let (Some(obs), Some(pred)) = (last.observed, last.predicted) else {
+        return;
+    };
+    let pal = theme::pal();
+    let amber = color_rgb(pal.warn);
+    let now = grid.x(cut);
+    let x = grid.x(last.time);
+    let (a, b) = (grid.y(obs), grid.y(pred));
+    // Keep the ring at the observation's timestamp. Dashed leaders project
+    // the pair onto NOW without extending the solid trace across missing data.
+    pix.line_aa(
+        (now, a),
+        (now, b),
+        color_rgb(pal.text),
+        0.86,
+        2.3,
+        0.92,
+        true,
+    );
+    for (y, ink) in [(a, color_rgb(pal.primary)), (b, amber)] {
+        for u in (x.ceil() as usize..now as usize).step_by(6) {
+            pix.line_aa(
+                (u as f32, y),
+                ((u as f32 + 3.0).min(now), y),
+                ink,
+                0.5,
+                0.0,
+                0.54,
+                true,
+            );
+        }
+        pix.line_aa((now - 4.0, y), (now + 4.0, y), ink, 0.84, 1.2, 0.96, true);
+    }
+    pix.ring_aa(x, b, 4.0, amber, 0.84, 1.0, 0.98, false);
 }
 
 // Split at a crossing so each translucent quad stays convex and has the right sign.
@@ -1560,9 +1968,13 @@ pub(crate) mod tests {
             predicted: Some(0.6),
             ..a
         };
-        assert_eq!(Phase::at_end(&[a, b]).unwrap().label(), "FLOOD");
+        let flood = Phase::at_end(&[a, b]).unwrap();
+        assert_eq!(flood.label(), "FLOOD");
+        assert!(flood.angle.cos() > 0.0);
         a.predicted = Some(0.7);
-        assert_eq!(Phase::at_end(&[a, b]).unwrap().label(), "EBB");
+        let ebb = Phase::at_end(&[a, b]).unwrap();
+        assert_eq!(ebb.label(), "EBB");
+        assert!(ebb.angle.cos() < 0.0);
         a.predicted = b.predicted;
         assert_eq!(Phase::at_end(&[a, b]).unwrap().label(), "SLACK");
         b.time = STEP * 2;
@@ -1627,6 +2039,59 @@ pub(crate) mod tests {
                 Some(usize::from(panels[0].width))
             );
             assert_eq!(text.matches("preliminary").count(), 4);
+        }
+    }
+
+    #[test]
+    fn phase_countdown_and_signed_range_use_paired_history() {
+        let snapshots = coastal();
+        let mut state = scene(&snapshots);
+        for ascii in [true, false] {
+            state.ascii = ascii;
+            let (text, _) = frame(render, &state, 160, 50);
+            // Last observation trails the forecast seam by 54 minutes.
+            for label in [
+                "NEXT HW 10:42Z",
+                "IN 3h36m",
+                "HW 12h / LW 6h",
+                "24H SURGE RESIDUAL RANGE METER",
+            ] {
+                assert!(text.contains(label), "{label}");
+            }
+            let bar = text.lines().find(|s| s.contains("MIN +0.04 m")).unwrap();
+            assert!(bar.contains("MAX +0.20 m"));
+            assert_eq!(bar.chars().nth(107), Some('0'));
+            let glyph = if ascii { '=' } else { '⣿' };
+            assert!(bar.chars().skip(108).any(|c| c == glyph));
+            assert!(!bar.chars().take(107).any(|c| c == glyph));
+            assert_eq!(text.is_ascii(), ascii);
+        }
+    }
+
+    #[test]
+    fn stale_and_failed_frames_freeze_while_demo_and_fresh_animate() {
+        for (age, failed, demo, animates) in [
+            (1080, false, false, true),
+            (1081, false, false, false),
+            (60, true, false, false),
+            (3600, false, true, true),
+        ] {
+            let mut snapshots = coastal();
+            let snap = snapshots.get_mut("coastal").unwrap();
+            snap.error = failed.then(|| "timeout".to_owned());
+            let last = Hydro::new(snap.coastal.as_ref().unwrap(), 52)
+                .unwrap()
+                .last
+                .time;
+            let mut state = scene(&snapshots);
+            state.clock = last + age;
+            state.demo = demo;
+            state.ascii = false;
+            frame(render, &state, 52, 21);
+            kitty::flush_pending(&mut std::io::sink()).unwrap();
+            state.tick += 23;
+            frame(render, &state, 52, 21);
+            assert_eq!(kitty::has_pending_work(), animates, "age {age}");
         }
     }
 
@@ -1715,12 +2180,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn water_attenuates_smoothly_and_only_shallow_shafts_drift() {
+        let draw = |phase| {
+            let mut pix = PixelFb::default();
+            pix.resize_clear(289, 121);
+            basin(&mut pix, 12, phase);
+            pix.rgba
+        };
+        let still = draw(0.0);
+        let moving = draw(0.25);
+        let deep = 60 * 289 * 4;
+        assert!(still[..deep] != moving[..deep]);
+        assert!(still[deep..] == moving[deep..]);
+        let cells = still.as_chunks::<4>().0;
+        let light = |y: usize| {
+            let [r, g, b, _] = cells[y * 289 + 285];
+            u32::from(r) + u32::from(g) + u32::from(b)
+        };
+        let levels = [12, 32, 52, 72, 92, 112].map(light);
+        assert!(levels.array_windows().all(|[a, b]| a > b), "{levels:?}");
+        assert!(levels[0] - levels[1] > levels[3] - levels[4]);
+        assert!((13..113).all(|y| light(y).abs_diff(light(y - 1)) < 12));
+    }
+
+    #[test]
     fn water_stays_inside_the_staff_and_seabed() {
         let mut pix = PixelFb::default();
         pix.resize_clear(289, 121);
         let height = 87;
         pix.h = height;
-        basin(&mut pix, 12, color_rgb(theme::pal().secondary));
+        basin(&mut pix, 12, 0.0);
         let cells = pix.rgba.as_chunks::<4>().0;
         let wet = |x: usize, y: usize| cells[y * pix.w + x] != [0; 4];
         assert!((110..280).any(|x| wet(x, 40)));

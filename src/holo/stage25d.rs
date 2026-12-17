@@ -542,7 +542,7 @@ pub fn draw_glass_prism(
         dz_sum += dz;
     }
     let fade = stage.fade(dz_sum * 0.125);
-    let side_right = stage.cam.sin_y < 0.0;
+    let side_right = stage.cam.sin_y > 0.0;
     if !hollow && alpha_u8 > 0 {
         let side = if side_right {
             [v[1], v[2], v[6], v[5]]
@@ -779,6 +779,17 @@ mod tests {
                 true,
             );
             assert_ne!(solid.rgba, hollow.rgba);
+            // Verify visible side face (`-x` for yaw < 0, `+x` for yaw > 0) is scanline-filled.
+            let sx = if yaw < 0.0 { prism.x0 } else { prism.x1 };
+            let ((px, py), _) = stage.pt((sx, (prism.y0 + prism.y1) * 0.5, 0.0));
+            let row = (py.round() as usize) & !1;
+            let col = px.round() as usize;
+            let idx = (row * solid.w + col) * 4;
+            assert_ne!(
+                &solid.rgba[idx..idx + 4],
+                &[8, 16, 18, 255],
+                "visible side face unfilled for yaw={yaw}"
+            );
             assert!(
                 hollow
                     .rgba

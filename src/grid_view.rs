@@ -5,7 +5,8 @@ use crate::{
         braille::{BrailleGrid, with_braille},
         cache, color_rgb,
         fb::{self, PixelFb},
-        kitty, pip, stage25d as stage,
+        kitty, pip,
+        stage25d::{self as stage, Box3D, StageBox25},
     },
     model::{GridFuel, GridMix, GridPeriod, GridReport, Snapshot},
     providers::GRID_PERIOD,
@@ -13,13 +14,10 @@ use crate::{
     theme::{self, AMBER, BAR, GRID, MUTED, TEAL, TEXT, bold, fg, right, row, write},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
-use std::{
-    f32::consts::{FRAC_PI_2, TAU},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 const HORIZON: u64 = 48 * 3600;
-const TURN: u64 = 360;
+const TURN: u64 = 240;
 type Point = (f32, f32);
 
 fn rows(area: Rect, offset: u16, height: u16) -> Rect {
@@ -93,7 +91,9 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, state: &SceneState) {
         ""
     };
     let shown = bar(buf, row(area, 0), title, note);
+    let mix_stale = mix_is_stale(snap, report, state);
     let grid = Grid {
+        mix_stale,
         report,
         stale,
         clock: state.clock,
@@ -108,6 +108,7 @@ pub(crate) fn render(buf: &mut Buffer, area: Rect, state: &SceneState) {
 struct Grid<'a> {
     report: &'a GridReport,
     stale: bool,
+    mix_stale: bool,
     clock: u64,
 }
 
@@ -260,6 +261,16 @@ fn strip_bar(buf: &mut Buffer, r: Rect, value: Option<u16>, peak: u16, ascii: bo
     }
 }
 
+fn mix_is_stale(snap: &Snapshot, report: &GridReport, state: &SceneState) -> bool {
+    report.mix_cached
+        || (!state.demo
+            && (snap.error.is_some()
+                || report
+                    .mix
+                    .as_ref()
+                    .is_some_and(|m| state.clock.saturating_sub(m.start) > 3600)))
+}
+
 fn intensity_is_stale(snap: &Snapshot, report: &GridReport, clock: u64, demo: bool) -> bool {
     !demo
         && !report.periods.is_empty()
@@ -386,14 +397,14 @@ fn shares(mix: &GridMix) -> [f64; 4] {
 fn matrix_view(buf: &mut Buffer, r: Rect, state: &SceneState, mix: &GridMix, wide: bool) {
     let groups = shares(mix);
     let clean = format!("ZERO {:.0}%", groups[0] + groups[1]);
-    bar(buf, row(r, 0), "GENERATION MIX", &clean);
+    let shown = bar(buf, row(r, 0), "GENERATION MIX", &clean);
     let stamp = if state.clock.saturating_sub(mix.start) > 3600 {
         "stale"
     } else {
         "UTC"
     };
     let info = format!("{}Z / {stamp}", utc(mix.start));
-    if r.width < 24 {
+    if !shown {
         write(buf, row(r, 1), &clean, bold(theme::pal().primary));
     } else {
         write(
@@ -499,41 +510,370 @@ fn mix_signature(mix: &GridMix) -> u64 {
     ])
 }
 
-fn arcs(mix: &GridMix) -> impl Iterator<Item = (f32, f32, Color)> + '_ {
-    let mut start = -TAU / 4.0;
-    mix.fuels.iter().filter(|f| f.percent > 0.0).map(move |f| {
-        let span = TAU * f.percent as f32 / 100.0;
-        let arc = (start, start + span, fuel_ink(&f.name));
-        start += span;
-        arc
-    })
-}
-
 fn gpu_enabled(state: &SceneState) -> bool {
     !state.ascii && !state.reduced_color && kitty::is_active()
 }
 
+const BUS_X: [f32; 4] = [-1.10, -0.37, 0.37, 1.10];
+const BUSHING_X: [f32; 4] = [-0.39, -0.13, 0.13, 0.39];
+const REAR: f32 = -0.56;
+const FRONT: f32 = 0.58;
+const BASE: f32 = -0.65;
+const TITLE: &str = "HV SUBSTATION // BUS MANIFOLD";
+type World = (f32, f32, f32);
+type Rgb = [u8; 3];
+
+fn crown(i: usize) -> World {
+    (BUS_X[i], 0.72, REAR)
+}
+
+fn bushing(i: usize) -> World {
+    (BUSHING_X[i], 0.28, FRONT)
+}
+
+fn cage(i: usize) -> Box3D {
+    let x = BUS_X[i];
+    Box3D::new(x - 0.26, x + 0.26, BASE, 0.72, REAR - 0.20, REAR + 0.20)
+}
+
+fn catenary(stage: &StageBox25, i: usize) -> [Point; 9] {
+    let a = crown(i);
+    let b = bushing(i);
+    std::array::from_fn(|j| {
+        let t = j as f32 / 8.0;
+        let lerp = |u, v| u + (v - u) * t;
+        stage
+            .pt((
+                lerp(a.0, b.0),
+                lerp(a.1, b.1) - 0.18 * 4.0 * t * (1.0 - t),
+                lerp(a.2, b.2),
+            ))
+            .0
+    })
+}
+
+fn strata(mix: &GridMix, i: usize) -> impl Iterator<Item = (Box3D, Color)> + '_ {
+    let mut y = BASE;
+    let x = BUS_X[i];
+    mix.fuels
+        .iter()
+        .filter(move |f| f.percent > 0.0 && bus_index(&f.name) == i)
+        .map(move |f| {
+            let bottom = y;
+            let delta = 1.32 * (f.percent.clamp(0.0, 100.0) / 100.0) as f32;
+            y = (y + delta).min(BASE + 1.32);
+            (
+                Box3D::new(x - 0.22, x + 0.22, bottom, y, REAR - 0.16, REAR + 0.16),
+                fuel_ink(&f.name),
+            )
+        })
+}
+
+struct Station<'a> {
+    mix: &'a GridMix,
+    groups: [f64; 4],
+    current: Option<u16>,
+    stale: bool,
+    energized: bool,
+    header: u16,
+    rows: u16,
+}
+
 impl Grid<'_> {
     fn core(&self, buf: &mut Buffer, r: Rect, state: &SceneState, mix: &GridMix) {
-        let sig = holo::sig_hash(&[821, mix_signature(mix), stage::anim_step(state.tick, TURN)]);
+        let station = self.station(r, mix);
+        let caps = kitty::runtime_caps();
+        let (w, h) = fb::fit_fb_size(r.width, r.height, caps.cell_w, caps.cell_h);
+        let mut view = station.view(w as f32, h as f32);
         if r.height >= 3
             && gpu_enabled(state)
-            && kitty::render_panel_raw(r, sig, |pix| draw_core(pix, mix, state.tick))
+            && kitty::render_panel_raw(r, station.signature(state.tick), |pix| {
+                station.draw(pix, state.tick)
+            })
         {
             holo::register_rect(r);
         } else {
-            with_braille(r, buf, state.ascii, state.reduced_color, |g| {
-                braille_core(g, mix, state.tick)
+            view = with_braille(r, buf, state.ascii, state.reduced_color, |g| {
+                station.wireframe(g)
             });
         }
+        station.labels(buf, r, view, state.ascii);
+    }
+
+    fn station<'a>(&self, r: Rect, mix: &'a GridMix) -> Station<'a> {
+        let groups = shares(mix);
         let current = self
             .report
             .periods
             .iter()
             .rev()
-            .find(|p| p.start <= self.clock)
+            .find(|p| p.start <= self.clock && self.clock - p.start < GRID_PERIOD)
             .and_then(|p| p.actual.or(p.forecast));
-        core_labels(buf, r, shares(mix), current, state.ascii);
+        let header = match r.width {
+            0..36 => 0,
+            36..=38 => 2,
+            _ => 1,
+        };
+        Station {
+            mix,
+            groups,
+            current,
+            stale: self.stale,
+            energized: !self.mix_stale && groups.iter().any(|&v| v > 0.0),
+            header: if r.height >= header + 3 { header } else { 0 },
+            rows: r.height,
+        }
+    }
+}
+
+// Map the same projected points to terminal cells even when Kitty reuses a frame.
+struct View {
+    stage: StageBox25,
+    width: f32,
+    height: f32,
+}
+
+impl View {
+    fn cell(&self, r: Rect, point: World) -> (u16, u16) {
+        let ((x, y), _) = self.stage.pt(point);
+        (
+            (x / self.width * f32::from(r.width)) as u16,
+            (y / self.height * f32::from(r.height)) as u16,
+        )
+    }
+}
+
+impl Station<'_> {
+    fn view(&self, width: f32, height: f32) -> View {
+        let top = height * f32::from(self.header + 1) / f32::from(self.rows.max(1));
+        let margin = width.min(height) * 0.022;
+        let stage = StageBox25::fit(
+            -0.44,
+            0.36,
+            9.2,
+            Box3D::new(-1.46, 1.46, -0.70, 0.94, -0.96, 0.96),
+            [margin, top, margin, margin],
+            width,
+            height,
+        );
+        View {
+            stage,
+            width,
+            height,
+        }
+    }
+
+    fn ink(&self) -> Color {
+        if self.stale {
+            theme::pal().warn
+        } else {
+            self.current.map_or(theme::pal().muted, carbon_ink)
+        }
+    }
+
+    fn params(&self) -> u64 {
+        let band = self
+            .current
+            .map_or(0, |v| 1 + u64::from(v >= 100) + u64::from(v >= 200));
+        holo::sig_hash(&[
+            mix_signature(self.mix),
+            band,
+            u64::from(self.stale),
+            u64::from(self.header),
+            u64::from(self.rows),
+        ])
+    }
+
+    fn signature(&self, tick: u64) -> u64 {
+        let step = if self.energized {
+            stage::anim_step(tick, TURN) + 1
+        } else {
+            0
+        };
+        holo::sig_hash(&[821, self.params(), step])
+    }
+
+    fn labels(&self, buf: &mut Buffer, r: Rect, view: View, ascii: bool) {
+        let pal = theme::pal();
+        let clean = format!("{:.0}%", self.groups[0] + self.groups[1]);
+        let (x, y) = view.cell(r, (0.0, -0.29, 0.89));
+        let y = y.clamp(self.header + 2, r.height - 1);
+        if self.header > 0 {
+            pip::put_pal_text(buf, row(r, 0), TITLE, pal.secondary, true, ascii);
+            let zero = format!("ZERO {clean}");
+            center_text(
+                buf,
+                row(r, self.header - 1),
+                r.width,
+                &zero,
+                pal.primary,
+                ascii,
+            );
+        } else {
+            center_text(buf, row(r, y - 1), x, &clean, pal.primary, ascii);
+        }
+        let mut value = self.current.map_or_else(|| "--".into(), |v| v.to_string());
+        if self.header > 0 {
+            value.push_str(" gCO2");
+        }
+        center_text(buf, row(r, y), x, &value, pal.text, ascii);
+        self.crown_labels(buf, r, &view, y - 2, ascii);
+    }
+
+    fn crown_labels(&self, buf: &mut Buffer, r: Rect, view: &View, last: u16, ascii: bool) {
+        // Stagger long tags above closely projected crowns in shallow panels.
+        let (x3, y3) = view.cell(r, crown(3));
+        let lanes = if self.header > 0 && x3 - view.cell(r, crown(2)).0 < 9 && y3 > self.header + 1
+        {
+            2
+        } else {
+            1
+        };
+        let mut left = [0; 2];
+        for (i, tag) in SHORT.iter().enumerate() {
+            let label = if self.header > 0 {
+                format!("{tag} {:.0}%", self.groups[i])
+            } else {
+                tag.to_string()
+            };
+            let lane = i % lanes;
+            let reserve = ((3 - i) / lanes) as u16 * if self.header > 0 { 9 } else { 4 };
+            let (x, y) = view.cell(r, crown(i));
+            let y = if lanes == 2 { y3 - lane as u16 } else { y };
+            let y = y.saturating_sub(1).clamp(self.header, last);
+            let len = label.len() as u16;
+            let start = x
+                .saturating_sub(len / 2)
+                .max(left[lane])
+                .min(r.width.saturating_sub(reserve + len));
+            let ink = if self.groups[i] > 0.0 {
+                bus_ink(i)
+            } else {
+                theme::pal().muted
+            };
+            center_text(buf, row(r, y), start + len / 2, &label, ink, ascii);
+            left[lane] = start + len + 1;
+        }
+    }
+
+    fn draw(&self, pix: &mut PixelFb, tick: u64) {
+        let stage = self.view(pix.w as f32, pix.h as f32).stage;
+        let key = cache::BackdropKey {
+            tag: 847,
+            w: pix.w as u16,
+            h: pix.h as u16,
+            pal_hash: holo::palette_hash(theme::pal()),
+            params: self.params(),
+        };
+        cache::get_or_render(pix, key, false, |pix| self.backdrop(pix, &stage));
+        if !self.energized {
+            return;
+        }
+        let phase = stage::anim_phase(tick, TURN);
+        for (i, pct) in self.groups.into_iter().enumerate() {
+            conduit(pix, &stage, i, pct as f32, phase);
+        }
+        for k in 0..3 {
+            let t = (phase + k as f32 / 3.0).fract();
+            // Every other edge of the stage's 32-edge ellipse gives 16 flux segments.
+            stage::draw_plane_ring(
+                pix,
+                &stage,
+                (0.0, BASE + 0.74 * t, FRONT),
+                0.43,
+                0.24,
+                color_rgb(self.ink()),
+                0.55,
+                0.62 * (std::f32::consts::PI * t).sin(),
+                2,
+            );
+        }
+    }
+
+    fn backdrop(&self, pix: &mut PixelFb, stage: &StageBox25) {
+        let pal = theme::pal();
+        fb::draw_cockpit_backdrop(pix);
+        stage::draw_chamber_frame(pix, color_rgb(pal.edge), color_rgb(pal.secondary));
+        stage::draw_floor_grid(
+            pix,
+            stage,
+            (-1.46, 1.46),
+            (-0.96, 0.96),
+            -0.70,
+            12,
+            8,
+            color_rgb(pal.muted),
+            0.48,
+        );
+        for i in (0..4).rev() {
+            self.tower(pix, stage, i);
+        }
+        if self.groups[0] + self.groups[1] > 0.0 {
+            datum(pix, stage);
+        }
+        transformer(pix, stage, color_rgb(self.ink()), self.stale);
+        for (i, pct) in self.groups.into_iter().enumerate() {
+            let ink = if pct > 0.0 { bus_ink(i) } else { pal.muted };
+            for &[a, b] in catenary(stage, i).array_windows() {
+                pix.line_aa(
+                    a,
+                    b,
+                    color_rgb(ink),
+                    0.55,
+                    0.0,
+                    if pct > 0.0 { 0.54 } else { 0.21 },
+                    false,
+                );
+            }
+        }
+    }
+
+    fn tower(&self, pix: &mut PixelFb, stage: &StageBox25, i: usize) {
+        let pal = theme::pal();
+        let frame = cage(i);
+        let rim = color_rgb(pal.text);
+        if self.groups[i] <= 0.0 {
+            stage::draw_glass_prism(pix, stage, frame, color_rgb(pal.muted), rim, 0, true);
+            return;
+        }
+        let ink = color_rgb(bus_ink(i));
+        let foot = Box3D::new(
+            frame.x0 - 0.04,
+            frame.x1 + 0.04,
+            -0.70,
+            BASE,
+            frame.z0 - 0.04,
+            frame.z1 + 0.04,
+        );
+        stage::draw_glass_prism(pix, stage, foot, ink, rim, 116, false);
+        stage::draw_glass_prism(
+            pix,
+            stage,
+            frame,
+            stage::scale_rgb(ink, 0.75),
+            ink,
+            0,
+            false,
+        );
+        let mut top = BASE;
+        for (slab, color) in strata(self.mix, i) {
+            stage::draw_glass_prism(pix, stage, slab, color_rgb(color), rim, 180, false);
+            top = slab.y1;
+        }
+        tower_detail(pix, stage, i, top, ink);
+        let tip = stage.pt(crown(i)).0;
+        for x in [frame.x0, frame.x1] {
+            pix.line_aa(
+                stage.pt((x, frame.y1, REAR)).0,
+                tip,
+                ink,
+                0.55,
+                0.0,
+                0.9,
+                false,
+            );
+        }
+        pix.pixel_blip(tip.0, tip.1, ink, rim, 1);
     }
 }
 
@@ -554,289 +894,227 @@ fn center_text(buf: &mut Buffer, r: Rect, x: u16, label: &str, ink: Color, ascii
     );
 }
 
-fn core_labels(buf: &mut Buffer, r: Rect, groups: [f64; 4], current: Option<u16>, ascii: bool) {
-    let pal = theme::pal();
-    let y = r.height.saturating_sub(1) / 2;
-    let compact = r.width < 32;
-    let clean = if compact {
-        format!("{:.0}%", groups[0] + groups[1])
-    } else {
-        format!("ZERO {:.0}%", groups[0] + groups[1])
-    };
-    center_text(buf, row(r, y), r.width / 2, &clean, pal.primary, ascii);
-    if r.height >= 6
-        && let Some(v) = current
-    {
-        let label = if compact {
-            format!("{v}")
-        } else {
-            format!("{v} gCO2")
-        };
-        center_text(buf, row(r, y + 1), r.width / 2, &label, pal.text, ascii);
+fn tower_detail(pix: &mut PixelFb, stage: &StageBox25, i: usize, top: f32, ink: Rgb) {
+    let x = BUS_X[i];
+    let pt = |dx, y| stage.pt((x + dx, y, REAR + 0.17)).0;
+    let mut rail = |a, b| pix.line_aa(a, b, ink, 0.55, 0.0, 0.78, true);
+    match i {
+        0 => {
+            let mut y = BASE + 0.045;
+            while y < top {
+                rail(pt(-0.25, y), pt(0.25, y));
+                y += 0.065;
+            }
+        }
+        1 => {
+            let cap = Box3D::new(
+                x - 0.25,
+                x + 0.25,
+                (top - 0.05).max(BASE),
+                top,
+                REAR - 0.19,
+                REAR + 0.19,
+            );
+            stage::draw_glass_prism(
+                pix,
+                stage,
+                cap,
+                ink,
+                color_rgb(theme::pal().text),
+                255,
+                false,
+            );
+        }
+        2 => {
+            let mut y = BASE;
+            while y < top {
+                let end = (y + 0.13).min(top);
+                for dx in [-0.21, 0.21] {
+                    rail(pt(dx, y), pt(-dx, end));
+                }
+                y = end;
+            }
+        }
+        _ => {
+            for d in [0.0f32, 0.035] {
+                let dx = 0.20 - d;
+                let dy = d.min((top - BASE) * 0.28);
+                let a = pt(-dx, BASE + dy);
+                let b = pt(dx, BASE + dy);
+                let c = pt(dx, top - dy);
+                let e = pt(-dx, top - dy);
+                for &[p, q] in [a, b, c, e, a].array_windows() {
+                    rail(p, q);
+                }
+            }
+        }
     }
-    if r.height < 6 {
+}
+
+fn datum(pix: &mut PixelFb, stage: &StageBox25) {
+    let ink = color_rgb(theme::pal().primary);
+    let pt = |x, y| stage.pt((x, y, REAR)).0;
+    let arch = [
+        pt(BUS_X[0], 0.72),
+        pt(BUS_X[0], 0.81),
+        pt(BUS_X[1], 0.81),
+        pt(BUS_X[1], 0.72),
+    ];
+    for &[a, b] in arch.array_windows() {
+        pix.line_aa(a, b, ink, 0.85, 2.8, 0.85, true);
+    }
+    pix.line_aa(
+        pt(BUS_X[0], 0.775),
+        pt(BUS_X[1], 0.775),
+        ink,
+        0.55,
+        0.0,
+        0.76,
+        false,
+    );
+}
+
+fn housing(stage: &StageBox25, y: f32) -> [Point; 8] {
+    [
+        (-0.46, -0.31),
+        (0.46, -0.31),
+        (0.55, -0.22),
+        (0.55, 0.22),
+        (0.46, 0.31),
+        (-0.46, 0.31),
+        (-0.55, 0.22),
+        (-0.55, -0.22),
+    ]
+    .map(|(x, z)| stage.pt((x, y, FRONT + z)).0)
+}
+
+fn seam(pix: &mut PixelFb, a: Point, b: Point, ink: Rgb, dashed: bool) {
+    let steps = if dashed {
+        ((a.0 - b.0).hypot(a.1 - b.1) / 4.0).ceil() as usize | 1
+    } else {
+        1
+    };
+    let at = |i: usize| {
+        let t = i as f32 / steps as f32;
+        (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+    };
+    for i in (0..steps).step_by(2) {
+        pix.line_aa(at(i), at(i + 1), ink, 0.55, 0.0, 0.86, false);
+    }
+}
+
+fn transformer(pix: &mut PixelFb, stage: &StageBox25, ink: Rgb, stale: bool) {
+    let lower = housing(stage, BASE);
+    let upper = housing(stage, 0.10);
+    let lid = stage.pt((0.0, 0.10, FRONT)).0;
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        stage::fill_scan_tri(pix, lid, upper[i], upper[j], ink, 92);
+    }
+    for i in [6, 5, 4, 3] {
+        let j = i + 1;
+        let face = [lower[i], lower[j], upper[j], upper[i]];
+        stage::fill_scan_quad(pix, face, ink, if i == 4 { 64 } else { 106 });
+    }
+    for i in 0..8 {
+        let j = (i + 1) % 8;
+        seam(pix, upper[i], upper[j], ink, stale);
+        seam(pix, lower[i], lower[j], ink, stale);
+        if i >= 3 {
+            seam(pix, lower[i], upper[i], ink, stale);
+        }
+    }
+    for y in [BASE + 0.055, 0.045] {
+        let band = housing(stage, y);
+        for &[a, b] in band[3..].array_windows() {
+            seam(pix, a, b, ink, stale);
+        }
+    }
+    for (i, x) in BUSHING_X.into_iter().enumerate() {
+        let foot = stage.pt((x, 0.10, FRONT)).0;
+        let tip = stage.pt(bushing(i)).0;
+        pix.line_aa(foot, tip, ink, 1.15, 0.0, 0.96, false);
+        for y in [0.14, 0.18, 0.22, 0.26] {
+            stage::draw_plane_ring(pix, stage, (x, y, FRONT), 0.048, 0.048, ink, 0.52, 0.88, 0);
+        }
+    }
+}
+
+fn conduit(pix: &mut PixelFb, stage: &StageBox25, i: usize, pct: f32, phase: f32) {
+    let pct = pct.clamp(0.0, 100.0);
+    if pct <= 0.0 {
         return;
     }
-    for (i, v) in groups.into_iter().enumerate() {
-        let x = if i.is_multiple_of(2) {
-            r.width / 7
-        } else {
-            r.width - r.width / 7
-        };
-        let top = (r.height / 6).max(1);
-        let y = if i < 2 { top } else { r.height - top };
-        let tag = if r.width >= 48 { BUSES[i] } else { SHORT[i] };
-        let pct = if compact {
-            format!("{v:.0}%")
-        } else {
-            format!("{v:.1}%")
-        };
-        center_text(buf, row(r, y - 1), x, tag, bus_ink(i), ascii);
-        center_text(buf, row(r, y), x, &pct, pal.text, ascii);
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Rotor {
-    center: Point,
-    radius: f32,
-}
-
-impl Rotor {
-    fn new(w: f32, h: f32) -> Self {
-        Self {
-            center: (w * 0.5, h * 0.5),
-            radius: (h * 0.46).min(w * 0.305),
-        }
-    }
-
-    fn polar(self, r: f32, a: f32) -> Point {
-        (
-            self.center.0 + self.radius * r * a.cos(),
-            self.center.1 + self.radius * r * a.sin(),
-        )
-    }
-
-    fn bus(self, i: usize) -> (Point, Point, f32) {
-        let (x, y) = self.center;
-        let sx = if i.is_multiple_of(2) { -1.0 } else { 1.0 };
-        let sy = if i < 2 { -1.0 } else { 1.0 };
-        let hub = (x + sx * x * 0.715, y + sy * y * 0.665);
-        let socket = (x + sx * self.radius * 0.95, y + sy * self.radius * 0.34);
-        (hub, socket, (x * 0.215).min(y * 0.27))
-    }
-}
-
-fn draw_core(pix: &mut PixelFb, mix: &GridMix, tick: u64) {
-    let key = cache::BackdropKey {
-        tag: 847,
-        w: pix.w as u16,
-        h: pix.h as u16,
-        pal_hash: holo::palette_hash(theme::pal()),
-        params: mix_signature(mix),
-    };
-    let rotor = Rotor::new(pix.w as f32, pix.h as f32);
-    let groups = shares(mix);
-    // Both calibrated rings change only with the source report. Bake their coverage once.
-    cache::get_or_render(pix, key, false, |pix| {
-        core_backdrop(pix, rotor, mix, groups)
-    });
-    let phase = stage::anim_phase(tick, TURN);
-    turbine(pix, rotor, phase * TAU);
-    for (i, v) in groups.into_iter().enumerate() {
-        conduit(pix, rotor, i, v as f32, phase * 5.0);
-    }
-}
-
-fn core_backdrop(pix: &mut PixelFb, rotor: Rotor, mix: &GridMix, groups: [f64; 4]) {
-    fb::draw_cockpit_backdrop(pix);
-    let p = theme::pal();
-    let edge = color_rgb(p.edge);
-    let (x, y) = rotor.center;
-    let r = rotor.radius;
-    for i in 0..48 {
-        let a = i as f32 * TAU / 48.0;
-        pix.line_aa(
-            rotor.polar(1.01, a),
-            rotor.polar(2.5, a),
-            edge,
-            0.45,
-            0.0,
-            0.32,
-            false,
-        );
-        pix.line_aa(
-            rotor.polar(0.991, a),
-            rotor.polar(1.03, a),
-            color_rgb(p.muted),
-            0.7,
-            0.0,
-            0.7,
-            false,
-        );
-    }
-    for s in [0.395, 0.43, 0.685, 0.81, 0.99, 1.12, 1.38] {
-        pix.ring_aa(x, y, r * s, edge, 0.9, 2.0, 0.8, true);
-    }
-    for (a, b, ink) in arcs(mix) {
-        stage::draw_arc_band(
-            pix,
-            rotor.center,
-            r * 0.83,
-            r * 0.97,
-            a,
-            b,
-            color_rgb(ink),
-            0.96,
-        );
-    }
-    collar(pix, rotor, (groups[0] + groups[1]) as f32);
-    pix.dot_glow(x, y, color_rgb(p.night_bg), r * 0.37, 1.0, 1.0, false);
-    for (i, v) in groups.into_iter().enumerate() {
-        let (hub, _, size) = rotor.bus(i);
-        let rgb = color_rgb(if v > 0.0 { bus_ink(i) } else { p.edge });
-        stage::fill_hex_glass(pix, hub, size, 0.0, rgb, 0.26);
-        stage::draw_hex_ring(pix, hub, size, 0.0, rgb, 1.0, 3.0, 0.87, true);
-        stage::draw_hex_ring(pix, hub, size * 0.86, 0.0, rgb, 0.55, 0.0, 0.65, false);
-    }
-    stage::draw_chamber_frame(pix, edge, color_rgb(p.primary));
-}
-
-fn collar(pix: &mut PixelFb, rotor: Rotor, pct: f32) {
-    let p = theme::pal();
-    let r = rotor.radius;
-    let end = -FRAC_PI_2 + TAU * pct.clamp(0.0, 100.0) / 100.0;
-    for (from, to, ink) in [(-FRAC_PI_2, end, p.primary), (end, TAU - FRAC_PI_2, p.edge)] {
-        stage::draw_arc_band(
-            pix,
-            rotor.center,
-            r * 0.715,
-            r * 0.782,
-            from,
-            to,
-            color_rgb(ink),
-            1.0,
-        );
-    }
-    for i in 0..100 {
-        let a = -FRAC_PI_2 + TAU * i as f32 / 100.0;
-        let start = if i % 10 == 0 { 0.693 } else { 0.712 };
-        pix.line_aa(
-            rotor.polar(start, a),
-            rotor.polar(0.79, a),
-            color_rgb(p.base),
-            0.62,
-            0.0,
-            1.0,
-            false,
-        );
-    }
-}
-
-// Route from the nearest face, leaving the manifold readout unobstructed.
-fn bus_path(hub: Point, socket: Point, size: f32) -> ([Point; 4], usize) {
-    let dx = socket.0 - hub.0;
-    let dy = socket.1 - hub.1;
-    let port = if dx.abs() > dy.abs() {
-        (hub.0 + dx.signum() * size, hub.1)
-    } else {
-        (hub.0, hub.1 + dy.signum() * size * 0.866)
-    };
-    pip::chamfer_path(port, socket, 0.0)
-}
-
-fn conduit(pix: &mut PixelFb, rotor: Rotor, i: usize, pct: f32, phase: f32) {
-    let (hub, socket, size) = rotor.bus(i);
-    let (path, n) = bus_path(hub, socket, size);
-    let pct = pct.clamp(0.0, 100.0);
-    let strength = (pct / 100.0).sqrt();
-    let rgb = stage::scale_rgb(color_rgb(bus_ink(i)), 0.18 + strength);
+    let path = catenary(stage, i);
     let count = (pct / 10.0).ceil() as usize;
-    stage::draw_conduit_pulse(
-        pix,
-        &path[..n],
-        rgb,
-        color_rgb(theme::pal().text),
-        phase,
-        count,
-        0.56 + strength * 1.6,
-    );
-    pix.ring_aa(socket.0, socket.1, 3.3, rgb, 0.85, 2.0, 0.95, true);
+    let ink = stage::scale_rgb(color_rgb(bus_ink(i)), 0.25 + 0.75 * (pct / 100.0).sqrt());
+    let core = color_rgb(theme::pal().text);
+    stage::draw_conduit_pulse(pix, &path, ink, core, phase, count, 0.8);
+    let (x, y) = path[8];
+    pix.dot_glow(x, y, ink, 1.55, 3.5, 0.85, true);
+    pix.pixel_blip(x, y, ink, core, 1);
 }
 
-fn turbine(pix: &mut PixelFb, rotor: Rotor, angle: f32) {
-    let p = theme::pal();
-    for i in 0..12 {
-        let theta = TAU * i as f32 / 12.0;
-        let a = theta + angle;
-        let face = [
-            rotor.polar(0.44, a),
-            rotor.polar(0.66, a + 0.20),
-            rotor.polar(0.66, a + 0.47),
-            rotor.polar(0.44, a + 0.12),
-        ];
-        let rgb = stage::lerp_rgb(
-            color_rgb(p.secondary),
-            color_rgb(p.primary),
-            0.5 + 0.5 * a.sin(),
-        );
-        stage::fill_scan_quad(pix, face, rgb, 137);
-        pix.line_aa(face[0], face[1], rgb, 1.1, 3.5, 0.9, true);
-        pix.line_aa(face[1], face[2], color_rgb(p.text), 0.65, 1.7, 0.76, true);
-        pix.line_aa(
-            rotor.polar(0.392, theta),
-            rotor.polar(0.427, theta),
-            rgb,
-            1.3,
-            1.0,
-            0.75,
-            true,
-        );
-        let b = theta - angle;
-        pix.line_aa(
-            rotor.polar(0.384, b),
-            rotor.polar(0.384, b + 0.31),
-            color_rgb(p.secondary),
-            1.35,
-            3.0,
-            0.92,
-            true,
-        );
+fn dot_point((x, y): Point) -> (f64, f64) {
+    (f64::from(x), f64::from(y))
+}
+
+fn wire_box(
+    g: &mut BrailleGrid,
+    stage: &StageBox25,
+    bounds: Box3D,
+    ink: Color,
+    priority: u8,
+    hollow: bool,
+) {
+    let pts = bounds.corners().map(|v| dot_point(stage.pt(v).0));
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        for (a, b) in [
+            (pts[i], pts[j]),
+            (pts[i + 4], pts[j + 4]),
+            (pts[i], pts[i + 4]),
+        ] {
+            if hollow {
+                let at = |t| (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                for k in [0.0, 0.4, 0.8] {
+                    g.line(at(k), at(k + 0.2), ink, priority);
+                }
+            } else {
+                g.line(a, b, ink, priority);
+            }
+        }
     }
 }
 
-fn braille_core(g: &mut BrailleGrid, mix: &GridMix, tick: u64) {
-    let rotor = Rotor::new(g.width() as f32, g.height() as f32);
-    let pt = |(x, y): Point| (f64::from(x), f64::from(y));
-    let angle = stage::anim_phase(tick, TURN) * TAU;
-    g.ring(pt(rotor.center), f64::from(rotor.radius * 0.73), GRID, 1);
-    for (a, b, ink) in arcs(mix) {
-        let steps = ((b - a) * rotor.radius).ceil().max(1.0) as usize;
-        for k in 0..steps {
-            let t = a + (b - a) * k as f32 / steps as f32;
-            g.line(pt(rotor.polar(0.84, t)), pt(rotor.polar(0.97, t)), ink, 4);
+impl Station<'_> {
+    fn wireframe(&self, g: &mut BrailleGrid) -> View {
+        let view = self.view(g.width() as f32, g.height() as f32);
+        let stage = &view.stage;
+        for (i, pct) in self.groups.into_iter().enumerate() {
+            let ink = if pct > 0.0 {
+                bus_ink(i)
+            } else {
+                theme::pal().muted
+            };
+            wire_box(g, stage, cage(i), ink, 1, pct <= 0.0);
+            for (slab, color) in strata(self.mix, i) {
+                wire_box(g, stage, slab, color, 2, false);
+            }
+            for &[a, b] in catenary(stage, i).array_windows() {
+                g.line(dot_point(a), dot_point(b), ink, 3);
+            }
+            let foot = stage.pt((BUSHING_X[i], 0.10, FRONT)).0;
+            g.line(
+                dot_point(foot),
+                dot_point(stage.pt(bushing(i)).0),
+                self.ink(),
+                4,
+            );
         }
-    }
-    for i in 0..12 {
-        let a = angle + TAU * i as f32 / 12.0;
-        g.line(
-            pt(rotor.polar(0.45, a)),
-            pt(rotor.polar(0.68, a + 0.23)),
-            TEAL,
-            3,
-        );
-    }
-    for (i, v) in shares(mix).into_iter().enumerate() {
-        let (hub, socket, size) = rotor.bus(i);
-        let ink = if v > 0.0 { bus_ink(i) } else { GRID };
-        let (path, n) = bus_path(hub, socket, size);
-        for pair in path[..n].windows(2) {
-            g.line(pt(pair[0]), pt(pair[1]), ink, 2);
-        }
-        let hex = stage::hex_vertices(hub, size, 0.0);
-        for j in 0..6 {
-            g.line(pt(hex[j]), pt(hex[(j + 1) % 6]), ink, 3);
-        }
+        let bounds = Box3D::new(-0.55, 0.55, BASE, 0.10, FRONT - 0.31, FRONT + 0.31);
+        wire_box(g, stage, bounds, self.ink(), 4, self.stale);
+        view
     }
 }
 
@@ -854,6 +1132,13 @@ struct Forecast<'a> {
     start: u64,
     units: u32,
     low: Option<u64>,
+    depth: bool,
+}
+
+enum Trace {
+    Depth,
+    Forecast,
+    Actual,
 }
 
 impl Forecast<'_> {
@@ -869,6 +1154,7 @@ impl Forecast<'_> {
             self.start,
             self.low.unwrap_or(u64::MAX),
             u64::from(self.units),
+            u64::from(self.depth),
             data.finish(),
             holo::palette_hash(theme::pal()) as u64,
         ])
@@ -899,86 +1185,118 @@ impl Forecast<'_> {
         fb::draw_cockpit_backdrop(pix);
         let p = theme::pal();
         let edge = color_rgb(p.edge);
-        let w = pix.w.saturating_sub(9) as f32;
+        let w = pix.w.saturating_sub(9 + 5 * usize::from(self.depth)) as f32;
         let h = pix.h.saturating_sub(9) as f32;
         let x = |t| 4.0 + w * self.x(t);
         let y = |v: u16| 4.0 + h * (1.0 - f32::from(v) / self.units as f32);
-        let mut bottom = pix.h;
-        for (top, ink) in [(y(100), p.primary), (y(200), p.warn), (0.0, p.alert)] {
-            stage::fill_bayer_band(pix, top as usize, bottom, color_rgb(ink), 0.32, 26);
-            bottom = top as usize;
+        let point = |t, v| (x(t), y(v));
+        self.fill(pix, point, y(0));
+        for k in 1..8 {
+            pix.vline_1px(
+                x(self.start + k * HORIZON / 8).round() as usize,
+                edge,
+                0.66,
+                3,
+            );
         }
         for v in [100, 200] {
             pix.hline_1px(y(v).round() as usize, color_rgb(carbon_ink(v)), 0.68, 3);
         }
-        for k in 1..4 {
-            pix.vline_1px(
-                x(self.start + k * HORIZON / 4).round() as usize,
-                edge,
-                0.75,
-                3,
-            );
-        }
         if let Some(t) = self.low {
-            clean_band(pix, x(t), x(t + 4 * GRID_PERIOD));
+            low_gate(pix, x(t), x(t + 4 * GRID_PERIOD));
         }
         pix.line_aa(
             (x(self.start), 3.0),
-            (x(self.start), h + 4.0),
+            point(self.start, 0),
             color_rgb(p.text),
-            0.75,
+            0.65,
             2.4,
             0.78,
             true,
         );
-        for actual in [false, true] {
-            let mut prev = None;
-            for (t, v) in self.points(actual) {
-                let b = (x(t), y(v));
-                if let Some((time, a)) = prev
-                    && t.saturating_sub(time) == GRID_PERIOD
-                {
-                    trace_segment(pix, a, b, h + 4.0, v, actual);
-                } else {
-                    pix.dot_glow(b.0, b.1, color_rgb(carbon_ink(v)), 1.6, 3.0, 0.95, true);
-                }
-                if actual {
-                    let rgb = color_rgb(p.secondary);
-                    pix.dot_glow(b.0, b.1, rgb, 2.4, 7.0, 0.92, true);
-                    pix.pixel_blip(b.0, b.1, rgb, color_rgb(p.text), 3);
-                }
-                prev = Some((t, b));
-            }
+        if self.depth {
+            self.trace(pix, point, Trace::Depth);
         }
+        self.trace(pix, point, Trace::Forecast);
+        self.trace(pix, point, Trace::Actual);
         stage::draw_chamber_frame(pix, edge, color_rgb(p.secondary));
+    }
+
+    // A missing half-hour ends the entire extrusion, including the gradient below it.
+    fn fill(&self, pix: &mut PixelFb, point: impl Fn(u64, u16) -> Point, bottom: f32) {
+        let mut run = [(0.0, 0.0); (HORIZON / GRID_PERIOD) as usize];
+        let mut n = 0;
+        let mut next = self.start;
+        let ink = color_rgb(theme::pal().secondary);
+        let mut fill_run = |run: &[Point]| {
+            if run.len() >= 2 {
+                pix.area_fill_polyline_grad(run, bottom, ink, 0.20);
+            }
+        };
+        for (t, v) in self.points(false) {
+            if t != next || n == run.len() {
+                fill_run(&run[..n]);
+                n = 0;
+            }
+            run[n] = point(t, v);
+            n += 1;
+            next = t.saturating_add(GRID_PERIOD);
+        }
+        fill_run(&run[..n]);
+    }
+
+    fn trace(&self, pix: &mut PixelFb, point: impl Fn(u64, u16) -> Point, trace: Trace) {
+        let p = theme::pal();
+        let actual = matches!(trace, Trace::Actual);
+        let mut prev = None;
+        for (t, v) in self.points(actual) {
+            let b = point(t, v);
+            let ink = color_rgb(if actual { p.secondary } else { carbon_ink(v) });
+            if let Some((time, a)) = prev
+                && t.saturating_sub(time) == GRID_PERIOD
+            {
+                match trace {
+                    Trace::Depth => depth_span(
+                        pix,
+                        a,
+                        b,
+                        ink,
+                        ((t - self.start) / GRID_PERIOD).is_multiple_of(4),
+                    ),
+                    Trace::Forecast => dashed_trace(pix, a, b, ink),
+                    Trace::Actual => pix.line_aa(a, b, ink, 1.25, 3.6, 0.98, true),
+                }
+            } else if matches!(trace, Trace::Forecast) {
+                pix.dot_glow(b.0, b.1, ink, 1.3, 2.8, 0.9, true);
+            }
+            if actual {
+                pix.dot_glow(b.0, b.1, ink, 2.0, 5.0, 0.92, true);
+                pix.pixel_blip(b.0, b.1, ink, color_rgb(p.text), 2);
+            }
+            prev = Some((t, b));
+        }
     }
 }
 
-fn trace_segment(pix: &mut PixelFb, a: Point, b: Point, bottom: f32, v: u16, actual: bool) {
-    if actual {
+fn depth_span(pix: &mut PixelFb, a: Point, b: Point, ink: Rgb, rib: bool) {
+    let rear = |(x, y): Point| (x + 5.0, y - 3.5);
+    stage::fill_scan_quad(pix, [a, b, rear(b), rear(a)], ink, 72);
+    pix.line_aa(rear(a), rear(b), ink, 0.55, 0.0, 0.52, false);
+    if rib {
         pix.line_aa(
-            a,
             b,
-            color_rgb(theme::pal().secondary),
-            1.5,
-            5.0,
-            0.98,
+            rear(b),
+            color_rgb(theme::pal().text),
+            0.55,
+            0.0,
+            0.56,
             true,
         );
-        return;
     }
-    let rgb = color_rgb(carbon_ink(v));
-    pix.area_fill_grad(a, b, bottom, rgb, 0.27);
+}
+
+fn dashed_trace(pix: &mut PixelFb, a: Point, b: Point, rgb: Rgb) {
     let dx = (b.0 - a.0).max(0.01);
-    let even = |v: usize| v + (v & 1);
-    for x in (even(a.0.ceil() as usize)..b.0.ceil() as usize).step_by(2) {
-        let top = a.1 + (b.1 - a.1) * (x as f32 - a.0) / dx;
-        for y in (even(top as usize)..bottom as usize).step_by(2) {
-            if fb::bayer4(x / 2, y / 2) < 0.45 {
-                pix.blend_block_u8(x, y, 2, rgb, 40);
-            }
-        }
-    }
     // Preserve visible dash gaps even when a half-hour spans only a few pixels.
     let along = |x: f32| (x, a.1 + (b.1 - a.1) * (x - a.0) / dx);
     let mut start = (a.0 / 11.0).floor() * 11.0;
@@ -999,34 +1317,52 @@ fn trace_segment(pix: &mut PixelFb, a: Point, b: Point, bottom: f32, v: u16, act
     }
 }
 
-fn clean_band(pix: &mut fb::PixelFb, left: f32, right: f32) {
+fn low_gate(pix: &mut PixelFb, left: f32, right: f32) {
     let accent = color_rgb(theme::pal().primary);
-    pix.fill_rect_over(
-        left as usize,
-        0,
-        (right - left).ceil() as usize,
-        pix.h,
-        accent,
-        0.18,
-    );
     let bottom = pix.h.saturating_sub(3) as f32;
+    let bevel = ((right - left) * 0.18).min(5.0);
+    for y in (3..bottom as usize).step_by(2) {
+        pix.blend_span_u8(y, left.ceil() as usize, right as usize, accent, 56);
+    }
     for (x, dir) in [(left, 1.0), (right, -1.0)] {
-        pix.line_aa((x, 2.0), (x, bottom), accent, 0.9, 4.0, 0.85, true);
-        for y in [2.0, bottom] {
-            pix.line_aa(
-                (x, y),
-                (x + dir * (right - left) * 0.32, y),
-                accent,
-                1.3,
-                3.0,
-                1.0,
-                true,
-            );
+        pix.line_aa(
+            (x, 2.0 + bevel),
+            (x, bottom - bevel),
+            accent,
+            0.66,
+            2.4,
+            0.74,
+            true,
+        );
+        for (y, dy) in [(2.0, 1.0), (bottom, -1.0)] {
+            let bracket = [
+                (x, y + dy * bevel * 2.5),
+                (x, y + dy * bevel),
+                (x + dir * bevel, y),
+                (x + dir * (right - left) * 0.40, y),
+            ];
+            for &[a, b] in bracket.array_windows() {
+                pix.line_aa(a, b, accent, 0.95, 3.0, 0.88, true);
+            }
         }
     }
 }
 
 impl Grid<'_> {
+    fn forecast(&self, height: u16) -> Option<Forecast<'_>> {
+        let mut f = Forecast {
+            rows: &self.report.periods,
+            start: self.start(),
+            units: 250,
+            low: recommended(&self.report.periods, self.clock, self.stale).map(|p| p.0),
+            depth: height >= 7,
+        };
+        let peak = f.points(false).map(|p| p.1).max()?;
+        let peak = f.points(true).map(|p| p.1).max().unwrap_or(0).max(peak);
+        f.units = (u32::from(peak).div_ceil(50) * 50).max(250);
+        Some(f)
+    }
+
     fn chart(&self, buf: &mut Buffer, r: Rect, state: &SceneState) {
         bar(
             buf,
@@ -1034,22 +1370,13 @@ impl Grid<'_> {
             "CARBON FORECAST / 48h",
             "100 / 200 gCO2/kWh",
         );
-        let start = self.start();
-        let mut f = Forecast {
-            rows: &self.report.periods,
-            start,
-            units: 250,
-            low: recommended(&self.report.periods, self.clock, self.stale).map(|p| p.0),
-        };
-        let Some(peak) = f.points(false).map(|p| p.1).max() else {
+        let Some(f) = self.forecast(r.height.saturating_sub(2)) else {
             write(buf, row(r, 1), "No forecast", fg(MUTED));
             return;
         };
         if r.height < 5 {
             return;
         }
-        let peak = f.points(true).map(|p| p.1).max().unwrap_or(0).max(peak);
-        f.units = (u32::from(peak).div_ceil(50) * 50).max(250);
         let inset = if f.units >= 1000 { 6 } else { 4 };
         let body = Rect::new(r.x + inset, r.y + 1, r.width - inset, r.height - 2);
         write(buf, row(r, 1), &f.units.to_string(), fg(MUTED));
@@ -1067,7 +1394,7 @@ impl Grid<'_> {
         write(buf, axis, "NOW", fg(TEXT));
         right(buf, axis, "+48h", fg(MUTED));
         for k in 1..4 {
-            let offset = (f.x(start + k * HORIZON / 4) * f32::from(body.width)).round() as u16;
+            let offset = (f.x(f.start + k * HORIZON / 4) * f32::from(body.width)).round() as u16;
             write(
                 buf,
                 Rect::new(body.x + offset - 2, axis.y, 4, 1),
@@ -1076,6 +1403,19 @@ impl Grid<'_> {
             );
         }
         plot_forecast(buf, body, state, &f);
+        if f.depth
+            && let Some(t) = f.low
+        {
+            let x = (f.x(t + 2 * GRID_PERIOD) * f32::from(body.width)) as u16;
+            center_text(
+                buf,
+                row(body, 0),
+                x,
+                "LOW 2h",
+                theme::pal().primary,
+                state.ascii,
+            );
+        }
     }
 }
 
@@ -1096,6 +1436,9 @@ fn braille_forecast(g: &mut BrailleGrid, f: &Forecast) {
     let y = |v| h * (1.0 - f64::from(v) / f64::from(f.units));
     for v in [100, 200] {
         g.grid_hline(y(v), GRID, 4);
+    }
+    for k in 1..8 {
+        g.grid_vline(x(f.start + k * HORIZON / 8), GRID, 4);
     }
     g.grid_vline(x(f.start), TEXT, 3);
     if let Some(t) = f.low {
@@ -1297,7 +1640,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fuel_sweeps_and_standby_follow_source_shares() {
+    fn strata_and_standby_follow_source_shares() {
         let fuels = [
             "wind", "solar", "hydro", "nuclear", "gas", "coal", "imports", "biomass", "other",
         ]
@@ -1310,20 +1653,30 @@ pub(crate) mod tests {
         .collect();
         let mut mix = GridMix { start: 0, fuels };
         assert_eq!(shares(&mix), [40.0, 10.0, 20.0, 30.0]);
-        for ((a, b, _), fuel) in arcs(&mix).zip(&mix.fuels) {
-            assert!((b - a - TAU * fuel.percent as f32 / 100.0).abs() < 1e-6);
+        for (i, pct) in shares(&mix).into_iter().enumerate() {
+            let height: f32 = strata(&mix, i).map(|(slab, _)| slab.y1 - slab.y0).sum();
+            assert!((height - 1.32 * pct as f32 / 100.0).abs() < 1e-6);
         }
+        mix.fuels[0].percent = 95.0;
+        assert_eq!(strata(&mix, 0).last().unwrap().0.y1, BASE + 1.32);
         mix.fuels[0].percent = -20.0;
         assert_eq!(shares(&mix), [20.0, 10.0, 20.0, 30.0]);
+        let report = GridReport::default();
+        let grid = fixture(&report);
+        let stage = grid
+            .station(Rect::new(0, 0, 36, 11), &mix)
+            .view(360.0, 220.0)
+            .stage;
         let render = |pct, phase| {
             let mut pix = PixelFb::default();
             pix.resize_clear(360, 220);
             fb::draw_cockpit_backdrop(&mut pix);
-            conduit(&mut pix, Rotor::new(360.0, 220.0), 0, pct, phase);
+            conduit(&mut pix, &stage, 0, pct, phase);
             pix.rgba
         };
         assert_eq!(render(0.0, 0.0), render(0.0, 0.43));
         assert_eq!(render(100.0, 0.0), render(120.0, 0.0));
+        assert_ne!(render(10.0, 0.0), render(10.0, 0.43));
     }
 
     #[test]
@@ -1337,16 +1690,79 @@ pub(crate) mod tests {
         assert!(text.contains("DEMO / GREAT BRITAIN"));
     }
 
+    fn fixture(report: &GridReport) -> Grid<'_> {
+        Grid {
+            report,
+            clock: 1_791_072_000,
+            stale: report.intensity_cached,
+            mix_stale: report.mix_cached,
+        }
+    }
+
     #[test]
-    fn stale_fullscreen_keeps_chart_but_hides_low_window() {
+    fn stale_panels_keep_chart_but_hide_low_window() {
         let mut snap = Snapshot::default();
         demo(&mut snap);
-        Arc::make_mut(snap.grid.as_mut().unwrap()).intensity_cached = true;
-        let text = ascii_text("grid", &snap, render, 160, 50, true);
-        assert!(text.contains("Forecast stale"));
-        assert!(!text.contains("LOW 2h"));
-        assert!(text.contains("CARBON FORECAST"));
-        assert!(text.contains("DEMO / GREAT BRITAIN"));
+        let report = Arc::make_mut(snap.grid.as_mut().unwrap());
+        report.intensity_cached = true;
+        report.periods[0].actual = Some(110);
+        for (w, h) in [(80, 24), (160, 50)] {
+            let text = ascii_text("grid", &snap, render, w, h, true);
+            assert!(text.contains("CACHED 110"));
+            assert!(text.contains("Forecast stale"));
+            assert!(!text.contains("LOW 2h"));
+            assert!(text.contains("CARBON FORECAST"));
+            assert!(text.contains("DEMO / GREAT BRITAIN"));
+            let (labels, _) = kitty_frame(&snap, w, h, 0);
+            assert!(!labels.contains("LOW 2h"));
+            assert!(labels.contains("Forecast stale"));
+        }
+        holo::begin_frame(Default::default(), false, false, false);
+    }
+
+    fn kitty_frame(snap: &Snapshot, w: u16, h: u16, tick: u64) -> (String, String) {
+        let snapshots = std::collections::BTreeMap::from([("grid".to_owned(), snap.clone())]);
+        let mut state = test_state(&snapshots);
+        state.ascii = false;
+        state.tick = tick;
+        let caps = kitty::GpuCaps {
+            mode: kitty::GpuMode::KittyDirect,
+            ..Default::default()
+        };
+        holo::begin_frame(caps, false, false, false);
+        let area = Rect::new(2, 3, w, h);
+        let mut buf = Buffer::empty(area);
+        render(&mut buf, area, &state);
+        let mut bytes = Vec::new();
+        kitty::flush_pending(&mut bytes).unwrap();
+        (
+            buf.content.iter().map(|c| c.symbol()).collect(),
+            String::from_utf8(bytes).unwrap(),
+        )
+    }
+
+    #[test]
+    fn kitty_labels_fit_and_only_the_substation_retransmits() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap);
+        for (w, h) in [(45, 20), (52, 21), (55, 18), (80, 24), (160, 50)] {
+            let (text, first) = kitty_frame(&snap, w, h, 0);
+            assert!(first.contains("i=4201,"));
+            let tags = if w >= 80 {
+                [
+                    TITLE, "ZERO 67%", "REN 51%", "NUC 16%", "FOS 22%", "OTH 11%", "143 gCO2",
+                ]
+            } else {
+                ["GENERATION MIX", "67%", "REN", "NUC", "FOS", "OTH", "143"]
+            };
+            for tag in tags {
+                assert!(text.contains(tag), "{tag} at {w}x{h}");
+            }
+            let (_, next) = kitty_frame(&snap, w, h, 33);
+            assert!(next.contains("i=4200,"));
+            assert!(!next.contains("i=4201,"));
+        }
+        holo::begin_frame(Default::default(), false, false, false);
     }
 
     #[test]
@@ -1368,6 +1784,26 @@ pub(crate) mod tests {
                 assert!(text.contains(label), "{label} at {w}x{h}");
             }
             assert!(!text.contains("ZERO"));
+        }
+    }
+
+    #[test]
+    fn cached_station_keeps_title_and_zero_share_separate() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap);
+        Arc::make_mut(snap.grid.as_mut().unwrap()).mix_cached = true;
+        for h in [13, 14] {
+            let text = ascii_text("grid", &snap, render, 80, h, false);
+            // Only inspect the 36-column hero, since the matrix repeats ZERO.
+            let hero_row = |i: usize| &text[i * 80..i * 80 + 36];
+            if h == 13 {
+                assert!(!hero_row(3).contains("HV SUBSTATION"));
+                assert!(!hero_row(3).contains("ZERO"));
+                assert!((4..7).any(|i| hero_row(i).contains("67%")));
+            } else {
+                assert!(hero_row(3).contains(TITLE));
+                assert!(hero_row(4).contains("ZERO 67%"));
+            }
         }
     }
 
@@ -1404,43 +1840,61 @@ pub(crate) mod tests {
         demo(&mut snap);
         let report = snap.grid.unwrap();
         let mix = report.mix.as_ref().unwrap();
-        let forecast = Forecast {
-            rows: &report.periods,
-            start: mix.start,
-            units: 250,
-            low: Some(mix.start),
-        };
+        let grid = fixture(&report);
+        let station = grid.station(Rect::new(0, 0, 23, 11), mix);
+        let forecast = grid.forecast(8).unwrap();
         for id in crate::palette::ThemeId::ALL {
             theme::with_palette(id.palette(), || {
-                pixels(180, 152, |pix| draw_core(pix, mix, 0));
+                pixels(180, 152, |pix| station.draw(pix, 0));
                 pixels(401, 120, |pix| forecast.draw(pix));
             });
         }
     }
 
     #[test]
-    fn gpu_mix_and_forecast_remove_the_clean_band_when_stale() {
+    fn substation_animates_only_live_nonzero_generation() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap);
+        let report = Arc::make_mut(snap.grid.as_mut().unwrap());
+        let render = |report: &GridReport, tick| {
+            let grid = fixture(report);
+            let station = grid.station(Rect::new(0, 0, 23, 11), report.mix.as_ref().unwrap());
+            (
+                station.signature(tick),
+                pixels(230, 220, |pix| station.draw(pix, tick)),
+            )
+        };
+        let first = render(report, 0);
+        assert_ne!(first.1, render(report, 33).1);
+        assert_eq!(first, render(report, 240));
+        report.mix_cached = true;
+        assert_eq!(render(report, 0), render(report, 33));
+        report.mix_cached = false;
+        for f in &mut report.mix.as_mut().unwrap().fuels {
+            f.percent = 0.0;
+        }
+        assert_eq!(render(report, 0), render(report, 33));
+    }
+
+    #[test]
+    fn stale_forecast_removes_the_glass_gate_in_both_layouts() {
         let mut snap = Snapshot::default();
         demo(&mut snap);
         let report = snap.grid.unwrap();
-        let mix = report.mix.as_ref().unwrap();
-        let still = pixels(180, 152, |pix| draw_core(pix, mix, 0));
-        assert_ne!(still, pixels(180, 152, |pix| draw_core(pix, mix, 33)));
-        let rows = &report.periods;
-        let start = rows[0].start;
-        let mut forecast = Forecast {
-            rows,
-            start,
-            units: 200,
-            low: recommended(rows, start, false).map(|p| p.0),
-        };
-        let sig = forecast.signature();
-        let live = pixels(401, 120, |pix| forecast.draw(pix));
-        forecast.low = recommended(rows, start, true).map(|p| p.0);
-        assert_eq!(forecast.low, None);
-        assert_ne!(forecast.signature(), sig);
-        let stale = pixels(401, 120, |pix| forecast.draw(pix));
-        assert_ne!(live, stale);
+        let mut grid = fixture(&report);
+        for (rows, w, h) in [(6, 401, 120), (34, 820, 680)] {
+            grid.stale = false;
+            let forecast = grid.forecast(rows).unwrap();
+            assert_eq!(forecast.depth, rows >= 7);
+            assert!(forecast.low.is_some());
+            let sig = forecast.signature();
+            let live = pixels(w, h, |pix| forecast.draw(pix));
+            grid.stale = true;
+            let stale = grid.forecast(rows).unwrap();
+            assert_eq!(stale.low, None);
+            assert_ne!(stale.signature(), sig);
+            assert_ne!(live, pixels(w, h, |pix| stale.draw(pix)));
+        }
     }
 
     #[test]
