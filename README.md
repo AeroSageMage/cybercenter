@@ -23,7 +23,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.6.0 live animated showcase — 16-Channel Control Wall with Slim Top Bar and Usage HUD, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
+  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.7.0 live animated showcase — 24-Channel Control Wall with Slim Top Bar and Usage HUD, HOLOCORE 2.5D/3D Tier 2 Live Channels, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
 </a>
 
 <p>
@@ -47,12 +47,22 @@ a deterministic tour with no network requests. If glyphs render poorly,
 try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
 
 - **Windows x64, no install:** extract the
-  [v1.6.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-x86_64-pc-windows-msvc.zip)
+  [v1.7.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-x86_64-pc-windows-msvc.zip)
   and run `.\cybercenter.exe --demo` from the extracted folder in PowerShell.
-- **macOS:** the [v1.6.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.6.0)
+- **macOS:** the [v1.7.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.7.0)
   includes an Apple Silicon binary. For Intel Mac, [build from source](#build-from-source-rust-199-linux-macos--windows).
 
-## What's New in v1.6.0
+## What's New in v1.7.0
+
+- **Flagship HOLOCORE 2.5D/3D GPU Redesign for All 8 Tier 2 Live Channels (Now Live on the 24-Channel Control Wall):**
+  - Expanded the default Control Wall to show **all 24 channels (`01–24`)** on a condensed single-row `CHANNELS` rail with zero wasted vertical padding, bringing **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar** directly onto the main desk.
+  - Built a shared zero-allocation 2.5D/3D GPU stage ([`src/holo/stage25d.rs`](src/holo/stage25d.rs)) powering flagship holographic instruments across all 8 channels: **Status Deck** (3D Infrastructure Citadel), **Release Radar** (3D Chrono-Monolith Release Vault tracking `masterhej/whodis`, `stratacat`, `cybercenter`, and `aeris` by default), **Grid Pulse** (3D HV Substation Manifold + 2.5D Carbon Ribbon), **Coastal Signal** (hydrographic tide telemetry chamber), **Air Quality**, **Wave Watch**, **River Gauge**, and **Yield Curve** — all running at `<1.2 ms/frame` in Kitty SHM.
+- **HOLOCORE NOAA SWPC Geospace Upstream Solar-Wind Scope (`05 SOLAR ACTIVITY`):**
+  - Fullscreen Solar Activity now includes a unified static-cached (`0 B/frame` steady-state) dual-chamber **Upstream Wind / L1** oscilloscope pulling live 1-minute **NOAA SWPC Geospace** `IMF Bz` (`nT`) and proton dynamic pressure `Pdyn` (`nPa`), with 2.5D extruded holographic ribbons, exact zero-crossing north/south color splits (`SOUTH` storm-coupling alert), shock-pressure highlights (`>= 5 nPa`), honest missing-minute gap markers, and full preservation of `Kp | 48h pred max`.
+- **Tier 1 Workflow & Engine Upgrades:**
+  - Lean **1–24 widget dashboards** keep exactly the panes you configure, Config supports **Add/Delete slots**, the **Widget Picker** searches titles, config keys, and feed descriptions, `X` opens a **scrollable wrapped Source Inspector**, Solar Activity plots the **NOAA 3-hour Kp timeline** (observed/estimated/predicted bins), and opt-in `CYBERCENTER_KITTY_ZLIB=1` compresses Kitty Direct graphics over slow SSH links.
+
+### Earlier Highlights (v1.6.0)
 
 - **Two-Stage Mainframe / Active Widget Focus & Anchored Spatial Navigation:**
   - In **Mainframe** mode, `WASD` and `↑↓←→` traverse visible panes spatially across anchored pages (and scroll the `CHANNELS` rail in Control Desk with single-slot local pin swapping — zero layout reshuffling) without accidentally mutating widget internals.
@@ -225,7 +235,7 @@ Controls inside OPSEC Mainframe (after engaging with `E` / `Enter`): `A` / `D` o
 
 ## All 39 Built-In Channels
 
-Cybercenter ships **39 live & procedural channels**. Press `R` on any tile to replace it with any of the 39 built-in Cybercenter channels, disable/enable channels anytime in `~` → **Configurations → Channels** (16 live by default on the Control Wall: **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Audio Analyzer**, **Wireframe**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **System Telemetry**, **Matrix**, **Starfield**, **Plasma**, and **OPSEC Mainframe**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`). The eight **HOLOCORE GPU Tier 2 live channels** are opt-in: assign them to any slot through the Widget Picker or load [`examples/research-wall.toml`](examples/research-wall.toml).
+Cybercenter ships **39 live & procedural channels**. Press `R` on any tile to replace it with any of the 39 built-in Cybercenter channels, disable/enable channels anytime in `~` → **Configurations → Channels** (24 live by default on the Control Wall — the 16 core channels plus all 8 HOLOCORE GPU Tier 2 live channels: **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`). You can also launch the dedicated two-desk research layout via [`examples/research-wall.toml`](examples/research-wall.toml).
 
 | Category | Channels | Highlights |
 | --- | --- | --- |
@@ -273,13 +283,13 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-1.6.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.6.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-1.7.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.7.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter_1.6.0_amd64.deb && sudo apt install ./cybercenter_1.6.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter_1.7.0_amd64.deb && sudo apt install ./cybercenter_1.7.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.6.0/cybercenter-1.6.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.6.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-1.7.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.7.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
@@ -320,7 +330,7 @@ be removed.
 
 > [!TIP]
 > **HiDPI GPU Graphics** activate automatically in **Ghostty 1.4+, Kitty, WezTerm, and Konsole**. Set `CYBERCENTER_GPU=0` to force Unicode Braille/half-block mode, or pass `--ascii` for pure 7-bit ASCII.
-> On the R&D branch, try `CYBERCENTER_KITTY_ZLIB=1 cybercenter` on a slow SSH connection to a Kitty-compatible terminal that supports compressed graphics. It saves bandwidth at the cost of CPU time. Unset it to return to the default. Local shared-memory graphics are unchanged.
+> Try `CYBERCENTER_KITTY_ZLIB=1 cybercenter` on a slow SSH connection to a Kitty-compatible terminal that supports compressed graphics. It saves bandwidth at the cost of CPU time. Unset it to return to the default. Local shared-memory graphics are unchanged.
 
 ---
 
