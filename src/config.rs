@@ -8,16 +8,11 @@ use std::{
 pub const MAX_DASHBOARD_WIDGETS: usize = 24;
 pub(crate) const COASTAL_DEFAULT_STATION: &str = "9414290";
 pub(crate) const RELEASE_MAX_REPOS: usize = 12;
-pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 9] = [
-    "masterhej/cybercenter",
-    "masterhej/stratacat",
+pub(crate) const RELEASE_DEFAULT_REPOS: [&str; 4] = [
     "masterhej/whodis",
+    "masterhej/stratacat",
+    "masterhej/cybercenter",
     "masterhej/aeris",
-    "masterhej/cybermaps",
-    "masterhej/cybersnapper",
-    "masterhej/todobench",
-    "masterhej/pixel-gallery-redirect",
-    "masterhej/openairshipscom",
 ];
 
 pub(crate) fn valid_release_repo(value: &str) -> bool {

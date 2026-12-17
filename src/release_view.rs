@@ -1121,7 +1121,7 @@ mod tests {
         let (_, rects, first) = kitty_frame(&scene, 160, 50);
         assert_eq!(rects.len(), 2);
         assert_eq!(rects[0], Rect::new(0, 1, 83, 48));
-        assert_eq!(rects[1], Rect::new(84, 26, 76, 22));
+        assert_eq!(rects[1], Rect::new(84, 16, 76, 32));
         assert!(first.contains(",i=4200,") && first.contains(",i=4201,"));
         scene.tick += 195;
         let (_, next, second) = kitty_frame(&scene, 160, 50);
@@ -1158,6 +1158,11 @@ mod tests {
             .map(str::to_owned)
             .to_vec();
         repos.extend([
+            "owner/alpha".into(),
+            "owner/beta".into(),
+            "owner/gamma".into(),
+            "owner/delta".into(),
+            "owner/epsilon".into(),
             "npm:package".into(),
             "pypi:library".into(),
             "owner/older".into(),
@@ -1293,7 +1298,7 @@ mod tests {
     fn all_demo_targets_survive_tiled_and_wide_layouts() {
         let snap = demo_snapshot(vec![]);
         let demo = snap.release_radar.as_ref().unwrap();
-        assert_eq!(demo.releases.len(), 9);
+        assert_eq!(demo.releases.len(), 4);
         for (r, (tag, age)) in demo.releases.iter().zip(SAMPLES) {
             assert_eq!(r.tag, tag);
             assert_eq!(r.checked - r.published, age);

@@ -40,7 +40,7 @@ symbols = []
 satellites = []
 refresh = {}
 cities = []
-release_repos = ["masterhej/cybercenter", "masterhej/stratacat", "masterhej/whodis", "masterhej/aeris", "masterhej/cybermaps", "npm:typescript", "pypi:rich"]
+release_repos = ["masterhej/whodis", "masterhej/stratacat", "masterhej/cybercenter", "masterhej/aeris", "npm:typescript", "pypi:rich"]
 
 [[dashboards.widgets]]
 id = "bay-field-air"

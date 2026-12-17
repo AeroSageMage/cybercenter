@@ -422,9 +422,373 @@ pub fn fill_bayer_band(
     }
 }
 
+/// Auto-fitted perspective 2.5D stage bounding a canonical 3D world box inside target pixel margins.
+#[derive(Clone, Copy, Debug)]
+pub struct StageBox25 {
+    pub cam: OrthoCam25,
+    pub z_min: f32,
+    pub z_max: f32,
+}
+
+impl StageBox25 {
+    /// Fits the 8 corners of `bounds` into `[pad_l..w-pad_r, pad_t..h-pad_b]` using `OrthoCam25`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        yaw: f32,
+        pitch: f32,
+        persp_d: f32,
+        bounds: Box3D,
+        margins: [f32; 4],
+        w: f32,
+        h: f32,
+    ) -> Self {
+        let probe = OrthoCam25::new(yaw, pitch, 0.0, 0.0, 1.0, persp_d);
+        let (mut min_x, mut max_x) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+        let (mut z_min, mut z_max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for c in bounds.corners() {
+            let ((px, py), dz, _) = probe.project(c);
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+            z_min = z_min.min(dz);
+            z_max = z_max.max(dz);
+        }
+        let avail_w = (w - margins[0] - margins[2]).max(8.0);
+        let avail_h = (h - margins[1] - margins[3]).max(8.0);
+        let span_x = (max_x - min_x).max(0.25);
+        let span_y = (max_y - min_y).max(0.25);
+        let scale = (avail_w / span_x).min(avail_h / span_y);
+        let cx = margins[0] + avail_w * 0.5 - (min_x + max_x) * 0.5 * scale;
+        let cy = margins[1] + avail_h * 0.5 - (min_y + max_y) * 0.5 * scale;
+        Self {
+            cam: OrthoCam25::new(yaw, pitch, cx, cy, scale, persp_d),
+            z_min,
+            z_max,
+        }
+    }
+
+    #[inline]
+    pub fn pt(&self, p: (f32, f32, f32)) -> ((f32, f32), f32) {
+        let (xy, dz, _) = self.cam.project(p);
+        (xy, dz)
+    }
+
+    #[inline]
+    pub fn fade(&self, dz: f32) -> f32 {
+        self.cam.depth_fade(dz, self.z_min, self.z_max)
+    }
+}
+
+/// Axis-aligned 3D bounding box for architectural monoliths and stage fitting.
+#[derive(Clone, Copy, Debug)]
+pub struct Box3D {
+    pub x0: f32,
+    pub x1: f32,
+    pub y0: f32,
+    pub y1: f32,
+    pub z0: f32,
+    pub z1: f32,
+}
+
+impl Box3D {
+    #[inline]
+    pub const fn new(x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32) -> Self {
+        Self {
+            x0,
+            x1,
+            y0,
+            y1,
+            z0,
+            z1,
+        }
+    }
+
+    /// Returns the 8 vertices: `0..4` bottom `(y0)` and `4..8` top `(y1)`,
+    /// ordered `(x0,z0), (x1,z0), (x1,z1), (x0,z1)`.
+    #[inline]
+    pub const fn corners(self) -> [(f32, f32, f32); 8] {
+        [
+            (self.x0, self.y0, self.z0),
+            (self.x1, self.y0, self.z0),
+            (self.x1, self.y0, self.z1),
+            (self.x0, self.y0, self.z1),
+            (self.x0, self.y1, self.z0),
+            (self.x1, self.y1, self.z0),
+            (self.x1, self.y1, self.z1),
+            (self.x0, self.y1, self.z1),
+        ]
+    }
+}
+
+/// Zero-allocation analytic 3-face translucent holographic glass monolith (top + front + visible side).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_glass_prism(
+    fb: &mut PixelFb,
+    stage: &StageBox25,
+    b: Box3D,
+    ink: [u8; 3],
+    rim: [u8; 3],
+    alpha_u8: u32,
+    hollow: bool,
+) {
+    let raw = b.corners();
+    let mut v = [(0.0f32, 0.0f32); 8];
+    let mut dz_sum = 0.0f32;
+    for i in 0..8 {
+        let (xy, dz) = stage.pt(raw[i]);
+        v[i] = xy;
+        dz_sum += dz;
+    }
+    let fade = stage.fade(dz_sum * 0.125);
+    let side_right = stage.cam.sin_y < 0.0;
+    if !hollow && alpha_u8 > 0 {
+        let side = if side_right {
+            [v[1], v[2], v[6], v[5]]
+        } else {
+            [v[0], v[3], v[7], v[4]]
+        };
+        let front = [v[3], v[2], v[6], v[7]];
+        let top = [v[4], v[5], v[6], v[7]];
+        fill_scan_quad(fb, side, scale_rgb(ink, 0.62 * fade), alpha_u8);
+        fill_scan_quad(fb, front, scale_rgb(ink, 0.82 * fade), alpha_u8);
+        fill_scan_quad(fb, top, scale_rgb(ink, 1.0 * fade), alpha_u8);
+    }
+    draw_prism_edges(fb, &v, ink, rim, fade, side_right, hollow);
+}
+
+fn draw_prism_edges(
+    fb: &mut PixelFb,
+    v: &[(f32, f32); 8],
+    ink: [u8; 3],
+    rim: [u8; 3],
+    fade: f32,
+    side_right: bool,
+    hollow: bool,
+) {
+    let back_edges: [(usize, usize); 3] = if side_right {
+        [(0, 1), (0, 3), (0, 4)]
+    } else {
+        [(0, 1), (1, 2), (1, 5)]
+    };
+    let front_edges: [(usize, usize); 9] = if side_right {
+        [
+            (3, 2),
+            (2, 1),
+            (3, 7),
+            (2, 6),
+            (1, 5),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+        ]
+    } else {
+        [
+            (3, 2),
+            (0, 3),
+            (0, 4),
+            (3, 7),
+            (2, 6),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+        ]
+    };
+    let back_alpha = if hollow { 0.36 } else { 0.22 } * fade;
+    for (a, b) in back_edges {
+        draw_edge_line(fb, v[a], v[b], ink, back_alpha, hollow);
+    }
+    let wire_alpha = if hollow { 0.82 } else { 0.90 } * fade;
+    for (a, b) in front_edges {
+        draw_edge_line(fb, v[a], v[b], ink, wire_alpha, hollow);
+    }
+    if !hollow {
+        for (a, b) in [(4, 5), (5, 6), (6, 7), (7, 4)] {
+            fb.line_aa(v[a], v[b], rim, 0.52, 0.0, 0.34 * fade, true);
+        }
+    }
+}
+
+#[inline]
+fn draw_edge_line(
+    fb: &mut PixelFb,
+    a: (f32, f32),
+    b: (f32, f32),
+    rgb: [u8; 3],
+    alpha: f32,
+    dashed: bool,
+) {
+    if !dashed {
+        fb.line_aa(a, b, rgb, 0.55, 0.0, alpha, false);
+        return;
+    }
+    for k in (0..6).step_by(2) {
+        let t0 = k as f32 / 6.0;
+        let t1 = (k + 1) as f32 / 6.0;
+        let p0 = (a.0 + (b.0 - a.0) * t0, a.1 + (b.1 - a.1) * t0);
+        let p1 = (a.0 + (b.0 - a.0) * t1, a.1 + (b.1 - a.1) * t1);
+        fb.line_aa(p0, p1, rgb, 0.55, 0.0, alpha, false);
+    }
+}
+
+/// 32-segment 3D horizontal plane ring (floor plinths, shockwaves, flux collars) with depth fade.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_plane_ring(
+    fb: &mut PixelFb,
+    stage: &StageBox25,
+    center: (f32, f32, f32),
+    rx: f32,
+    rz: f32,
+    rgb: [u8; 3],
+    hw: f32,
+    alpha: f32,
+    dash_every: usize,
+) {
+    if rx <= 1e-4 || rz <= 1e-4 || alpha <= 0.005 {
+        return;
+    }
+    let segs = 32usize;
+    let mut prev = stage.pt((center.0 + rx, center.1, center.2));
+    for i in 1..=segs {
+        let ang = TAU * (i as f32) / (segs as f32);
+        let cur = stage.pt((
+            center.0 + rx * ang.cos(),
+            center.1,
+            center.2 + rz * ang.sin(),
+        ));
+        if dash_every == 0 || (i % dash_every) != 0 {
+            let fade = stage.fade((prev.1 + cur.1) * 0.5);
+            fb.line_aa(prev.0, cur.0, rgb, hw, 0.0, alpha * fade, true);
+        }
+        prev = cur;
+    }
+}
+
+/// Depth-faded 3D perspective floor grid on plane `y`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_floor_grid(
+    fb: &mut PixelFb,
+    stage: &StageBox25,
+    x_range: (f32, f32),
+    z_range: (f32, f32),
+    y: f32,
+    nx: usize,
+    nz: usize,
+    rgb: [u8; 3],
+    alpha: f32,
+) {
+    for ix in 0..=nx {
+        let x = x_range.0 + (x_range.1 - x_range.0) * (ix as f32 / nx.max(1) as f32);
+        let a = stage.pt((x, y, z_range.0));
+        let b = stage.pt((x, y, z_range.1));
+        let fade = stage.fade((a.1 + b.1) * 0.5);
+        fb.line_aa(a.0, b.0, rgb, 0.50, 0.0, alpha * fade, false);
+    }
+    for iz in 0..=nz {
+        let z = z_range.0 + (z_range.1 - z_range.0) * (iz as f32 / nz.max(1) as f32);
+        let a = stage.pt((x_range.0, y, z));
+        let b = stage.pt((x_range.1, y, z));
+        let fade = stage.fade((a.1 + b.1) * 0.5);
+        fb.line_aa(a.0, b.0, rgb, 0.50, 0.0, alpha * fade, false);
+    }
+}
+
+/// Dashed vertical drop-pillar from a floating 3D point down to `floor_y` with a floor shadow ring.
+pub fn draw_drop_pillar(
+    fb: &mut PixelFb,
+    stage: &StageBox25,
+    top: (f32, f32, f32),
+    floor_y: f32,
+    rgb: [u8; 3],
+    alpha: f32,
+) {
+    let a = stage.pt(top);
+    let b = stage.pt((top.0, floor_y, top.2));
+    let fade = stage.fade((a.1 + b.1) * 0.5);
+    draw_edge_line(fb, a.0, b.0, rgb, alpha * fade, true);
+    draw_plane_ring(
+        fb,
+        stage,
+        (top.0, floor_y, top.2),
+        0.09,
+        0.09,
+        rgb,
+        0.55,
+        alpha * 0.7,
+        0,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_box_and_glass_prism_render_for_both_yaw_signs() {
+        let bounds = Box3D::new(-1.2, 1.2, -0.6, 0.8, -1.0, 1.0);
+        let prism = Box3D::new(-0.3, 0.3, -0.6, 0.5, -0.25, 0.25);
+        for yaw in [-0.42f32, 0.42f32] {
+            let stage = StageBox25::fit(yaw, 0.38, 9.0, bounds, [16.0; 4], 240.0, 180.0);
+            for c in bounds.corners() {
+                let ((x, y), _) = stage.pt(c);
+                assert!((14.0..=226.0).contains(&x), "x={x} out of bounds");
+                assert!((14.0..=166.0).contains(&y), "y={y} out of bounds");
+            }
+            let mut solid = PixelFb::default();
+            solid.resize_fill_bg(240, 180, [8, 16, 18]);
+            draw_floor_grid(
+                &mut solid,
+                &stage,
+                (-1.2, 1.2),
+                (-1.0, 1.0),
+                -0.6,
+                6,
+                6,
+                [54, 86, 77],
+                0.5,
+            );
+            draw_drop_pillar(
+                &mut solid,
+                &stage,
+                (0.6, 0.4, 0.2),
+                -0.6,
+                [87, 210, 181],
+                0.8,
+            );
+            draw_glass_prism(
+                &mut solid,
+                &stage,
+                prism,
+                [164, 248, 177],
+                [235, 255, 245],
+                88,
+                false,
+            );
+            let mut hollow = PixelFb::default();
+            hollow.resize_fill_bg(240, 180, [8, 16, 18]);
+            draw_glass_prism(
+                &mut hollow,
+                &stage,
+                prism,
+                [164, 248, 177],
+                [235, 255, 245],
+                88,
+                true,
+            );
+            assert_ne!(solid.rgba, hollow.rgba);
+            assert!(
+                hollow
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|&p| p != [8, 16, 18, 255])
+            );
+        }
+    }
 
     #[test]
     fn camera_projection_is_finite_and_monotonic_in_depth() {
