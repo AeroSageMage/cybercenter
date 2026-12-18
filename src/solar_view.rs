@@ -39,6 +39,7 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
                 width: metrics_w,
                 ..readout
             },
+            state,
             s,
         );
         let scope = Rect::new(
@@ -49,7 +50,7 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
         );
         crate::solar_wind_view::render(buf, scope, state, s);
     } else {
-        metrics(buf, readout, s);
+        metrics(buf, readout, state, s);
     }
     let h = r.height - top_h;
     if h < 2 {
@@ -100,7 +101,7 @@ pub(crate) fn render(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot
     }
 }
 
-fn metrics(buf: &mut Buffer, r: Rect, s: &Snapshot) {
+fn metrics(buf: &mut Buffer, r: Rect, state: &SceneState, s: &Snapshot) {
     let stride = if r.height >= 10 { 2 } else { 1 };
     if s.histories.is_empty() {
         for (i, line) in s.lines.iter().enumerate() {
@@ -146,6 +147,29 @@ fn metrics(buf: &mut Buffer, r: Rect, s: &Snapshot) {
         );
         write(buf, l, key, fg(MUTED));
     }
+    draw_aurora_metric(buf, r, stride, state);
+}
+
+fn draw_aurora_metric(buf: &mut Buffer, r: Rect, stride: usize, state: &SceneState) {
+    if r.height < 10 {
+        return;
+    }
+    let Some(aurora) = state
+        .snapshots
+        .get("aurora")
+        .and_then(|snap| snap.aurora.as_deref())
+    else {
+        return;
+    };
+    let summary = crate::aurora_view::summary_line(aurora);
+    let value = if usize::from(r.width) >= 11 + summary.chars().count() {
+        format!("{summary} [V]")
+    } else {
+        summary
+    };
+    let line = row(r, (4 * stride) as u16);
+    write(buf, line, &format!("AURORA {value}"), bold(TEAL));
+    write(buf, line, "AURORA", fg(MUTED));
 }
 
 const KP_BIN: u64 = 3 * 3600;

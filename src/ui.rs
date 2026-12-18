@@ -220,6 +220,7 @@ pub struct ViewState {
     pub global_threat_ctrls: BTreeMap<String, crate::global_threats::GlobalThreatCtrl>,
     pub seismic_ctrls: BTreeMap<String, crate::seismology::SeismicCtrl>,
     pub radar_ctrls: BTreeMap<String, crate::radar_view::RadarCtrl>,
+    pub aurora_ctrls: BTreeMap<String, crate::aurora_view::AuroraCtrl>,
     pub orbit_cameras: BTreeMap<String, crate::input::OrbitCamera>,
     pub tracking: BTreeMap<String, crate::tracking::Tracking>,
     pub audio: crate::audio::AudioFrame,
@@ -349,6 +350,7 @@ impl ViewState {
         self.global_threat_ctrls.remove(id);
         self.seismic_ctrls.remove(id);
         self.radar_ctrls.remove(id);
+        self.aurora_ctrls.remove(id);
         self.orbit_cameras.remove(id);
         self.tracking.remove(id);
     }
@@ -516,6 +518,7 @@ impl ViewState {
         match kind {
             Kind::Seismology => self.track_seismic(raw, op),
             Kind::WeatherRadar => self.track_radar(raw, op),
+            Kind::Solar | Kind::AuroralOval => self.track_aurora(kind, op),
             Kind::System => self.track_system(op),
             Kind::Scope => {
                 if let crate::keymap::WidgetOp::Tab(delta) = op {
@@ -546,6 +549,27 @@ impl ViewState {
             return;
         }
         self.track_feed(raw, op);
+    }
+
+    fn track_aurora(&mut self, kind: Kind, op: crate::keymap::WidgetOp) {
+        use crate::keymap::WidgetOp::*;
+        let id = self.widget().id.clone();
+        let (_, lat, lon) = observer_city(self, self.widget());
+        let ctrl = self.aurora_ctrls.entry(id).or_default();
+        match op {
+            Tab(delta) => ctrl.step_meridian(if delta < 0 { -5 } else { 5 }),
+            Item(_) => aurora_toggle_pole(kind, ctrl),
+            View => aurora_cycle_view(kind, ctrl),
+            Tour => ctrl.frame = ctrl.frame.toggle(),
+            Verb => {
+                ctrl.focus_observer(lat, lon);
+                if kind == Kind::Solar {
+                    sync_solar_page(ctrl);
+                }
+            }
+            Zoom(_) => ctrl.cycle_threshold(),
+            _ => {}
+        }
     }
 
     fn track_seismic(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
@@ -832,6 +856,33 @@ impl ViewState {
 }
 fn adjust_zoom(step: &mut i8, delta: i8) {
     *step = (*step + delta).clamp(-1, 3);
+}
+
+fn sync_solar_page(ctrl: &mut crate::aurora_view::AuroraCtrl) {
+    use crate::aurora_view::{AuroraView, SolarPage};
+    ctrl.solar_page = match ctrl.view {
+        AuroraView::DualPoles => SolarPage::TwinPoles,
+        AuroraView::NorthDetail => SolarPage::NorthDetail,
+        AuroraView::SouthDetail => SolarPage::SouthDetail,
+    };
+}
+
+fn aurora_cycle_view(kind: Kind, ctrl: &mut crate::aurora_view::AuroraCtrl) {
+    if kind == Kind::Solar {
+        ctrl.solar_page = ctrl.solar_page.next();
+        if let Some(view) = ctrl.solar_page.aurora_view() {
+            ctrl.view = view;
+        }
+    } else {
+        ctrl.view = ctrl.view.next();
+    }
+}
+
+fn aurora_toggle_pole(kind: Kind, ctrl: &mut crate::aurora_view::AuroraCtrl) {
+    ctrl.toggle_pole();
+    if kind == Kind::Solar && ctrl.solar_page != crate::aurora_view::SolarPage::Observatory {
+        sync_solar_page(ctrl);
+    }
 }
 
 fn storms(data: &dyn SnapshotLookup) -> &[crate::model::Cyclone] {
@@ -1148,6 +1199,7 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
             snap.points = local_points(seed ^ 128, tick, 8, "NET");
         }
         "solar" => crate::demo::solar(&mut snap, seed, tick),
+        "aurora" => crate::aurora_view::demo(&mut snap, seed),
         "coastal" => crate::coastal_view::demo(&mut snap),
         "grid" => crate::grid_view::demo(&mut snap),
         "river" => crate::river_view::demo(&mut snap),
@@ -1250,6 +1302,7 @@ fn instance_snapshots<'a>(
         let tick = widget_tick(state, widget);
         let q_tick = match widget.kind {
             Kind::Moon
+            | Kind::AuroralOval
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -1367,7 +1420,15 @@ fn ready_default_sources<'a>(
 fn live_only_source(key: &str) -> bool {
     matches!(
         key,
-        "coastal" | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases"
+        "aurora"
+            | "coastal"
+            | "grid"
+            | "river"
+            | "air"
+            | "service-status"
+            | "wave"
+            | "treasury"
+            | "releases"
     )
 }
 
@@ -1404,6 +1465,10 @@ fn operational_system_widget(kind: Kind, mode: Mode, key: &str) -> bool {
 fn widget_source_keys(kind: Kind, mode: Mode) -> [Option<&'static str>; 3] {
     if kind == Kind::Globe {
         [Some("satellites"), Some("flights"), Some("threats")]
+    } else if kind == Kind::Solar {
+        [Some("solar"), Some("aurora"), None]
+    } else if kind == Kind::AuroralOval {
+        [Some("aurora"), Some("solar"), None]
     } else if operational_system_widget(kind, mode, "system") {
         [Some("system"), None, None]
     } else {
@@ -1424,8 +1489,8 @@ fn raw_widget_snapshot<'a>(
 }
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
-        "moon" | "coastal" | "grid" | "river" | "air" | "service-status" | "wave" | "treasury"
-        | "releases" => 0,
+        "moon" | "aurora" | "coastal" | "grid" | "river" | "air" | "service-status" | "wave"
+        | "treasury" | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -1599,6 +1664,11 @@ fn scene<'a>(
             .get(&widget.id)
             .copied()
             .unwrap_or_default(),
+        aurora_ctrl: state
+            .aurora_ctrls
+            .get(&widget.id)
+            .copied()
+            .unwrap_or_default(),
         accent: theme::ink(widget.accent.parse().unwrap_or(Color::Cyan)),
         ascii: state.ascii,
         reduced_color: state.reduced_color,
@@ -1665,6 +1735,10 @@ fn with_source_guide(kind: Kind, mut lines: Vec<String>) -> Vec<String> {
         Kind::Solar => (
             "https://services.swpc.noaa.gov/",
             "NOAA solar observations and a Kp outlook with observed, estimated and predicted periods.",
+        ),
+        Kind::AuroralOval => (
+            "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
+            "NOAA SWPC OVATION short-term aurora model (0-100); not a local cloud or visibility guarantee.",
         ),
         _ => return lines,
     };
@@ -1969,6 +2043,7 @@ mod tests {
             global_threat_ctrls: Default::default(),
             seismic_ctrls: Default::default(),
             radar_ctrls: Default::default(),
+            aurora_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),

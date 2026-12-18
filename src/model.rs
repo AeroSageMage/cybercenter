@@ -482,6 +482,109 @@ impl SolarWind {
     }
 }
 
+/// NOAA SWPC OVATION geographic auroral forecast on a 360x181 1-degree grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuroraForecast {
+    pub observed: u64,
+    pub valid: u64,
+    pub grid: Vec<u8>,
+    pub fingerprint: u64,
+    pub peaks: [u8; 2],
+    pub edge: [[u8; Self::WIDTH]; 2],
+    pub edge_min: [u8; 2],
+    pub area_mkm2: [f32; 2],
+}
+
+impl AuroraForecast {
+    pub const WIDTH: usize = 360;
+    pub const HEIGHT: usize = 181;
+    pub const CELLS: usize = Self::WIDTH * Self::HEIGHT;
+    pub const EDGE_THRESHOLD: u8 = 10;
+    pub const NO_EDGE: u8 = u8::MAX;
+
+    pub fn new(observed: u64, valid: u64, grid: Vec<u8>) -> Self {
+        assert_eq!(grid.len(), Self::CELLS, "OVATION grid must be 360x181");
+        let fingerprint = aurora_fingerprint(observed, valid, &grid);
+        let metrics = aurora_metrics(&grid);
+        Self {
+            observed,
+            valid,
+            grid,
+            fingerprint,
+            peaks: metrics.peaks,
+            edge: metrics.edge,
+            edge_min: metrics.edge_min,
+            area_mkm2: metrics.area_mkm2,
+        }
+    }
+
+    pub fn at(&self, lon: i32, lat: i32) -> f32 {
+        let x = lon.rem_euclid(Self::WIDTH as i32) as usize;
+        let y = (lat.clamp(-90, 90) + 90) as usize;
+        self.grid.get(y * Self::WIDTH + x).copied().unwrap_or(0) as f32
+    }
+
+    pub fn sample(&self, lon: f32, lat: f32) -> f32 {
+        let lon = lon.rem_euclid(Self::WIDTH as f32);
+        let lat = lat.clamp(-90.0, 90.0);
+        let x0 = lon.floor() as i32;
+        let y0 = lat.floor() as i32;
+        let tx = lon - x0 as f32;
+        let ty = lat - y0 as f32;
+        let a = self.at(x0, y0) * (1.0 - tx) + self.at(x0 + 1, y0) * tx;
+        let b = self.at(x0, y0 + 1) * (1.0 - tx) + self.at(x0 + 1, y0 + 1) * tx;
+        a * (1.0 - ty) + b * ty
+    }
+}
+
+struct AuroraMetrics {
+    peaks: [u8; 2],
+    edge: [[u8; AuroraForecast::WIDTH]; 2],
+    edge_min: [u8; 2],
+    area_mkm2: [f32; 2],
+}
+
+fn fnv1a_extend(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn aurora_fingerprint(observed: u64, valid: u64, grid: &[u8]) -> u64 {
+    let hash = fnv1a_extend(0xcbf2_9ce4_8422_2325_u64, &observed.to_le_bytes());
+    let hash = fnv1a_extend(hash, &valid.to_le_bytes());
+    fnv1a_extend(hash, grid)
+}
+
+fn aurora_metrics(grid: &[u8]) -> AuroraMetrics {
+    let mut peaks = [0u8; 2];
+    let mut edge = [[AuroraForecast::NO_EDGE; AuroraForecast::WIDTH]; 2];
+    let mut area = [0.0f64; 2];
+    let unit_mkm2 = (crate::orbit::EARTH_KM * std::f64::consts::PI / 180.0).powi(2) * 1e-6;
+    for (y, row) in grid.chunks(AuroraForecast::WIDTH).enumerate() {
+        let lat = y as i32 - 90;
+        let hemi = usize::from(lat < 0);
+        let abs_lat = lat.unsigned_abs() as u8;
+        let cell_area = unit_mkm2 * f64::from(lat).to_radians().cos().max(0.0);
+        for (lon, &val) in row.iter().enumerate() {
+            peaks[hemi] = peaks[hemi].max(val);
+            if val >= AuroraForecast::EDGE_THRESHOLD {
+                edge[hemi][lon] = edge[hemi][lon].min(abs_lat);
+                area[hemi] += cell_area;
+            }
+        }
+    }
+    let no_edge = AuroraForecast::NO_EDGE;
+    let edge_min = edge.map(|row| row.into_iter().min().unwrap_or(no_edge));
+    AuroraMetrics {
+        peaks,
+        edge,
+        edge_min,
+        area_mkm2: [area[0] as f32, area[1] as f32],
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: String,
@@ -523,6 +626,9 @@ pub struct Snapshot {
     pub solar_kp: Option<Arc<Vec<KpPeriod>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solar_wind: Option<Arc<SolarWind>>,
+    /// NOAA SWPC OVATION geographic aurora grid; kept in memory only.
+    #[serde(skip)]
+    pub aurora: Option<Arc<AuroraForecast>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -562,7 +668,7 @@ impl Snapshot {
     }
 
     fn has_report_observations(&self) -> bool {
-        self.has_geo_reports() || self.has_infra_reports()
+        self.has_geo_reports() || self.has_infra_reports() || self.aurora.is_some()
     }
 
     fn has_geo_reports(&self) -> bool {
@@ -637,5 +743,62 @@ mod tests {
         assert!(threats.has_observations());
         assert!(histories.has_observations());
         assert!(!Snapshot::default().has_observations());
+    }
+
+    #[test]
+    fn aurora_forecast_derives_metrics_wraps_lon_and_skips_serde() {
+        let mut grid = vec![0u8; AuroraForecast::CELLS];
+        let idx = |lon: usize, lat: i32| (lat + 90) as usize * AuroraForecast::WIDTH + lon;
+        // Below-threshold cell should count for peak only, not edge or area.
+        grid[idx(10, 50)] = 9;
+        // North: lon=0 lat=60 (val 20) and lat=70 (val 40) -> edge=60, peak=40.
+        grid[idx(0, 60)] = 20;
+        grid[idx(0, 70)] = 40;
+        // North antimeridian neighbor at lon=359 lat=60 (val 30).
+        grid[idx(359, 60)] = 30;
+        // South: lon=120 lat=-65 (val 55).
+        grid[idx(120, -65)] = 55;
+
+        let forecast = AuroraForecast::new(1_700_000_000, 1_700_003_600, grid.clone());
+        assert_eq!(forecast.peaks, [40, 55]);
+        assert_eq!(forecast.edge[0][10], AuroraForecast::NO_EDGE);
+        assert_eq!(forecast.edge[0][0], 60);
+        assert_eq!(forecast.edge[0][359], 60);
+        assert_eq!(forecast.edge[1][120], 65);
+        assert_eq!(forecast.edge_min, [60, 65]);
+
+        let unit = (crate::orbit::EARTH_KM * std::f64::consts::PI / 180.0).powi(2) * 1e-6;
+        let cos_deg = |deg: f64| deg.to_radians().cos();
+        let expected_n = (unit * (2.0 * cos_deg(60.0) + cos_deg(70.0))) as f32;
+        let expected_s = (unit * cos_deg(65.0)) as f32;
+        assert!((forecast.area_mkm2[0] - expected_n).abs() < 1e-5);
+        assert!((forecast.area_mkm2[1] - expected_s).abs() < 1e-5);
+
+        assert_eq!(forecast.at(-1, 60), 30.0);
+        assert_eq!(forecast.at(360, 60), 20.0);
+        assert_eq!(forecast.at(0, 120), 0.0);
+        assert_eq!(forecast.sample(-0.5, 60.0), 25.0);
+        assert_eq!(forecast.sample(359.5, 60.0), 25.0);
+        assert_eq!(forecast.sample(120.0, -95.0), 0.0);
+
+        let same = AuroraForecast::new(1_700_000_000, 1_700_003_600, grid.clone());
+        assert_eq!(forecast.fingerprint, same.fingerprint);
+        let shifted = AuroraForecast::new(1_700_000_000, 1_700_003_660, grid);
+        assert_ne!(forecast.fingerprint, shifted.fingerprint);
+
+        let empty = AuroraForecast::new(10, 20, vec![0; AuroraForecast::CELLS]);
+        assert_eq!(empty.peaks, [0, 0]);
+        assert_eq!(empty.edge_min, [AuroraForecast::NO_EDGE; 2]);
+        assert_eq!(empty.area_mkm2, [0.0, 0.0]);
+
+        let snap = Snapshot {
+            aurora: Some(Arc::new(forecast)),
+            ..Snapshot::default()
+        };
+        assert!(snap.has_observations());
+        let json = serde_json::to_string(&snap).unwrap();
+        assert!(!json.contains("aurora"));
+        let decoded: Snapshot = serde_json::from_str(&json).unwrap();
+        assert!(decoded.aurora.is_none());
     }
 }

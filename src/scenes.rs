@@ -50,6 +50,7 @@ pub enum Kind {
     WaveWatch,
     YieldCurve,
     ReleaseRadar,
+    AuroralOval,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -63,6 +64,7 @@ pub const PANELS: &[Kind] = &[
     Kind::Weather,
     Kind::WeatherRadar,
     Kind::Solar,
+    Kind::AuroralOval,
     Kind::Moon,
     Kind::System,
     Kind::Matrix,
@@ -136,6 +138,7 @@ impl Kind {
             "wave_watch",
             "yield_curve",
             "release_radar",
+            "auroral_oval",
         ];
         KEYS[self as usize]
     }
@@ -180,6 +183,7 @@ impl Kind {
             "WAVE WATCH",
             "YIELD CURVE",
             "RELEASE RADAR",
+            "AURORAL OVAL",
         ];
         TITLES[self as usize]
     }
@@ -225,6 +229,7 @@ impl Kind {
             "NOAA buoy wave height, dominant period, and direction",
             "U.S. Treasury daily par yields by maturity",
             "Public GitHub stable releases, npm latest tags and recent PyPI uploads",
+            "NOAA OVATION aurora forecast: North & South polar maps + meridian profile",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -239,6 +244,7 @@ impl Kind {
             Self::Weather => Some("weather"),
             Self::WeatherRadar => Some("radar"),
             Self::Solar => Some("solar"),
+            Self::AuroralOval => Some("aurora"),
             Self::Coastal => Some("coastal"),
             Self::GridPulse => Some("grid"),
             Self::RiverGauge => Some("river"),
@@ -278,6 +284,7 @@ pub struct SceneState<'a> {
     pub global_threat_ctrl: crate::global_threats::GlobalThreatCtrl,
     pub seismic_ctrl: crate::seismology::SeismicCtrl,
     pub radar_ctrl: crate::radar_view::RadarCtrl,
+    pub aurora_ctrl: crate::aurora_view::AuroraCtrl,
     pub accent: Color,
     pub ascii: bool,
     pub reduced_color: bool,
@@ -338,6 +345,7 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::Opsec => crate::opsec::render(buf, rect, state),
         Kind::Seismology => seismology_board(buf, rect, state),
         Kind::WeatherRadar => radar_board(buf, rect, state),
+        Kind::AuroralOval => crate::aurora_view::render_ctrl(buf, rect, state, state.aurora_ctrl),
     }
 }
 
@@ -871,6 +879,14 @@ fn is_land(lat: f64, lon: f64) -> bool {
 }
 
 fn feed(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
+    if kind == Kind::Solar
+        && let Some(view) = state.aurora_ctrl.solar_page.aurora_view()
+    {
+        let mut ctrl = state.aurora_ctrl;
+        ctrl.view = view;
+        crate::aurora_view::render_ctrl(buf, rect, state, ctrl);
+        return;
+    }
     let key = kind.source_key().unwrap_or_default();
     let Some(snap) = state.snapshots.get(key) else {
         empty_feed(buf, rect, state, "AWAITING SOURCE");
@@ -881,36 +897,35 @@ fn feed(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
     }
     let start = usize::from(snap.error.is_some());
     if snap.lines.is_empty() {
-        empty_feed(
-            buf,
-            rect,
-            state,
-            if snap.error.is_some() {
-                "SOURCE UNAVAILABLE"
-            } else {
-                "AWAITING RECORDS"
-            },
-        );
+        let msg = if snap.error.is_some() {
+            "SOURCE UNAVAILABLE"
+        } else {
+            "AWAITING RECORDS"
+        };
+        empty_feed(buf, rect, state, msg);
         return;
     }
+    render_feed_view(buf, rect, kind, state, snap, start);
+}
+
+fn render_feed_view(
+    buf: &mut Buffer,
+    rect: Rect,
+    kind: Kind,
+    state: &SceneState,
+    snap: &Snapshot,
+    start: usize,
+) {
     let area = below(rect, start);
-    if kind == Kind::Solar {
-        crate::solar_view::render(buf, area, state, snap);
-        return;
+    match kind {
+        Kind::Solar => crate::solar_view::render(buf, area, state, snap),
+        Kind::Weather if !snap.weather.is_empty() => {
+            crate::weather_view::render(buf, area, state, snap);
+        }
+        Kind::Stocks => crate::stocks_view::render(buf, area, snap, state),
+        Kind::Moon => crate::moon_view::render(buf, area, snap, state),
+        _ => feed_lines(buf, rect, kind, state, snap, start),
     }
-    if kind == Kind::Weather && !snap.weather.is_empty() {
-        crate::weather_view::render(buf, area, state, snap);
-        return;
-    }
-    if kind == Kind::Stocks {
-        crate::stocks_view::render(buf, area, snap, state);
-        return;
-    }
-    if kind == Kind::Moon {
-        crate::moon_view::render(buf, area, snap, state);
-        return;
-    }
-    feed_lines(buf, rect, kind, state, snap, start);
 }
 
 fn feed_lines(
@@ -1815,6 +1830,7 @@ mod tests {
             global_threat_ctrl: Default::default(),
             seismic_ctrl: Default::default(),
             radar_ctrl: Default::default(),
+            aurora_ctrl: Default::default(),
             accent: crate::theme::MINT,
             ascii,
             reduced_color: true,
@@ -2119,5 +2135,30 @@ mod tests {
         );
         let shown = live_panel_text(Kind::Globe, &failed, None, 100, 14);
         assert!(shown.contains("FEED ERROR: upstream timeout"));
+    }
+
+    #[test]
+    fn solar_aurora_view_renders_even_when_solar_snapshot_is_missing_or_failed() {
+        let mut aurora = Snapshot::default();
+        crate::aurora_view::demo(&mut aurora, 7);
+        let mut failed_solar = Snapshot {
+            error: Some("SWPC solar outage".into()),
+            ..Snapshot::default()
+        };
+        failed_solar.lines.clear();
+        for snapshots in [
+            BTreeMap::from([("aurora".into(), aurora.clone())]),
+            BTreeMap::from([("aurora".into(), aurora), ("solar".into(), failed_solar)]),
+        ] {
+            let mut state = scene_state(false, true, &snapshots, None);
+            state.aurora_ctrl.solar_page = crate::aurora_view::SolarPage::TwinPoles;
+            let rect = Rect::new(0, 0, 80, 22);
+            let mut buf = Buffer::empty(rect);
+            render(&mut buf, rect, Kind::Solar, &state);
+            let text: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+            assert!(text.contains("AURORAL OVAL"), "{text}");
+            assert!(!text.contains("AWAITING SOURCE"), "{text}");
+            assert!(!text.contains("SOURCE UNAVAILABLE"), "{text}");
+        }
     }
 }

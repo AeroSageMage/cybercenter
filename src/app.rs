@@ -132,6 +132,7 @@ impl App {
             global_threat_ctrls: Default::default(),
             seismic_ctrls: Default::default(),
             radar_ctrls: Default::default(),
+            aurora_ctrls: Default::default(),
             orbit_cameras: Default::default(),
             tracking: Default::default(),
             audio: Default::default(),
@@ -3215,6 +3216,64 @@ mod tests {
         a.replace(Kind::Matrix);
         assert!(!a.view.scope_modes.contains_key(&id));
         assert_eq!(a.view.widget().kind, Kind::Matrix);
+        let _ = std::fs::remove_file(a.path);
+    }
+
+    #[test]
+    fn solar_and_auroral_oval_controls_work_and_clear_on_replace() {
+        use crate::aurora_view::{AuroraFrame, AuroraView, SolarPage};
+        let mut a = app();
+        a.view.config.dashboards[0].widgets[5].kind = Kind::Solar;
+        let id = a.view.widget().id.clone();
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.view.nav.focus, FocusMode::Widget);
+
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::TwinPoles);
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::DualPoles);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::NorthDetail);
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::NorthDetail);
+
+        press(&mut a, KeyCode::Char('s'));
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::SouthDetail);
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::SouthDetail);
+        press(&mut a, KeyCode::Char('w'));
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::NorthDetail);
+
+        press(&mut a, KeyCode::Char('d'));
+        assert_eq!(a.view.aurora_ctrls[&id].meridian_deg, 5);
+        press(&mut a, KeyCode::Char('a'));
+        press(&mut a, KeyCode::Char('a'));
+        assert_eq!(a.view.aurora_ctrls[&id].meridian_deg, 355);
+
+        press(&mut a, KeyCode::Char('t'));
+        assert_eq!(a.view.aurora_ctrls[&id].frame, AuroraFrame::SunFixed);
+        press(&mut a, KeyCode::Char('+'));
+        assert_eq!(a.view.aurora_ctrls[&id].threshold, 25);
+        press(&mut a, KeyCode::Char('-'));
+        assert_eq!(a.view.aurora_ctrls[&id].threshold, 50);
+
+        press(&mut a, KeyCode::Char('f'));
+        assert!(a.view.aurora_ctrls[&id].show_observer);
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::NorthDetail);
+        assert_eq!(a.view.aurora_ctrls[&id].meridian_deg, 238);
+
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::SouthDetail);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::Observatory);
+
+        a.open_picker();
+        a.replace(Kind::AuroralOval);
+        assert!(!a.view.aurora_ctrls.contains_key(&id));
+        assert_eq!(a.view.nav.focus, FocusMode::Widget);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::NorthDetail);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::SouthDetail);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].view, AuroraView::DualPoles);
         let _ = std::fs::remove_file(a.path);
     }
 }

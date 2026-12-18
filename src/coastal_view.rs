@@ -1847,6 +1847,7 @@ pub(crate) mod tests {
             global_threat_ctrl: Default::default(),
             seismic_ctrl: Default::default(),
             radar_ctrl: Default::default(),
+            aurora_ctrl: Default::default(),
             accent: MINT,
             ascii: true,
             reduced_color: false,

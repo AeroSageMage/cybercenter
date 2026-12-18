@@ -1,6 +1,7 @@
 //! Bounded background acquisition and normalized feed snapshots.
 
 mod air;
+mod aurora;
 mod coastal;
 mod flights;
 mod grid;
@@ -713,6 +714,9 @@ impl FeedManager {
         let (Some(dir), Some(entry)) = (&self.cache_dir, self.entries.get(key)) else {
             return;
         };
+        if entry.provider == "aurora" {
+            return;
+        }
         let cached = DiskEntry {
             snapshot: entry.snapshot.clone(),
             next_request: entry.next_request,
@@ -862,7 +866,8 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::Threats | Kind::GlobalThreats => &["threats"],
         Kind::Seismology => &["seismology"],
         Kind::WeatherRadar => &["radar"],
-        Kind::Solar => &["solar"],
+        Kind::Solar => &["solar", "aurora"],
+        Kind::AuroralOval => &["aurora", "solar"],
         Kind::Coastal => &["coastal"],
         Kind::GridPulse => &["grid"],
         Kind::RiverGauge => &["river"],
@@ -990,6 +995,7 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
         "threats" => threats::fetch(agent),
         "seismology" => seismology::fetch(agent),
         "solar" => solar::fetch(agent),
+        "aurora" => aurora::fetch(agent),
         "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
         "grid" => grid::fetch(agent),
         "river" => river::fetch(agent, river::station(&job.config)),
@@ -1031,6 +1037,7 @@ fn interval(
         "grid" => 600,
         "river" => 600,
         "service-status" => 300,
+        "aurora" => 300,
         "wave" => 1200,
         "treasury" => 21600,
         "releases" => 3600,
@@ -2340,5 +2347,24 @@ mod tests {
         assert!(feeds.tx.is_none());
         assert!(feeds.cache_dir.is_none());
         assert!(feeds.poll().is_empty());
+    }
+
+    #[test]
+    fn solar_binds_aurora_at_300s_and_skips_aurora_disk_cache() {
+        let (config, widget) = configured(Kind::Solar);
+        let dir = std::env::temp_dir().join(format!("cybercenter-aurora-cache-{}", widget.id));
+        let _ = fs::remove_dir_all(&dir);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.cache_dir = Some(dir.clone());
+        feeds.configure(&[widget], &Credentials::default());
+        let providers: Vec<_> = feeds.bindings.iter().map(|b| b.provider).collect();
+        assert_eq!(providers, ["solar", "aurora"]);
+        let aurora = feeds.bindings[1].clone();
+        assert_eq!(aurora.interval, 300);
+        feeds.entries.get_mut(&aurora.key).unwrap().snapshot =
+            Some(snapshot("aurora", "NOAA SWPC / OVATION", 42));
+        feeds.save_cache(&aurora.key);
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

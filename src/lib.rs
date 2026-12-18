@@ -2,6 +2,7 @@ pub mod ai_usage;
 mod air_view;
 pub mod app;
 pub mod astro;
+pub mod aurora_view;
 mod coastal_view;
 pub mod config;
 pub mod credentials;

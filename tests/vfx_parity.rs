@@ -1,4 +1,5 @@
 use cybercenter::{
+    aurora_view::{AuroraView, SolarPage},
     config::Config,
     holo::kitty::{GpuCaps, GpuMode, cleanup_on_exit, flush_pending, set_runtime_caps},
     layout::DeskLayout,
@@ -69,6 +70,7 @@ fn build_state(kind: Option<Kind>, theme: ThemeId, layout: DeskLayout, tick: u64
         global_threat_ctrls: Default::default(),
         seismic_ctrls: Default::default(),
         radar_ctrls: Default::default(),
+        aurora_ctrls: Default::default(),
         orbit_cameras: Default::default(),
         tracking: Default::default(),
         audio: Default::default(),
@@ -534,4 +536,139 @@ fn solar_upstream_scope_is_additive_and_deterministic() {
         encode_frame_pack(&wide_amber),
         "wide Solar Activity must adapt to active phosphor theme"
     );
+}
+
+fn assert_aurora_zero_byte_cache(state: &mut ViewState) -> Vec<DecodedImage> {
+    cleanup_on_exit(&mut std::io::sink());
+    set_runtime_caps(GpuCaps {
+        mode: GpuMode::KittyDirect,
+        cell_w: 10,
+        cell_h: 20,
+    });
+    let mut term = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    let empty = BTreeMap::new();
+    term.draw(|f| draw(f, state, &empty)).unwrap();
+    let mut wire = Vec::new();
+    flush_pending(&mut wire).unwrap();
+    let first = decode_kitty_stream(&wire);
+    assert_eq!(
+        first.len(),
+        1,
+        "Auroral Oval must render inside exactly 1 unified HOLOCORE GPU slot"
+    );
+    state.tick += 20;
+    term.draw(|f| draw(f, state, &empty)).unwrap();
+    wire.clear();
+    flush_pending(&mut wire).unwrap();
+    assert!(
+        wire.is_empty(),
+        "unchanged Auroral Oval frame must flush 0 bytes"
+    );
+    cleanup_on_exit(&mut std::io::sink());
+    set_runtime_caps(GpuCaps::default());
+    first
+}
+
+fn assert_solar_v_switch(dual_pack: &[u8]) {
+    let mut solar = build_state(
+        Some(Kind::Solar),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let mut term = Terminal::new(TestBackend::new(160, 50)).unwrap();
+    let empty = BTreeMap::new();
+    term.draw(|f| draw(f, &solar, &empty)).unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(
+        text.contains("AURORA") && text.contains("MAX "),
+        "Solar Observatory must display the 5th AURORA summary row"
+    );
+    let id = solar.widget().id.clone();
+    {
+        let ctrl = solar.aurora_ctrls.entry(id.clone()).or_default();
+        ctrl.solar_page = SolarPage::TwinPoles;
+        ctrl.view = AuroraView::DualPoles;
+    }
+    let twin = render_gpu_direct(&solar, 160, 50);
+    assert_eq!(twin.len(), 1);
+    assert_eq!(
+        encode_frame_pack(&twin),
+        dual_pack,
+        "Solar V -> TwinPoles must match Auroral Oval DualPoles GPU slot"
+    );
+    {
+        let ctrl = solar.aurora_ctrls.entry(id).or_default();
+        ctrl.solar_page = SolarPage::NorthDetail;
+        ctrl.view = AuroraView::NorthDetail;
+    }
+    let north = render_gpu_direct(&solar, 160, 50);
+    assert_eq!(north.len(), 1);
+    assert_ne!(
+        encode_frame_pack(&north),
+        dual_pack,
+        "Solar V -> NorthDetail must differ from TwinPoles"
+    );
+}
+
+fn assert_aurora_ascii_tiny() {
+    let mut st = build_state(
+        Some(Kind::AuroralOval),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    st.ascii = true;
+    let empty = BTreeMap::new();
+    for (w, h) in [(0, 0), (1, 1), (12, 5), (40, 14), (80, 24)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| draw(f, &st, &empty)).unwrap();
+        assert!(
+            term.backend()
+                .buffer()
+                .content
+                .iter()
+                .all(|c| c.symbol().is_ascii()),
+            "Auroral Oval emitted non-ASCII at {w}x{h}"
+        );
+    }
+}
+
+#[test]
+fn auroral_oval_unified_holocore_slot_and_solar_view_switch() {
+    let mut mint = build_state(
+        Some(Kind::AuroralOval),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let first = assert_aurora_zero_byte_cache(&mut mint);
+    let dual_pack = encode_frame_pack(&first);
+    let repeat = render_gpu_direct(&mint, 160, 50);
+    assert_eq!(
+        dual_pack,
+        encode_frame_pack(&repeat),
+        "Auroral Oval GPU render must be deterministic"
+    );
+    let amber = build_state(
+        Some(Kind::AuroralOval),
+        ThemeId::AmberCrt,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let amber_imgs = render_gpu_direct(&amber, 160, 50);
+    assert_eq!(amber_imgs.len(), 1);
+    assert_ne!(
+        dual_pack,
+        encode_frame_pack(&amber_imgs),
+        "Auroral Oval must adapt to AmberCrt theme"
+    );
+    assert_solar_v_switch(&dual_pack);
+    assert_aurora_ascii_tiny();
 }

@@ -21,6 +21,6 @@
  ┃A  ⢐⢕⢐⢕⢕⢐⠅⢕⢐ ⢕ ⢕ ⢐⠅⢐⢕⢐⢐⢐ ⢐⢐  ⢕ ⢕⢐⢐⠅⢐⢕ 0  ███████████████████████████████████┃
  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ────────────────────────────────────────────────────────────────────────────────
- ◆ SOLAR ACTIVITY  E Back  R Replace  Esc Back            ▸ RUN  /  MINT · FULL
+ ◆ SOLAR ACTIVITY  A/D Meridian  W/S Pole  V View  T Frame  F Observer    ▸ RUN
 
-Styled buffer FNV: 79c44eb15daa42eb
+Styled buffer FNV: 199d8cda05131cc6

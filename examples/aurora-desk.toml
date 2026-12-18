@@ -1,0 +1,93 @@
+# Auroral Observatory & Space Weather Desk; pass this path with --config.
+# Run with --demo for an offline geomagnetic storm preview, or --live for NOAA SWPC feeds.
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = true
+
+[rotation]
+enabled = false
+seconds = 15
+
+[[dashboards]]
+id = "aurora-watch"
+name = "Auroral Observatory"
+layout = "dual_scope"
+
+[[dashboards.widgets]]
+id = "aurora-watch-oval"
+kind = "auroral_oval"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "Fairbanks", lat = 64.84, lon = -147.72 }]
+
+[[dashboards.widgets]]
+id = "aurora-watch-solar"
+kind = "solar"
+title = ""
+accent = "yellow"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "Fairbanks", lat = 64.84, lon = -147.72 }]
+
+[[dashboards.widgets]]
+id = "aurora-watch-moon"
+kind = "moon"
+title = ""
+accent = "white"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "Fairbanks", lat = 64.84, lon = -147.72 }]
+
+[[dashboards.widgets]]
+id = "aurora-watch-weather"
+kind = "weather"
+title = ""
+accent = "blue"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [
+  { name = "Fairbanks", lat = 64.84, lon = -147.72 },
+  { name = "Tromso", lat = 69.65, lon = 18.96 },
+  { name = "Reykjavik", lat = 64.15, lon = -21.94 },
+]
+
+[[dashboards.widgets]]
+id = "aurora-watch-sats"
+kind = "satellites"
+title = ""
+accent = "green"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = [{ name = "Fairbanks", lat = 64.84, lon = -147.72 }]
+
+[[dashboards.widgets]]
+id = "aurora-watch-pulse"
+kind = "pulse_log"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

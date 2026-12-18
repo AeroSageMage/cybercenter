@@ -8,8 +8,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 const RAD: f64 = std::f64::consts::PI / 180.0;
 const OBLIQUITY: f64 = 23.4397 * RAD;
-const MAG_NORTH: (f64, f64) = (80.65, -72.68);
-const MAG_SOUTH: (f64, f64) = (-80.65, 107.32);
+pub const MAG_NORTH: (f64, f64) = (80.65, -72.68);
+pub const MAG_SOUTH: (f64, f64) = (-80.65, 107.32);
 
 pub fn gmst_rad(utc: u64) -> f64 {
     let jd = utc as f64 / 86_400.0 + 2_440_587.5;
@@ -37,6 +37,28 @@ pub fn subsolar_vec(utc: u64) -> Vec3 {
 
 pub fn is_night(lat_deg: f64, lon_deg: f64, sun: Vec3) -> bool {
     dot(direction(lat_deg, lon_deg), sun) < -0.015
+}
+
+pub fn solar_elevation_deg(utc: u64, lat_deg: f64, lon_deg: f64) -> f64 {
+    dot(direction(lat_deg, lon_deg), subsolar_vec(utc))
+        .clamp(-1.0, 1.0)
+        .asin()
+        .to_degrees()
+}
+
+pub fn mag_small_circle(pole_deg: (f64, f64), mag_lat_deg: f64, steps: usize) -> Vec<(f64, f64)> {
+    let pole = direction(pole_deg.0, pole_deg.1);
+    let colat = (90.0 - mag_lat_deg.abs().clamp(0.0, 90.0)).to_radians();
+    let (u, v) = ortho_basis(pole);
+    let (s, c) = colat.sin_cos();
+    let n = steps.max(12);
+    (0..=n)
+        .map(|i| {
+            let a = TAU * i as f64 / n as f64;
+            let ring = add(scale(u, a.cos()), scale(v, a.sin()));
+            vec_to_latlon(add(scale(pole, c), scale(ring, s)))
+        })
+        .collect()
 }
 
 pub fn terminator_points(utc: u64, steps: usize) -> Vec<(f64, f64)> {
@@ -317,5 +339,39 @@ mod tests {
             ..Point::default()
         };
         assert_eq!(point_altitude_km(&point), 10.5);
+    }
+
+    #[test]
+    fn mag_small_circle_holds_constant_magnetic_latitude_for_both_poles() {
+        let cases = [
+            (MAG_NORTH, 60.0),
+            (MAG_NORTH, 70.0),
+            (MAG_SOUTH, 60.0),
+            (MAG_SOUTH, -60.0),
+        ];
+        for (pole, mag_lat) in cases {
+            let ring = mag_small_circle(pole, mag_lat, 48);
+            assert_eq!(ring.len(), 49);
+            let pole_vec = direction(pole.0, pole.1);
+            let expected = mag_lat.abs().to_radians().sin();
+            for &(lat, lon) in &ring {
+                assert!((dot(direction(lat, lon), pole_vec) - expected).abs() < 1e-9);
+            }
+            assert!((ring[0].0 - ring[48].0).abs() < 1e-9);
+        }
+        assert_eq!(mag_small_circle(MAG_NORTH, 60.0, 2).len(), 13);
+    }
+
+    #[test]
+    fn solar_elevation_matches_zenith_nadir_and_terminator() {
+        let utc = 1_710_903_960; // 2024-03-20T03:06:00Z vernal equinox
+        let (sub_lat, sub_lon) = subsolar(utc);
+        assert!((solar_elevation_deg(utc, sub_lat, sub_lon) - 90.0).abs() < 1e-6);
+        let anti_lon = wrap_lon(sub_lon + 180.0);
+        assert!((solar_elevation_deg(utc, -sub_lat, anti_lon) + 90.0).abs() < 1e-6);
+        for (lat, lon) in terminator_points(utc, 36) {
+            assert!(solar_elevation_deg(utc, lat, lon).abs() < 1e-4);
+        }
+        assert!(solar_elevation_deg(utc, 90.0, 0.0).abs() < 0.5);
     }
 }

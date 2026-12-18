@@ -245,6 +245,30 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::Solar,
+        WidgetKeys {
+            tab: Some("Meridian"),
+            item: Some("Pole"),
+            orbit: false,
+            view: Some("View"),
+            tour: Some("Frame"),
+            verb: Some("Observer"),
+            zoom: Some("Thresh"),
+        },
+    ),
+    (
+        Kind::AuroralOval,
+        WidgetKeys {
+            tab: Some("Meridian"),
+            item: Some("Pole"),
+            orbit: false,
+            view: Some("View"),
+            tour: Some("Frame"),
+            verb: Some("Observer"),
+            zoom: Some("Thresh"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.
