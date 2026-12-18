@@ -540,7 +540,10 @@ impl ViewState {
             | Kind::EarthContactSheet
             | Kind::RadioAbsorption
             | Kind::FireballArchive
-            | Kind::ExoplanetAtlas => {
+            | Kind::ExoplanetAtlas
+            | Kind::FlybyDesk
+            | Kind::Magnetometer
+            | Kind::EarthRotation => {
                 self.track_feed(raw, op);
             }
             _ => {}
@@ -764,6 +767,29 @@ impl ViewState {
                 apply_exoplanet_click(exo, click);
                 true
             }
+            MapPick::Flyby(click) => {
+                let f = &mut self.tracking.entry(widget.id.clone()).or_default().flyby;
+                apply_flyby_click(f, click);
+                true
+            }
+            MapPick::Mag(click) => {
+                let m = &mut self
+                    .tracking
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .magnetometer;
+                apply_mag_click(m, click);
+                true
+            }
+            MapPick::EarthRot(click) => {
+                let e = &mut self
+                    .tracking
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .earth_rot;
+                apply_earth_rot_click(e, click);
+                true
+            }
         }
     }
 
@@ -940,6 +966,9 @@ enum MapPick {
     Radio(crate::radio_view::RadioClick),
     Fireball(crate::fireball_view::FireballClick),
     Exoplanet(crate::exoplanet_view::ExoplanetClick),
+    Flyby(crate::flyby_view::FlybyClick),
+    Mag(crate::magnetometer_view::MagClick),
+    EarthRot(crate::earth_rotation_view::EarthRotClick),
 }
 
 fn apply_earth_click(
@@ -1001,6 +1030,74 @@ fn apply_exoplanet_click(
         }
         crate::exoplanet_view::ExoplanetClick::Planet(idx) => exo.planet_idx = idx,
         crate::exoplanet_view::ExoplanetClick::ToggleAnim => exo.animate = !exo.animate,
+    }
+}
+
+fn apply_flyby_click(f: &mut crate::tracking::FlybyCtrl, click: crate::flyby_view::FlybyClick) {
+    use crate::flyby_view::FlybyClick::*;
+    match click {
+        View(v) => f.view = v,
+        ApproachHash(h) => {
+            f.pinned_hash = Some(h);
+            f.tour_disabled = true;
+        }
+        ToggleCatalog => f.apophis = !f.apophis,
+        ToggleTour => {
+            if f.tour_disabled || f.pinned_hash.is_some() {
+                f.tour_disabled = false;
+                f.pinned_hash = None;
+            } else {
+                f.tour_disabled = true;
+            }
+        }
+    }
+}
+
+fn apply_mag_click(
+    m: &mut crate::tracking::MagnetometerCtrl,
+    click: crate::magnetometer_view::MagClick,
+) {
+    use crate::magnetometer_view::MagClick::*;
+    match click {
+        View(v) => m.view = v,
+        Station(s) => m.station_focus = s.min(2),
+        CycleAxis => {
+            m.axis = (m.axis + 1) % 4;
+            if m.axis == 0 {
+                m.rate_mode = !m.rate_mode;
+            }
+        }
+        ToggleTour => {
+            if m.tour_disabled || m.pinned_utc.is_some() {
+                m.tour_disabled = false;
+                m.pinned_utc = None;
+            } else {
+                m.tour_disabled = true;
+            }
+        }
+    }
+}
+
+fn apply_earth_rot_click(
+    e: &mut crate::tracking::EarthRotCtrl,
+    click: crate::earth_rotation_view::EarthRotClick,
+) {
+    use crate::earth_rotation_view::EarthRotClick::*;
+    match click {
+        View(v) => e.view = v,
+        DayMjd(mjd) => {
+            e.pinned_mjd = Some(mjd);
+            e.tour_disabled = true;
+        }
+        CycleWindow => e.window = e.window.next(),
+        ToggleTour => {
+            if e.tour_disabled || e.pinned_mjd.is_some() {
+                e.tour_disabled = false;
+                e.pinned_mjd = None;
+            } else {
+                e.tour_disabled = true;
+            }
+        }
     }
 }
 
@@ -1082,6 +1179,38 @@ fn find_map_pick(
             let ctrl = sc.tracking.map(|t| t.exoplanet).unwrap_or_default();
             crate::exoplanet_view::pick_click(col, row_y, inner, cat, ctrl)
                 .map_or(MapPick::None, MapPick::Exoplanet)
+        }
+        Kind::FlybyDesk | Kind::Magnetometer | Kind::EarthRotation => {
+            find_geospace_pick(widget.kind, &sc, data, inner, col, row_y)
+        }
+        _ => MapPick::None,
+    }
+}
+
+fn find_geospace_pick(
+    kind: Kind,
+    sc: &SceneState,
+    data: &dyn SnapshotLookup,
+    inner: Rect,
+    col: u16,
+    row_y: u16,
+) -> MapPick {
+    match kind {
+        Kind::FlybyDesk => {
+            let cat = data.get("flyby").and_then(|s| s.flyby.as_deref());
+            let ctrl = sc.tracking.map(|t| t.flyby).unwrap_or_default();
+            crate::flyby_view::pick_click(col, row_y, inner, cat, ctrl, sc.tick)
+                .map_or(MapPick::None, MapPick::Flyby)
+        }
+        Kind::Magnetometer => crate::magnetometer_view::pick_click(col, row_y, inner)
+            .map_or(MapPick::None, MapPick::Mag),
+        Kind::EarthRotation => {
+            let days = data
+                .get("earth_rotation")
+                .and_then(|s| s.earth_rotation.as_deref());
+            let ctrl = sc.tracking.map(|t| t.earth_rot).unwrap_or_default();
+            crate::earth_rotation_view::pick_click(col, row_y, inner, days, ctrl, sc.tick)
+                .map_or(MapPick::None, MapPick::EarthRot)
         }
         _ => MapPick::None,
     }
@@ -1334,8 +1463,11 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
         "aurora" => crate::aurora_view::demo(&mut snap, seed),
         "drap" => crate::providers::demo_drap(&mut snap, seed),
         "earth-epic" => crate::providers::demo_earth_epic(&mut snap),
+        "earth_rotation" => crate::providers::demo_earth_rotation(&mut snap),
         "exoplanets" => crate::providers::demo_exoplanets(&mut snap),
         "fireballs" => crate::providers::demo_fireballs(&mut snap, seed),
+        "flyby" => crate::providers::demo_flyby(&mut snap),
+        "magnetometer" => crate::providers::demo_magnetometer(&mut snap),
         "coastal" => crate::coastal_view::demo(&mut snap),
         "grid" => crate::grid_view::demo(&mut snap),
         "river" => crate::river_view::demo(&mut snap),
@@ -1443,6 +1575,9 @@ fn instance_snapshots<'a>(
             | Kind::RadioAbsorption
             | Kind::FireballArchive
             | Kind::ExoplanetAtlas
+            | Kind::FlybyDesk
+            | Kind::Magnetometer
+            | Kind::EarthRotation
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -1565,6 +1700,9 @@ fn live_only_source(key: &str) -> bool {
             | "earth-epic"
             | "exoplanets"
             | "fireballs"
+            | "flyby"
+            | "magnetometer"
+            | "earth_rotation"
             | "coastal"
             | "grid"
             | "river"
@@ -1633,8 +1771,9 @@ fn raw_widget_snapshot<'a>(
 }
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
-        "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "coastal"
-        | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
+        "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "flyby"
+        | "magnetometer" | "earth_rotation" | "coastal" | "grid" | "river" | "air"
+        | "service-status" | "wave" | "treasury" | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -1899,6 +2038,18 @@ fn with_source_guide(kind: Kind, mut lines: Vec<String>) -> Vec<String> {
         Kind::ExoplanetAtlas => (
             "https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html",
             "NASA Exoplanet Archive confirmed nearby systems (<=15 pc, pscomppars); schematic orbital deck with conservative Kopparapu HZ bounds, not live ephemerides.",
+        ),
+        Kind::FlybyDesk => (
+            "https://ssd-api.jpl.nasa.gov/doc/cad.html",
+            "NASA/JPL SBDB Close-Approach Data API (next 21 days within 0.05 AU, TDB timescale, 3-sigma uncertainty bounds) + Apophis 2029 reference.",
+        ),
+        Kind::Magnetometer => (
+            "https://geomag.usgs.gov/ws/docs",
+            "USGS Geomagnetism 1-minute ground observatory XYZ array (CMO College, BOU Boulder, TUC Tucson) in nanotesla; gaps are never bridged.",
+        ),
+        Kind::EarthRotation => (
+            "https://maia.usno.navy.mil/products/bulletin-a",
+            "USNO/IERS Bulletin A daily Earth orientation parameters: polar motion (mas), UT1-UTC (ms), and excess length of day (ms), distinguishing IERS measured vs. forecast.",
         ),
         _ => return lines,
     };

@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 const URL: &str = "https://ssd-api.jpl.nasa.gov/fireball.api?limit=80&sort=-date&vel-comp=true";
+const DEMO: &str = include_str!("fixtures/fireball-demo.json");
 const MAX_EVENTS: usize = 80;
 
 #[derive(Deserialize)]
@@ -137,190 +138,19 @@ fn signed(v: Option<&Value>, dir: Option<&Value>, pos: &str, neg: &str, max: f64
     }
 }
 
-type DemoRow = (
-    u64,
-    Option<(f64, f64)>,
-    Option<f64>,
-    f64,
-    f64,
-    Option<f64>,
-    Option<[f64; 3]>,
-);
-
-/// Deterministic offline demonstration archive modeled after CNEOS bolide observations,
-/// explicitly including unlocated and missing-altitude reports so all edge cases render honestly.
-pub(crate) fn demo(snap: &mut Snapshot, seed: u64) {
-    let shift = (seed % 7) * 86_400;
-    let base = 1_797_400_000u64.saturating_sub(shift);
-    let raw: &[DemoRow] = &[
-        (
-            0,
-            Some((56.9, 172.4)),
-            Some(25.6),
-            4900.0,
-            173.0,
-            Some(32.0),
-            Some([6.3, -3.0, -31.2]),
-        ),
-        (
-            5 * 86_400,
-            Some((-34.2, -58.4)),
-            Some(31.4),
-            148.0,
-            3.8,
-            Some(19.4),
-            Some([-14.2, 8.9, 9.7]),
-        ),
-        (
-            11 * 86_400,
-            Some((41.8, -173.1)),
-            Some(26.9),
-            54.0,
-            1.5,
-            Some(17.1),
-            Some([11.8, 9.2, -8.3]),
-        ),
-        (
-            17 * 86_400,
-            Some((35.2, 139.8)),
-            Some(38.2),
-            36.0,
-            1.05,
-            Some(22.6),
-            Some([-15.1, -13.9, -9.5]),
-        ),
-        (23 * 86_400, None, None, 22.0, 0.68, None, None),
-        (
-            29 * 86_400,
-            Some((18.4, -66.1)),
-            Some(22.8),
-            112.0,
-            2.9,
-            Some(15.2),
-            Some([9.4, -10.3, -6.1]),
-        ),
-        (
-            36 * 86_400,
-            Some((-12.7, 130.9)),
-            Some(44.5),
-            18.5,
-            0.58,
-            Some(24.8),
-            None,
-        ),
-        (
-            44 * 86_400,
-            Some((51.5, -0.1)),
-            Some(34.0),
-            9.4,
-            0.31,
-            Some(14.6),
-            Some([-8.7, 6.2, -10.0]),
-        ),
-        (
-            52 * 86_400,
-            Some((-45.1, 168.7)),
-            Some(28.3),
-            78.0,
-            2.1,
-            Some(18.7),
-            Some([13.2, -8.1, 10.5]),
-        ),
-        (
-            61 * 86_400,
-            Some((27.9, -15.4)),
-            Some(49.2),
-            14.2,
-            0.46,
-            Some(28.4),
-            None,
-        ),
-        (
-            69 * 86_400,
-            Some((-23.5, 14.5)),
-            Some(33.1),
-            41.0,
-            1.18,
-            Some(16.9),
-            Some([-11.5, -10.2, 7.1]),
-        ),
-        (77 * 86_400, None, Some(41.0), 8.2, 0.28, None, None),
-        (
-            86 * 86_400,
-            Some((64.1, -21.9)),
-            Some(29.7),
-            62.0,
-            1.72,
-            Some(20.1),
-            Some([7.8, 12.1, -14.0]),
-        ),
-        (
-            95 * 86_400,
-            Some((3.1, 101.7)),
-            Some(53.4),
-            6.5,
-            0.23,
-            Some(31.2),
-            None,
-        ),
-        (
-            104 * 86_400,
-            Some((-54.8, -68.3)),
-            Some(21.5),
-            240.0,
-            5.9,
-            Some(15.8),
-            Some([10.4, 8.8, 8.0]),
-        ),
-        (
-            113 * 86_400,
-            Some((37.8, -122.4)),
-            Some(36.6),
-            27.5,
-            0.83,
-            Some(18.0),
-            Some([-12.3, 9.7, -8.9]),
-        ),
-        (
-            124 * 86_400,
-            Some((48.2, 16.4)),
-            None,
-            4.8,
-            0.17,
-            None,
-            None,
-        ),
-        (
-            135 * 86_400,
-            Some((-17.8, -149.6)),
-            Some(46.8),
-            16.0,
-            0.51,
-            Some(26.2),
-            None,
-        ),
-    ];
-    let events: Vec<FireballEvent> = raw
-        .iter()
-        .map(
-            |&(dt, location, altitude_km, radiated_gj, impact_kt, velocity_kms, vel_ecef)| {
-                FireballEvent {
-                    utc: base.saturating_sub(dt),
-                    location,
-                    altitude_km,
-                    radiated_gj: Some(radiated_gj),
-                    impact_kt: Some(impact_kt),
-                    velocity_kms,
-                    vel_ecef,
-                }
-            },
-        )
-        .collect();
-    snap.observed = events[0].utc;
-    snap.fetched = events[0].utc;
+/// Deterministic offline demonstration archive loaded from real NASA/JPL CNEOS rows
+/// (Chelyabinsk 2013, Bering Sea 2018, 2008 TC3, plus 34 real Dec 2026 detections & an unlocated row).
+pub(crate) fn demo(snap: &mut Snapshot, _seed: u64) {
+    static EVENTS: std::sync::OnceLock<Arc<Vec<FireballEvent>>> = std::sync::OnceLock::new();
+    let events = EVENTS
+        .get_or_init(|| Arc::new(parse(DEMO).expect("embedded NASA/JPL CNEOS fireball fixture")))
+        .clone();
+    let latest = events.first().map_or(0, |e| e.utc);
+    snap.observed = latest;
+    snap.fetched = latest;
     snap.lines
-        .push(format!("{} SIMULATED CNEOS BOLIDE REPORTS", events.len()));
-    snap.fireballs = Some(Arc::new(events));
+        .push(format!("{} ARCHIVED NASA/JPL CNEOS REPORTS", events.len()));
+    snap.fireballs = Some(events);
 }
 
 #[cfg(test)]

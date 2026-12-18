@@ -2,13 +2,16 @@
 
 mod air;
 mod aurora;
+mod close_approaches;
 mod coastal;
 mod drap;
 mod earth_epic;
+mod earth_rotation;
 mod exoplanets;
 mod fireballs;
 mod flights;
 mod grid;
+mod magnetometer;
 mod releases;
 mod service_status;
 mod treasury;
@@ -23,11 +26,19 @@ mod stocks;
 mod threats;
 mod weather;
 
+pub(crate) use close_approaches::{
+    AU_KM as FLYBY_AU_KM, demo as demo_flyby, reference as flyby_reference,
+};
+pub use close_approaches::{Approach as FlybyApproach, Catalog as FlybyCatalog};
 pub(crate) use drap::demo as demo_drap;
 pub(crate) use earth_epic::demo as demo_earth_epic;
+pub(crate) use earth_rotation::demo_snapshot as demo_earth_rotation;
+pub use earth_rotation::{Day as EarthRotationDay, Status as EarthRotationStatus};
 pub(crate) use exoplanets::demo as demo_exoplanets;
 pub(crate) use fireballs::demo as demo_fireballs;
 pub(crate) use flights::lookup_flight;
+pub(crate) use magnetometer::demo_snapshot as demo_magnetometer;
+pub use magnetometer::{Array as MagnetometerArray, Station as MagnetometerStation};
 
 use crate::config::{Config, Widget};
 use crate::credentials::Credentials;
@@ -880,6 +891,9 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::RadioAbsorption => &["drap"],
         Kind::FireballArchive => &["fireballs"],
         Kind::ExoplanetAtlas => &["exoplanets"],
+        Kind::FlybyDesk => &["flyby"],
+        Kind::Magnetometer => &["magnetometer"],
+        Kind::EarthRotation => &["earth_rotation"],
         Kind::Coastal => &["coastal"],
         Kind::GridPulse => &["grid"],
         Kind::RiverGauge => &["river"],
@@ -1010,8 +1024,11 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
         "aurora" => aurora::fetch(agent),
         "drap" => drap::fetch(agent),
         "earth-epic" => earth_epic::fetch(agent),
+        "earth_rotation" => earth_rotation::fetch(agent),
         "exoplanets" => exoplanets::fetch(agent),
         "fireballs" => fireballs::fetch(agent),
+        "flyby" => close_approaches::fetch(agent),
+        "magnetometer" => magnetometer::fetch(agent),
         "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
         "grid" => grid::fetch(agent),
         "river" => river::fetch(agent, river::station(&job.config)),
@@ -1058,7 +1075,9 @@ fn interval(
         "wave" => 1200,
         "treasury" => 21600,
         "releases" | "fireballs" => 3600,
-        "exoplanets" => 86400,
+        "flyby" => 21600,
+        "magnetometer" => 900,
+        "exoplanets" | "earth_rotation" => 86400,
         "threats" => config.refresh.threats.max(900),
         "seismology" => config.refresh.seismology.max(300),
         "probe" => probe.map_or(60, crate::probe::ProbeSpec::effective_refresh),

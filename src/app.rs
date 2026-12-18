@@ -1276,6 +1276,19 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.exoplanet.view != crate::tracking::ExoplanetView::Compare),
+            Kind::FlybyDesk => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.flyby.view == crate::tracking::FlybyView::Corridor3D),
+            Kind::Magnetometer => self.view.tracking.get(&w.id).is_some_and(|t| {
+                t.magnetometer.view == crate::tracking::MagnetometerView::Hodogram3D
+            }),
+            Kind::EarthRotation => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_some_and(|t| t.earth_rot.view == crate::tracking::EarthRotView::Helix3D),
             Kind::Solar => {
                 self.view
                     .aurora_ctrls

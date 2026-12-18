@@ -1,0 +1,29 @@
+# Preview: cybercenter --demo --config examples/flyby-desk.toml
+# Live NASA/JPL CAD API: cybercenter --live --config examples/flyby-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "flyby-desk"
+name = "Asteroid Flyby Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "flyby-cad"
+kind = "flyby_desk"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

@@ -827,6 +827,15 @@ pub struct Snapshot {
     /// NASA Exoplanet Archive confirmed nearby planetary systems (`<= 15 pc`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exoplanets: Option<Arc<ExoplanetCatalog>>,
+    /// NASA/JPL SBDB close-approach catalog (next 21d, `<= 0.05 AU`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flyby: Option<Arc<crate::providers::FlybyCatalog>>,
+    /// USGS Geomagnetism 1-minute ground observatory array (`CMO`, `BOU`, `TUC`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magnetometer: Option<Arc<crate::providers::MagnetometerArray>>,
+    /// USNO/IERS Bulletin A Earth orientation & polar motion records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earth_rotation: Option<Arc<[crate::providers::EarthRotationDay]>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -866,7 +875,10 @@ impl Snapshot {
     }
 
     fn has_report_observations(&self) -> bool {
-        self.has_geo_reports() || self.has_infra_reports() || self.has_space_reports()
+        self.has_geo_reports()
+            || self.has_infra_reports()
+            || self.has_space_reports()
+            || self.has_geospace_reports()
     }
 
     fn has_space_reports(&self) -> bool {
@@ -875,6 +887,10 @@ impl Snapshot {
             || self.drap.is_some()
             || self.fireballs.is_some()
             || self.exoplanets.is_some()
+    }
+
+    fn has_geospace_reports(&self) -> bool {
+        self.flyby.is_some() || self.magnetometer.is_some() || self.earth_rotation.is_some()
     }
 
     fn has_geo_reports(&self) -> bool {

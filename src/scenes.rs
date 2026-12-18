@@ -55,6 +55,9 @@ pub enum Kind {
     RadioAbsorption,
     FireballArchive,
     ExoplanetAtlas,
+    FlybyDesk,
+    Magnetometer,
+    EarthRotation,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -102,6 +105,9 @@ pub const PANELS: &[Kind] = &[
     Kind::EarthContactSheet,
     Kind::FireballArchive,
     Kind::ExoplanetAtlas,
+    Kind::FlybyDesk,
+    Kind::Magnetometer,
+    Kind::EarthRotation,
 ];
 
 impl Kind {
@@ -151,6 +157,9 @@ impl Kind {
             "radio_absorption",
             "fireball_archive",
             "exoplanet_atlas",
+            "flyby_desk",
+            "magnetometer",
+            "earth_rotation",
         ];
         KEYS[self as usize]
     }
@@ -200,6 +209,9 @@ impl Kind {
             "HF ABSORPTION",
             "CNEOS BOLIDES",
             "EXOPLANET ATLAS",
+            "ASTEROID FLYBY",
+            "MAGNETOMETERS",
+            "EARTH ROTATION",
         ];
         TITLES[self as usize]
     }
@@ -250,6 +262,9 @@ impl Kind {
             "NOAA SWPC D-RAP global HF radio absorption 3D globe, 2D terminator map & band rail",
             "NASA/JPL CNEOS bolide archive: 3D airburst globe, UTC timeline & atmospheric profile",
             "NASA Exoplanet Archive nearby systems (<=15 pc): 2.5D HZ orbits, 3D star map & comparator",
+            "NASA/JPL CAD close approaches: 3D Earth-Moon NEO corridor, TDB range & hazard matrix",
+            "USGS 1-minute ground magnetometers (CMO/BOU/TUC): coils, 3D hodogram & GIC dB/dt",
+            "USNO/IERS Bulletin A polar wobble gimbal, 3D Chandler helix, UT1-UTC & day length",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -269,6 +284,9 @@ impl Kind {
             Self::RadioAbsorption => Some("drap"),
             Self::FireballArchive => Some("fireballs"),
             Self::ExoplanetAtlas => Some("exoplanets"),
+            Self::FlybyDesk => Some("flyby"),
+            Self::Magnetometer => Some("magnetometer"),
+            Self::EarthRotation => Some("earth_rotation"),
             Self::Coastal => Some("coastal"),
             Self::GridPulse => Some("grid"),
             Self::RiverGauge => Some("river"),
@@ -417,6 +435,9 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::RadioAbsorption => crate::radio_view::render(buf, rect, state),
         Kind::FireballArchive => crate::fireball_view::render(buf, rect, state),
         Kind::ExoplanetAtlas => crate::exoplanet_view::render(buf, rect, state),
+        Kind::FlybyDesk => crate::flyby_view::render(buf, rect, state),
+        Kind::Magnetometer => crate::magnetometer_view::render(buf, rect, state),
+        Kind::EarthRotation => crate::earth_rotation_view::render(buf, rect, state),
     }
 }
 

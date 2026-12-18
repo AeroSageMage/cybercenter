@@ -317,6 +317,42 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::FlybyDesk,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("NEO"),
+            orbit: false,
+            view: Some("3D/Rng/Sz"),
+            tour: Some("Lock"),
+            verb: Some("Ref/Sort"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::Magnetometer,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Minute"),
+            orbit: false,
+            view: Some("Deck/3D/GIC"),
+            tour: Some("Lock"),
+            verb: Some("Axis"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::EarthRotation,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Day"),
+            orbit: false,
+            view: Some("Gyro/3D/Sp"),
+            tour: Some("Lock"),
+            verb: Some("Window"),
+            zoom: Some("Zoom"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

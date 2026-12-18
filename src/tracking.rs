@@ -375,6 +375,355 @@ impl ExoplanetCtrl {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FlybyView {
+    #[default]
+    Corridor3D,
+    RangeTime,
+    EnergySize,
+}
+
+impl FlybyView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Corridor3D => Self::RangeTime,
+            Self::RangeTime => Self::EnergySize,
+            Self::EnergySize => Self::Corridor3D,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Corridor3D => Self::EnergySize,
+            Self::RangeTime => Self::Corridor3D,
+            Self::EnergySize => Self::RangeTime,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FlybyCtrl {
+    pub view: FlybyView,
+    pub apophis: bool,
+    pub by_distance: bool,
+    pub pinned_hash: Option<u64>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl FlybyCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn des_hash(des: &str) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for b in des.as_bytes() {
+            h = (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    pub fn resolved_index(self, list: &[&crate::providers::FlybyApproach], tick: u64) -> usize {
+        if list.is_empty() {
+            return 0;
+        }
+        if let Some(h) = self.pinned_hash
+            && let Some(pos) = list
+                .iter()
+                .position(|a| Self::des_hash(&a.designation) == h)
+        {
+            return pos;
+        }
+        if self.tour_disabled {
+            return 0;
+        }
+        ((tick / DWELL) as usize) % list.len()
+    }
+
+    pub(crate) fn action(
+        &mut self,
+        list: &[&crate::providers::FlybyApproach],
+        tick: u64,
+        op: WidgetOp,
+    ) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if !list.is_empty() => {
+                let cur = self.resolved_index(list, tick);
+                let step = if d >= 0 { 1 } else { list.len() - 1 };
+                let next = (cur + step) % list.len();
+                self.pinned_hash = Some(Self::des_hash(&list[next].designation));
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(list, tick),
+            WidgetOp::Verb => {
+                if self.apophis {
+                    self.apophis = false;
+                    self.by_distance = !self.by_distance;
+                } else {
+                    self.apophis = true;
+                }
+            }
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, list: &[&crate::providers::FlybyApproach], tick: u64) {
+        if self.tour_disabled || self.pinned_hash.is_some() {
+            self.tour_disabled = false;
+            self.pinned_hash = None;
+        } else if !list.is_empty() {
+            let cur = self.resolved_index(list, tick);
+            self.pinned_hash = Some(Self::des_hash(&list[cur].designation));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MagnetometerView {
+    #[default]
+    ArrayDeck,
+    Hodogram3D,
+    GicRate,
+}
+
+impl MagnetometerView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::ArrayDeck => Self::Hodogram3D,
+            Self::Hodogram3D => Self::GicRate,
+            Self::GicRate => Self::ArrayDeck,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::ArrayDeck => Self::GicRate,
+            Self::Hodogram3D => Self::ArrayDeck,
+            Self::GicRate => Self::Hodogram3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MagnetometerCtrl {
+    pub view: MagnetometerView,
+    /// `0` = X North, `1` = Y East, `2` = Z Down, `3` = `|ΔB|` vector magnitude.
+    pub axis: u8,
+    pub rate_mode: bool,
+    pub station_focus: usize,
+    pub pinned_utc: Option<u64>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl MagnetometerCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_utc(self, times: &[u64], tick: u64) -> u64 {
+        if times.is_empty() {
+            return 0;
+        }
+        if let Some(u) = self.pinned_utc
+            && times.binary_search(&u).is_ok()
+        {
+            return u;
+        }
+        if self.tour_disabled {
+            return *times.last().unwrap_or(&0);
+        }
+        let idx = ((tick / 4) as usize) % times.len();
+        times[idx]
+    }
+
+    pub(crate) fn action(&mut self, times: &[u64], tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if !times.is_empty() => {
+                let cur = self.resolved_utc(times, tick);
+                let pos = times.binary_search(&cur).unwrap_or(times.len() - 1);
+                let step = if d >= 0 { 1 } else { times.len() - 1 };
+                self.pinned_utc = Some(times[(pos + step) % times.len()]);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(times, tick),
+            WidgetOp::Verb => {
+                self.axis = (self.axis + 1) % 4;
+                if self.axis == 0 {
+                    self.rate_mode = !self.rate_mode;
+                }
+            }
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, times: &[u64], tick: u64) {
+        if self.tour_disabled || self.pinned_utc.is_some() {
+            self.tour_disabled = false;
+            self.pinned_utc = None;
+        } else if !times.is_empty() {
+            self.pinned_utc = Some(self.resolved_utc(times, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EarthRotView {
+    #[default]
+    GyroConsole,
+    Helix3D,
+    SpinTelemetry,
+}
+
+impl EarthRotView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::GyroConsole => Self::Helix3D,
+            Self::Helix3D => Self::SpinTelemetry,
+            Self::SpinTelemetry => Self::GyroConsole,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::GyroConsole => Self::SpinTelemetry,
+            Self::Helix3D => Self::GyroConsole,
+            Self::SpinTelemetry => Self::Helix3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EarthRotWindow {
+    #[default]
+    RecentForecast,
+    IersOnly,
+    FullFile,
+}
+
+impl EarthRotWindow {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::RecentForecast => Self::IersOnly,
+            Self::IersOnly => Self::FullFile,
+            Self::FullFile => Self::RecentForecast,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::RecentForecast => "RECENT+PRED",
+            Self::IersOnly => "IERS ONLY",
+            Self::FullFile => "FULL FILE",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EarthRotCtrl {
+    pub view: EarthRotView,
+    pub window: EarthRotWindow,
+    pub pinned_mjd: Option<u32>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl EarthRotCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_index(self, days: &[crate::providers::EarthRotationDay], tick: u64) -> usize {
+        if days.is_empty() {
+            return 0;
+        }
+        if let Some(mjd) = self.pinned_mjd
+            && let Some(pos) = days.iter().position(|d| d.mjd == mjd)
+        {
+            return pos;
+        }
+        if self.tour_disabled {
+            return days.len() - 1;
+        }
+        ((tick / 10) as usize) % days.len()
+    }
+
+    pub(crate) fn action(
+        &mut self,
+        days: &[crate::providers::EarthRotationDay],
+        tick: u64,
+        op: WidgetOp,
+    ) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if !days.is_empty() => {
+                let cur = self.resolved_index(days, tick);
+                let step = if d >= 0 { 1 } else { days.len() - 1 };
+                self.pinned_mjd = Some(days[(cur + step) % days.len()].mjd);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(days, tick),
+            WidgetOp::Verb => self.window = self.window.next(),
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, days: &[crate::providers::EarthRotationDay], tick: u64) {
+        if self.tour_disabled || self.pinned_mjd.is_some() {
+            self.tour_disabled = false;
+            self.pinned_mjd = None;
+        } else if !days.is_empty() {
+            let cur = self.resolved_index(days, tick);
+            self.pinned_mjd = Some(days[cur].mjd);
+            self.tour_disabled = true;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tracking {
     pinned: Option<Target>,
@@ -387,6 +736,9 @@ pub struct Tracking {
     pub radio: RadioCtrl,
     pub fireball: FireballCtrl,
     pub exoplanet: ExoplanetCtrl,
+    pub flyby: FlybyCtrl,
+    pub magnetometer: MagnetometerCtrl,
+    pub earth_rot: EarthRotCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {
@@ -449,6 +801,27 @@ impl Tracking {
                 self.fireball.action(&sorted, tick, op);
             }
             Kind::ExoplanetAtlas => self.exoplanet.action(s.exoplanets.as_deref(), op),
+            _ => return self.geospace_action(kind, s, tick, op),
+        }
+        true
+    }
+    fn geospace_action(&mut self, kind: Kind, s: &Snapshot, tick: u64, op: WidgetOp) -> bool {
+        match kind {
+            Kind::FlybyDesk => {
+                let list = crate::flyby_view::ordered_approaches(s.flyby.as_deref(), self.flyby);
+                self.flyby.action(&list, tick, op);
+            }
+            Kind::Magnetometer => {
+                let times = crate::magnetometer_view::common_times(s.magnetometer.as_deref());
+                self.magnetometer.action(&times, tick, op);
+            }
+            Kind::EarthRotation => {
+                let slice = crate::earth_rotation_view::window_slice(
+                    s.earth_rotation.as_deref().unwrap_or(&[]),
+                    self.earth_rot.window,
+                );
+                self.earth_rot.action(slice, tick, op);
+            }
             _ => return false,
         }
         true

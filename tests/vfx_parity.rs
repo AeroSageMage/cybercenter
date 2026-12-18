@@ -13,7 +13,10 @@ use cybercenter::{
     scope::ScopeMode,
     seismology::SeismicView,
     starfield::StarfieldMode,
-    tracking::{EarthView, ExoplanetView, FireballView, RadioView},
+    tracking::{
+        EarthRotView, EarthView, ExoplanetView, FireballView, FlybyView, MagnetometerView,
+        RadioView,
+    },
     ui::{Screen, ViewState, draw},
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -767,6 +770,39 @@ fn assert_rd_view_switches() {
     let eid = exo.widget().id.clone();
     exo.tracking.entry(eid).or_default().exoplanet.view = ExoplanetView::LocalMap3D;
     assert_ne!(eorb, encode_frame_pack(&render_gpu_direct(&exo, 160, 50)));
+
+    let mut fly = build_state(
+        Some(Kind::FlybyDesk),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let fc = encode_frame_pack(&render_gpu_direct(&fly, 160, 50));
+    let flid = fly.widget().id.clone();
+    fly.tracking.entry(flid).or_default().flyby.view = FlybyView::RangeTime;
+    assert_ne!(fc, encode_frame_pack(&render_gpu_direct(&fly, 160, 50)));
+
+    let mut mag = build_state(
+        Some(Kind::Magnetometer),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let ma = encode_frame_pack(&render_gpu_direct(&mag, 160, 50));
+    let mid = mag.widget().id.clone();
+    mag.tracking.entry(mid).or_default().magnetometer.view = MagnetometerView::Hodogram3D;
+    assert_ne!(ma, encode_frame_pack(&render_gpu_direct(&mag, 160, 50)));
+
+    let mut rot = build_state(
+        Some(Kind::EarthRotation),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let rg = encode_frame_pack(&render_gpu_direct(&rot, 160, 50));
+    let roid = rot.widget().id.clone();
+    rot.tracking.entry(roid).or_default().earth_rot.view = EarthRotView::Helix3D;
+    assert_ne!(rg, encode_frame_pack(&render_gpu_direct(&rot, 160, 50)));
 }
 
 #[test]
@@ -776,6 +812,9 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::RadioAbsorption,
         Kind::FireballArchive,
         Kind::ExoplanetAtlas,
+        Kind::FlybyDesk,
+        Kind::Magnetometer,
+        Kind::EarthRotation,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -785,6 +824,9 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/radio-desk.toml",
         "examples/fireball-desk.toml",
         "examples/exoplanet-desk.toml",
+        "examples/flyby-desk.toml",
+        "examples/magnetometer-desk.toml",
+        "examples/earth-rotation-desk.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));
