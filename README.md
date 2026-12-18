@@ -23,7 +23,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.7.0 live animated showcase — 24-Channel Control Wall with Slim Top Bar and Usage HUD, HOLOCORE 2.5D/3D Tier 2 Live Channels, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
+  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.8.0 live animated showcase — 24-Channel Control Wall with Slim Top Bar and Usage HUD, NOAA OVATION Auroral Oval, Volumetric HDR Starfields, HOLOCORE 2.5D/3D Tier 2 Live Channels, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
 </a>
 
 <p>
@@ -47,12 +47,23 @@ a deterministic tour with no network requests. If glyphs render poorly,
 try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
 
 - **Windows x64, no install:** extract the
-  [v1.7.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-x86_64-pc-windows-msvc.zip)
+  [v1.8.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-x86_64-pc-windows-msvc.zip)
   and run `.\cybercenter.exe --demo` from the extracted folder in PowerShell.
-- **macOS:** the [v1.7.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.7.0)
+- **macOS:** the [v1.8.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.8.0)
   includes an Apple Silicon binary. For Intel Mac, [build from source](#build-from-source-rust-199-linux-macos--windows).
 
-## What's New in v1.7.0
+## What's New in v1.8.0
+
+- **Flagship HOLOCORE v3 NOAA SWPC OVATION Auroral Oval Observatory (`AURORAL OVAL` & `05 SOLAR ACTIVITY`):**
+  - Pulls live global 360×181 **NOAA SWPC OVATION** short-term auroral intensity forecasts (`services.swpc.noaa.gov/json/ovation_aurora_latest.json`) with separate observation and valid UTC timestamps, magnetic-pole alignment, and zero API keys.
+  - Integrated directly into **`05 SOLAR ACTIVITY`** (press **`V`** to switch between `Observatory`, `TwinPoles`, `NorthDetail`, and `SouthDetail` plus a 5th `AURORA` metrics row) and available as dedicated channel **`40 AURORAL OVAL`** (selectable via `R` Widget Picker or launched with [`examples/aurora-desk.toml`](examples/aurora-desk.toml)).
+  - Renders inside a unified static-cached Kitty GPU slot (`0 B/frame` steady-state, ~`208 µs/frame` in Kitty SHM) using embedded Natural Earth polar land masks, VALID-time solar twilight shading, a 5-stop monotonic palette transfer LUT, 2.5D translucent auroral curtains, observer sky-view elevation arcs (`A`/`D` views, `F` Geo-Fixed / Sun-Fixed frame), and full half-block + `--ascii` fallbacks.
+- **Volumetric HDR Cosmic Starfield Overhaul (`Meteors`, `Pulsars`, and `Warp`):**
+  - **`Meteors` (`MeteorShower`):** Cached volumetric ISS-orbit sky backdrop (diagonal Milky Way dust band with dark central rift and micro-star clusters + subpixel-antialiased curved Earth horizon with floating 557 nm oxygen airglow, nightside occlusion, and golden metropolitan city-light clusters) crossed by an off-screen upper-left radiant fan of 26 Perseid meteors and 5 staggered incandescent bolides with temperature-graded ionization wakes, crackling spark trails, tapered lens flares, and scattering fragmentation airbursts (`2.82 ms` / `354 FPS` in Kitty SHM).
+  - **`Pulsars` (`PulsarArray`):** Single-pass `2px` Q8 fixed-point bilinear volumetric HDR shader rendering continuous swirling, Doppler-beamed relativistic accretion plasma tori, Einstein photon-ring halos, feathered Crab-Nebula synchrotron clouds, and smooth Gaussian collimated jet plumes — layered with rotating 3D magnetic dipole cages, streaming plasma beads, twin helical jet filaments, Mach shock knots, tapered + horizontal anamorphic lens flares, a curved Roche-lobe tidal stream from an orbiting companion star, and a distant sister pulsar (`5.18 ms` / `193 FPS` in Kitty SHM).
+  - **`Warp` (`WarpTunnel`):** Infinite-resolution curving logarithmic-depth (`ln(r)`) `4px` Q8 bilinear volumetric hyperspace plasma vortex with helical plasma currents, geometrically spaced relativistic compression shockwaves, smooth outer Doppler redshift, a clean glowing singularity pinhole, curved holographic arc slivers, and 4-segment tapered radial lightspeed needles (`5.30 ms` / `189 FPS` in Kitty SHM).
+
+### Earlier Highlights (v1.7.0)
 
 - **Flagship HOLOCORE 2.5D/3D GPU Redesign for All 8 Tier 2 Live Channels (Now Live on the 24-Channel Control Wall):**
   - Expanded the default Control Wall to show **all 24 channels (`01–24`)** on a condensed single-row `CHANNELS` rail with zero wasted vertical padding, bringing **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar** directly onto the main desk.
@@ -208,7 +219,7 @@ Engage **System Telemetry** (`E`/`Enter`) and press `A`/`D` or `←`/`→` to st
 
 - **Audio Analyzer (7 Modes):** `Waveform`, `512-pt FFT Spectrum` (8 kHz Nyquist + peak hold + beat detector), `L×R XY Phase Goniometer`, `64-Band HDR Waterfall Spectrogram`, `360° Radial Polar`, `Dual VU + RTA`, and `18-Slice 3D Wave Terrain`.
 - **3D/4D Wireframe Engine (12 Models — engage with `E`/`Enter`, `WASD`/arrows or mouse-drag to orbit, `V` to cycle model, `T` to reset):** `Trefoil Knot`, `Torus`, `Möbius Strip`, `Klein Bottle`, `RK4 Lorenz Attractor`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, and `Hopf Fibration`.
-- **HD GPU Visualizers:** **8 Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), **6 Starfield Engines** (`Deep Space`, `Spiral Galaxy`, `Meteor Shower`, `Nebula Cluster`, `Pulsar Array`, `Warp Tunnel`), **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`), plus an animated boiling HDR **Solar Disc** and **Lunar Phase Observatory**.
+- **HD GPU Visualizers:** **8 Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), **6 Starfield Engines** (`Deep Space`, `Spiral Galaxy`, ISS-orbit volumetric **`Meteor Shower`** with Milky Way + glowing Earth limb + bolide airbursts, `Nebula Cluster`, volumetric Doppler-beamed **`Pulsar Array`** with helical synchrotron jets & 3D dipole cages, and curving logarithmic-depth volumetric **`Warp Tunnel`**), **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`), plus an animated boiling HDR **Solar Disc** (with `V`-switchable **NOAA OVATION Auroral Oval** dual-pole views and L1 upstream solar-wind scope) and **Lunar Phase Observatory**.
 
 ---
 
@@ -283,13 +294,13 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-1.7.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.7.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-1.8.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.8.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter_1.7.0_amd64.deb && sudo apt install ./cybercenter_1.7.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter_1.8.0_amd64.deb && sudo apt install ./cybercenter_1.8.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.7.0/cybercenter-1.7.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.7.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-1.8.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.8.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
