@@ -534,7 +534,13 @@ impl ViewState {
             Kind::GlobalThreats => self.track_global_threats(raw, op),
             Kind::Wireframe => self.track_camera(op),
             Kind::Flights => self.track_flights(raw, op),
-            Kind::Satellites | Kind::Weather | Kind::Stocks => {
+            Kind::Satellites
+            | Kind::Weather
+            | Kind::Stocks
+            | Kind::EarthContactSheet
+            | Kind::RadioAbsorption
+            | Kind::FireballArchive
+            | Kind::ExoplanetAtlas => {
                 self.track_feed(raw, op);
             }
             _ => {}
@@ -555,6 +561,15 @@ impl ViewState {
         use crate::keymap::WidgetOp::*;
         let id = self.widget().id.clone();
         let (_, lat, lon) = observer_city(self, self.widget());
+        let is_hf = kind == Kind::Solar
+            && self
+                .aurora_ctrls
+                .get(&id)
+                .is_some_and(|c| c.solar_page == crate::aurora_view::SolarPage::HfRadio);
+        if is_hf && !matches!(op, View) {
+            self.tracking.entry(id).or_default().radio.action(op);
+            return;
+        }
         let ctrl = self.aurora_ctrls.entry(id).or_default();
         match op {
             Tab(delta) => ctrl.step_meridian(if delta < 0 { -5 } else { 5 }),
@@ -723,6 +738,30 @@ impl ViewState {
                     .entry(widget.id.clone())
                     .or_default()
                     .pin_country(&cc, idx);
+                true
+            }
+            MapPick::Earth(click) => {
+                let earth = &mut self.tracking.entry(widget.id.clone()).or_default().earth;
+                apply_earth_click(earth, click);
+                true
+            }
+            MapPick::Radio(click) => {
+                let radio = &mut self.tracking.entry(widget.id.clone()).or_default().radio;
+                apply_radio_click(radio, click);
+                true
+            }
+            MapPick::Fireball(click) => {
+                let fb = &mut self.tracking.entry(widget.id.clone()).or_default().fireball;
+                apply_fireball_click(fb, click);
+                true
+            }
+            MapPick::Exoplanet(click) => {
+                let exo = &mut self
+                    .tracking
+                    .entry(widget.id.clone())
+                    .or_default()
+                    .exoplanet;
+                apply_exoplanet_click(exo, click);
                 true
             }
         }
@@ -897,6 +936,72 @@ enum MapPick {
     Tracked(usize),
     Seismic(usize),
     Country(String, usize),
+    Earth(crate::earth_contact_view::EarthClick),
+    Radio(crate::radio_view::RadioClick),
+    Fireball(crate::fireball_view::FireballClick),
+    Exoplanet(crate::exoplanet_view::ExoplanetClick),
+}
+
+fn apply_earth_click(
+    earth: &mut crate::tracking::EarthCtrl,
+    click: crate::earth_contact_view::EarthClick,
+) {
+    match click {
+        crate::earth_contact_view::EarthClick::View(v) => earth.view = v,
+        crate::earth_contact_view::EarthClick::ToggleLapse => {
+            earth.timelapse = !earth.timelapse;
+        }
+        crate::earth_contact_view::EarthClick::Frame(idx) => {
+            earth.frame = Some(idx);
+            earth.timelapse = false;
+            earth.view = crate::tracking::EarthView::FullDisk;
+        }
+    }
+}
+
+fn apply_radio_click(radio: &mut crate::tracking::RadioCtrl, click: crate::radio_view::RadioClick) {
+    match click {
+        crate::radio_view::RadioClick::View(v) => radio.view = v,
+        crate::radio_view::RadioClick::Band(idx) => radio.band_filter = idx.min(7),
+        crate::radio_view::RadioClick::ToggleSpin => radio.auto_spin = !radio.auto_spin,
+    }
+}
+
+fn apply_fireball_click(
+    fb: &mut crate::tracking::FireballCtrl,
+    click: crate::fireball_view::FireballClick,
+) {
+    match click {
+        crate::fireball_view::FireballClick::View(v) => fb.view = v,
+        crate::fireball_view::FireballClick::EventUtc(utc) => {
+            fb.pinned_utc = Some(utc);
+            fb.tour_disabled = true;
+        }
+        crate::fireball_view::FireballClick::ToggleTour => {
+            if fb.tour_disabled || fb.pinned_utc.is_some() {
+                fb.tour_disabled = false;
+                fb.pinned_utc = None;
+            } else {
+                fb.tour_disabled = true;
+            }
+        }
+        crate::fireball_view::FireballClick::CycleSort => fb.sort = fb.sort.next(),
+    }
+}
+
+fn apply_exoplanet_click(
+    exo: &mut crate::tracking::ExoplanetCtrl,
+    click: crate::exoplanet_view::ExoplanetClick,
+) {
+    match click {
+        crate::exoplanet_view::ExoplanetClick::View(v) => exo.view = v,
+        crate::exoplanet_view::ExoplanetClick::System(idx) => {
+            exo.system_idx = idx;
+            exo.planet_idx = 0;
+        }
+        crate::exoplanet_view::ExoplanetClick::Planet(idx) => exo.planet_idx = idx,
+        crate::exoplanet_view::ExoplanetClick::ToggleAnim => exo.animate = !exo.animate,
+    }
 }
 
 fn find_map_pick(
@@ -950,6 +1055,33 @@ fn find_map_pick(
                 sc.tick,
             )
             .map_or(MapPick::None, |(cc, idx)| MapPick::Country(cc, idx))
+        }
+        Kind::EarthContactSheet => {
+            let sheet = data.get("earth-epic").and_then(|s| s.earth_epic.as_deref());
+            let ctrl = sc.tracking.map(|t| t.earth).unwrap_or_default();
+            crate::earth_contact_view::pick_click(col, row_y, inner, sheet, ctrl)
+                .map_or(MapPick::None, MapPick::Earth)
+        }
+        Kind::RadioAbsorption => {
+            crate::radio_view::pick_click(col, row_y, inner).map_or(MapPick::None, MapPick::Radio)
+        }
+        Kind::Solar if sc.aurora_ctrl.solar_page == crate::aurora_view::SolarPage::HfRadio => {
+            crate::radio_view::pick_click(col, row_y, inner).map_or(MapPick::None, MapPick::Radio)
+        }
+        Kind::FireballArchive => {
+            let events = data
+                .get("fireballs")
+                .and_then(|s| s.fireballs.as_deref())
+                .map(Vec::as_slice);
+            let ctrl = sc.tracking.map(|t| t.fireball).unwrap_or_default();
+            crate::fireball_view::pick_click(col, row_y, inner, events, ctrl, sc.tick)
+                .map_or(MapPick::None, MapPick::Fireball)
+        }
+        Kind::ExoplanetAtlas => {
+            let cat = data.get("exoplanets").and_then(|s| s.exoplanets.as_deref());
+            let ctrl = sc.tracking.map(|t| t.exoplanet).unwrap_or_default();
+            crate::exoplanet_view::pick_click(col, row_y, inner, cat, ctrl)
+                .map_or(MapPick::None, MapPick::Exoplanet)
         }
         _ => MapPick::None,
     }
@@ -1200,6 +1332,10 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
         }
         "solar" => crate::demo::solar(&mut snap, seed, tick),
         "aurora" => crate::aurora_view::demo(&mut snap, seed),
+        "drap" => crate::providers::demo_drap(&mut snap, seed),
+        "earth-epic" => crate::providers::demo_earth_epic(&mut snap),
+        "exoplanets" => crate::providers::demo_exoplanets(&mut snap),
+        "fireballs" => crate::providers::demo_fireballs(&mut snap, seed),
         "coastal" => crate::coastal_view::demo(&mut snap),
         "grid" => crate::grid_view::demo(&mut snap),
         "river" => crate::river_view::demo(&mut snap),
@@ -1303,6 +1439,10 @@ fn instance_snapshots<'a>(
         let q_tick = match widget.kind {
             Kind::Moon
             | Kind::AuroralOval
+            | Kind::EarthContactSheet
+            | Kind::RadioAbsorption
+            | Kind::FireballArchive
+            | Kind::ExoplanetAtlas
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -1421,6 +1561,10 @@ fn live_only_source(key: &str) -> bool {
     matches!(
         key,
         "aurora"
+            | "drap"
+            | "earth-epic"
+            | "exoplanets"
+            | "fireballs"
             | "coastal"
             | "grid"
             | "river"
@@ -1466,7 +1610,7 @@ fn widget_source_keys(kind: Kind, mode: Mode) -> [Option<&'static str>; 3] {
     if kind == Kind::Globe {
         [Some("satellites"), Some("flights"), Some("threats")]
     } else if kind == Kind::Solar {
-        [Some("solar"), Some("aurora"), None]
+        [Some("solar"), Some("aurora"), Some("drap")]
     } else if kind == Kind::AuroralOval {
         [Some("aurora"), Some("solar"), None]
     } else if operational_system_widget(kind, mode, "system") {
@@ -1489,8 +1633,8 @@ fn raw_widget_snapshot<'a>(
 }
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
-        "moon" | "aurora" | "coastal" | "grid" | "river" | "air" | "service-status" | "wave"
-        | "treasury" | "releases" => 0,
+        "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "coastal"
+        | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -1739,6 +1883,22 @@ fn with_source_guide(kind: Kind, mut lines: Vec<String>) -> Vec<String> {
         Kind::AuroralOval => (
             "https://services.swpc.noaa.gov/json/ovation_aurora_latest.json",
             "NOAA SWPC OVATION short-term aurora model (0-100); not a local cloud or visibility guarantee.",
+        ),
+        Kind::EarthContactSheet => (
+            "https://epic.gsfc.nasa.gov/about/api",
+            "NASA DSCOVR EPIC natural-color sunlit Earth archive from L1 (~1.5M km); capture timestamps are archive exposures, not live video.",
+        ),
+        Kind::RadioAbsorption => (
+            "https://services.swpc.noaa.gov/text/drap_global_frequencies.txt",
+            "NOAA SWPC D-RAP model of highest HF frequency experiencing 1 dB absorption (MHz); model output, not a local propagation guarantee.",
+        ),
+        Kind::FireballArchive => (
+            "https://ssd-api.jpl.nasa.gov/doc/fireball.html",
+            "NASA/JPL CNEOS historical bolide archive (date, radiated energy, impact yield, burst altitude, and optional ECEF velocity vectors).",
+        ),
+        Kind::ExoplanetAtlas => (
+            "https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html",
+            "NASA Exoplanet Archive confirmed nearby systems (<=15 pc, pscomppars); schematic orbital deck with conservative Kopparapu HZ bounds, not live ephemerides.",
         ),
         _ => return lines,
     };

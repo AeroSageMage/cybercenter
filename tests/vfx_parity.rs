@@ -13,6 +13,7 @@ use cybercenter::{
     scope::ScopeMode,
     seismology::SeismicView,
     starfield::StarfieldMode,
+    tracking::{EarthView, ExoplanetView, FireballView, RadioView},
     ui::{Screen, ViewState, draw},
 };
 use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
@@ -671,4 +672,122 @@ fn auroral_oval_unified_holocore_slot_and_solar_view_switch() {
     );
     assert_solar_v_switch(&dual_pack);
     assert_aurora_ascii_tiny();
+}
+
+fn assert_rd_theme_and_ascii(kind: Kind) {
+    let mint = build_state(
+        Some(kind),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let mint_imgs = render_gpu_direct(&mint, 160, 50);
+    assert_eq!(
+        mint_imgs.len(),
+        1,
+        "{kind:?} must render a unified GPU slot"
+    );
+    let mint_pack = encode_frame_pack(&mint_imgs);
+    let amber = build_state(Some(kind), ThemeId::AmberCrt, DeskLayout::ControlDesk, 60);
+    let amber_imgs = render_gpu_direct(&amber, 160, 50);
+    assert_eq!(amber_imgs.len(), 1);
+    assert_ne!(
+        mint_pack,
+        encode_frame_pack(&amber_imgs),
+        "{kind:?} must adapt to AmberCrt theme"
+    );
+    let mut asc = mint;
+    asc.ascii = true;
+    let empty = BTreeMap::new();
+    for (w, h) in [(0, 0), (1, 1), (12, 5), (40, 14), (100, 28)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| draw(f, &asc, &empty)).unwrap();
+        assert!(
+            term.backend()
+                .buffer()
+                .content
+                .iter()
+                .all(|c| c.symbol().is_ascii()),
+            "{kind:?} emitted non-ASCII at {w}x{h}"
+        );
+    }
+}
+
+fn assert_rd_view_switches() {
+    let mut earth = build_state(
+        Some(Kind::EarthContactSheet),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let full = encode_frame_pack(&render_gpu_direct(&earth, 160, 50));
+    let id = earth.widget().id.clone();
+    earth.tracking.entry(id).or_default().earth.view = EarthView::ContactSheet;
+    assert_ne!(full, encode_frame_pack(&render_gpu_direct(&earth, 160, 50)));
+
+    let mut radio = build_state(
+        Some(Kind::RadioAbsorption),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let r3d = encode_frame_pack(&render_gpu_direct(&radio, 160, 50));
+    let rid = radio.widget().id.clone();
+    radio.tracking.entry(rid).or_default().radio.view = RadioView::Map2D;
+    assert_ne!(r3d, encode_frame_pack(&render_gpu_direct(&radio, 160, 50)));
+
+    let mut solar = build_state(
+        Some(Kind::Solar),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let sid = solar.widget().id.clone();
+    solar.aurora_ctrls.entry(sid).or_default().solar_page = SolarPage::HfRadio;
+    assert_eq!(encode_frame_pack(&render_gpu_direct(&solar, 160, 50)), r3d);
+
+    let mut fb = build_state(
+        Some(Kind::FireballArchive),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let f3d = encode_frame_pack(&render_gpu_direct(&fb, 160, 50));
+    let fid = fb.widget().id.clone();
+    fb.tracking.entry(fid).or_default().fireball.view = FireballView::AtmoProfile;
+    assert_ne!(f3d, encode_frame_pack(&render_gpu_direct(&fb, 160, 50)));
+
+    let mut exo = build_state(
+        Some(Kind::ExoplanetAtlas),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let eorb = encode_frame_pack(&render_gpu_direct(&exo, 160, 50));
+    let eid = exo.widget().id.clone();
+    exo.tracking.entry(eid).or_default().exoplanet.view = ExoplanetView::LocalMap3D;
+    assert_ne!(eorb, encode_frame_pack(&render_gpu_direct(&exo, 160, 50)));
+}
+
+#[test]
+fn rd_observatories_unified_holocore_slots_themes_and_examples() {
+    for kind in [
+        Kind::EarthContactSheet,
+        Kind::RadioAbsorption,
+        Kind::FireballArchive,
+        Kind::ExoplanetAtlas,
+    ] {
+        assert_rd_theme_and_ascii(kind);
+    }
+    assert_rd_view_switches();
+    for path in [
+        "examples/earth-contact-desk.toml",
+        "examples/radio-desk.toml",
+        "examples/fireball-desk.toml",
+        "examples/exoplanet-desk.toml",
+    ] {
+        let pb = std::path::PathBuf::from(path);
+        let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(!cfg.dashboards.is_empty(), "{path} must define a dashboard");
+    }
 }

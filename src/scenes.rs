@@ -51,6 +51,10 @@ pub enum Kind {
     YieldCurve,
     ReleaseRadar,
     AuroralOval,
+    EarthContactSheet,
+    RadioAbsorption,
+    FireballArchive,
+    ExoplanetAtlas,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -94,6 +98,10 @@ pub const PANELS: &[Kind] = &[
     Kind::WaveWatch,
     Kind::YieldCurve,
     Kind::ReleaseRadar,
+    Kind::RadioAbsorption,
+    Kind::EarthContactSheet,
+    Kind::FireballArchive,
+    Kind::ExoplanetAtlas,
 ];
 
 impl Kind {
@@ -139,6 +147,10 @@ impl Kind {
             "yield_curve",
             "release_radar",
             "auroral_oval",
+            "earth_contact_sheet",
+            "radio_absorption",
+            "fireball_archive",
+            "exoplanet_atlas",
         ];
         KEYS[self as usize]
     }
@@ -184,6 +196,10 @@ impl Kind {
             "YIELD CURVE",
             "RELEASE RADAR",
             "AURORAL OVAL",
+            "EARTH L1 EPIC",
+            "HF ABSORPTION",
+            "CNEOS BOLIDES",
+            "EXOPLANET ATLAS",
         ];
         TITLES[self as usize]
     }
@@ -230,6 +246,10 @@ impl Kind {
             "U.S. Treasury daily par yields by maturity",
             "Public GitHub stable releases, npm latest tags and recent PyPI uploads",
             "NOAA OVATION aurora forecast: North & South polar maps + meridian profile",
+            "NASA DSCOVR EPIC full-disk sunlit Earth photography, contact sheet & timelapse",
+            "NOAA SWPC D-RAP global HF radio absorption 3D globe, 2D terminator map & band rail",
+            "NASA/JPL CNEOS bolide archive: 3D airburst globe, UTC timeline & atmospheric profile",
+            "NASA Exoplanet Archive nearby systems (<=15 pc): 2.5D HZ orbits, 3D star map & comparator",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -245,6 +265,10 @@ impl Kind {
             Self::WeatherRadar => Some("radar"),
             Self::Solar => Some("solar"),
             Self::AuroralOval => Some("aurora"),
+            Self::EarthContactSheet => Some("earth-epic"),
+            Self::RadioAbsorption => Some("drap"),
+            Self::FireballArchive => Some("fireballs"),
+            Self::ExoplanetAtlas => Some("exoplanets"),
             Self::Coastal => Some("coastal"),
             Self::GridPulse => Some("grid"),
             Self::RiverGauge => Some("river"),
@@ -300,6 +324,49 @@ pub struct SceneState<'a> {
     pub snapshots: &'a dyn crate::model::SnapshotLookup,
 }
 
+impl<'a> SceneState<'a> {
+    #[cfg(test)]
+    pub(crate) fn demo_for_test(
+        snapshots: &'a dyn crate::model::SnapshotLookup,
+        tracking: &'a crate::tracking::Tracking,
+    ) -> Self {
+        Self {
+            tick: 120,
+            clock: 1_791_072_300,
+            seed: 42,
+            rotation: 0,
+            mesh: crate::mesh::Mesh::Torus,
+            camera: crate::input::OrbitCamera::default(),
+            scope_mode: crate::scope::ScopeMode::default(),
+            plasma_mode: crate::plasma::PlasmaMode::default(),
+            plasma_salt: 0,
+            starfield_mode: crate::starfield::StarfieldMode::default(),
+            starfield_salt: 0,
+            matrix_mode: crate::matrix::MatrixMode::default(),
+            matrix_salt: 0,
+            air_projection: crate::map_proj::AirProjection::default(),
+            opsec_ctrl: crate::opsec::OpsecCtrl::default(),
+            global_threat_ctrl: crate::global_threats::GlobalThreatCtrl::default(),
+            seismic_ctrl: crate::seismology::SeismicCtrl::default(),
+            radar_ctrl: crate::radar_view::RadarCtrl::default(),
+            aurora_ctrl: crate::aurora_view::AuroraCtrl::default(),
+            accent: Color::Green,
+            ascii: false,
+            reduced_color: false,
+            reactive: false,
+            telemetry_page: crate::telemetry::Page::Overview,
+            telemetry_ctrl: crate::telemetry::TelemetryCtrl::default(),
+            tracking: Some(tracking),
+            audio: None,
+            signals: None,
+            probe: None,
+            observer: ("San Francisco", 37.7749, -122.4194),
+            demo: true,
+            snapshots,
+        }
+    }
+}
+
 pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
     if rect.width == 0 || rect.height == 0 {
         return;
@@ -346,6 +413,10 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::Seismology => seismology_board(buf, rect, state),
         Kind::WeatherRadar => radar_board(buf, rect, state),
         Kind::AuroralOval => crate::aurora_view::render_ctrl(buf, rect, state, state.aurora_ctrl),
+        Kind::EarthContactSheet => crate::earth_contact_view::render(buf, rect, state),
+        Kind::RadioAbsorption => crate::radio_view::render(buf, rect, state),
+        Kind::FireballArchive => crate::fireball_view::render(buf, rect, state),
+        Kind::ExoplanetAtlas => crate::exoplanet_view::render(buf, rect, state),
     }
 }
 
@@ -879,13 +950,17 @@ fn is_land(lat: f64, lon: f64) -> bool {
 }
 
 fn feed(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
-    if kind == Kind::Solar
-        && let Some(view) = state.aurora_ctrl.solar_page.aurora_view()
-    {
-        let mut ctrl = state.aurora_ctrl;
-        ctrl.view = view;
-        crate::aurora_view::render_ctrl(buf, rect, state, ctrl);
-        return;
+    if kind == Kind::Solar {
+        if state.aurora_ctrl.solar_page == crate::aurora_view::SolarPage::HfRadio {
+            crate::radio_view::render(buf, rect, state);
+            return;
+        }
+        if let Some(view) = state.aurora_ctrl.solar_page.aurora_view() {
+            let mut ctrl = state.aurora_ctrl;
+            ctrl.view = view;
+            crate::aurora_view::render_ctrl(buf, rect, state, ctrl);
+            return;
+        }
     }
     let key = kind.source_key().unwrap_or_default();
     let Some(snap) = state.snapshots.get(key) else {

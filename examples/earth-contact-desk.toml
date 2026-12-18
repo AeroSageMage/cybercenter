@@ -1,0 +1,28 @@
+# Preview: cybercenter --demo --config examples/earth-contact-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "earth-contact-desk"
+name = "DSCOVR L1 Earth Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "earth-contact"
+kind = "earth_contact_sheet"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

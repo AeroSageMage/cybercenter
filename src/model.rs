@@ -482,6 +482,192 @@ impl SolarWind {
     }
 }
 
+pub const DRAP_W: usize = 90;
+pub const DRAP_H: usize = 90;
+pub const DRAP_BANDS: [f32; 7] = [1.8, 3.5, 7.0, 10.1, 14.0, 21.0, 28.0];
+
+/// NOAA SWPC D-RAP global HF absorption grid (`90x90`, 0.1 MHz units); kept in memory only.
+#[derive(Clone, Debug)]
+pub struct DrapReport {
+    pub valid: u64,
+    pub cells: Vec<u16>,
+    pub peak_idx: usize,
+    pub coverage: [f32; 7],
+    pub signature: u64,
+}
+
+impl DrapReport {
+    pub fn new(valid: u64, cells: Vec<u16>) -> Self {
+        let mut peak_idx = 0usize;
+        let mut weighted = [0.0f64; 7];
+        let mut total_w = 0.0f64;
+        let mut sig = valid ^ 0x4452_4150_5633;
+        for y in 0..DRAP_H {
+            let lat = 89.0 - y as f64 * 2.0;
+            let w = lat.to_radians().cos().max(0.0);
+            total_w += w * DRAP_W as f64;
+            for x in 0..DRAP_W {
+                let i = y * DRAP_W + x;
+                let v = cells.get(i).copied().unwrap_or(0);
+                if v > cells.get(peak_idx).copied().unwrap_or(0) {
+                    peak_idx = i;
+                }
+                sig = sig
+                    .wrapping_mul(1_099_511_628_211)
+                    .wrapping_add(u64::from(v));
+                let mhz = f32::from(v) * 0.1;
+                for (b, &band) in DRAP_BANDS.iter().enumerate() {
+                    if mhz >= band {
+                        weighted[b] += w;
+                    }
+                }
+            }
+        }
+        let inv = if total_w > 0.0 { 100.0 / total_w } else { 0.0 };
+        let coverage = std::array::from_fn(|b| (weighted[b] * inv) as f32);
+        Self {
+            valid,
+            cells,
+            peak_idx,
+            coverage,
+            signature: sig,
+        }
+    }
+
+    pub fn peak_mhz(&self) -> f32 {
+        f32::from(self.cells.get(self.peak_idx).copied().unwrap_or(0)) * 0.1
+    }
+
+    pub fn peak_location(&self) -> (f32, f32) {
+        let x = self.peak_idx % DRAP_W;
+        let y = self.peak_idx / DRAP_W;
+        (89.0 - y as f32 * 2.0, -178.0 + x as f32 * 4.0)
+    }
+
+    pub fn sample(&self, lat: f32, lon: f32) -> f32 {
+        if self.cells.len() < DRAP_W * DRAP_H {
+            return 0.0;
+        }
+        let fy = ((89.0 - lat.clamp(-89.0, 89.0)) * 0.5).clamp(0.0, (DRAP_H - 1) as f32);
+        let fx = (lon + 178.0).rem_euclid(360.0) * 0.25;
+        let y0 = fy.floor() as usize;
+        let y1 = (y0 + 1).min(DRAP_H - 1);
+        let x0 = (fx.floor() as usize) % DRAP_W;
+        let x1 = (x0 + 1) % DRAP_W;
+        let tx = fx - fx.floor();
+        let ty = fy - fy.floor();
+        let at = |x, y| f32::from(self.cells[y * DRAP_W + x]) * 0.1;
+        let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+        let bot = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+        top * (1.0 - ty) + bot * ty
+    }
+}
+
+/// Confirmed nearby exoplanet systems (`sy_dist <= 15 pc`) from NASA Exoplanet Archive.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExoplanetCatalog {
+    pub systems: Vec<ExoplanetSystem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ExoplanetSystem {
+    pub name: String,
+    pub distance_pc: f64,
+    #[serde(default)]
+    pub ra_deg: Option<f64>,
+    #[serde(default)]
+    pub dec_deg: Option<f64>,
+    #[serde(default)]
+    pub spectype: String,
+    #[serde(default)]
+    pub teff_k: Option<f64>,
+    #[serde(default)]
+    pub lum_log10: Option<f64>,
+    pub planets: Vec<Exoplanet>,
+}
+
+impl ExoplanetSystem {
+    /// Conservative Kopparapu et al. (2013/2014) runaway-greenhouse to max-greenhouse
+    /// habitable zone bounds in AU, derived strictly from reported stellar luminosity & Teff.
+    pub fn habitable_zone_au(&self) -> Option<(f64, f64)> {
+        let log_l = self.lum_log10?;
+        if !log_l.is_finite() || !(-6.0..=3.0).contains(&log_l) {
+            return None;
+        }
+        let lum = 10.0_f64.powf(log_l);
+        let t = (self.teff_k.unwrap_or(3500.0) - 5780.0).clamp(-3200.0, 1420.0);
+        let s_in = (1.107 + 1.332e-4 * t + 1.580e-8 * t * t
+            - 8.308e-12 * t.powi(3)
+            - 1.931e-15 * t.powi(4))
+        .clamp(0.4, 2.0);
+        let s_out = (0.356 + 6.171e-5 * t + 1.698e-9 * t * t
+            - 3.198e-12 * t.powi(3)
+            - 5.575e-16 * t.powi(4))
+        .clamp(0.15, 0.8);
+        Some(((lum / s_in).sqrt(), (lum / s_out).sqrt()))
+    }
+
+    /// 3D J2000 equatorial Cartesian position in parsecs (`+Y` = North Celestial Pole).
+    pub fn xyz_pc(&self) -> Option<(f32, f32, f32)> {
+        let ra = self.ra_deg?.to_radians();
+        let dec = self.dec_deg?.to_radians();
+        let (sd, cd) = dec.sin_cos();
+        let (sr, cr) = ra.sin_cos();
+        let d = self.distance_pc;
+        Some(((d * cd * cr) as f32, (d * sd) as f32, (d * cd * sr) as f32))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Exoplanet {
+    pub name: String,
+    pub au: Option<f64>,
+    pub period_days: Option<f64>,
+    pub radius_earth: Option<f64>,
+    #[serde(default)]
+    pub mass_earth: Option<f64>,
+    #[serde(default)]
+    pub eccentricity: Option<f64>,
+    pub equilibrium_kelvin: Option<f64>,
+    pub method: String,
+    pub discovered: Option<u16>,
+}
+
+/// Historical NASA/JPL CNEOS fireball & bolide airburst detection.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FireballEvent {
+    pub utc: u64,
+    pub location: Option<(f64, f64)>,
+    pub altitude_km: Option<f64>,
+    pub radiated_gj: Option<f64>,
+    pub impact_kt: Option<f64>,
+    pub velocity_kms: Option<f64>,
+    pub vel_ecef: Option<[f64; 3]>,
+}
+
+/// Natural-color Earth frames from NASA DSCOVR EPIC; kept in memory only.
+#[derive(Clone, Debug)]
+pub struct EarthContactSheet {
+    pub frames: Vec<EarthExposure>,
+    pub expected: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct EarthExposure {
+    pub taken: u64,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub spacecraft_km: f64,
+    pub sun_au: Option<f64>,
+    pub sev_deg: Option<f64>,
+    pub lunar_km: Option<f64>,
+    pub caption: String,
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+    pub fingerprint: u64,
+}
+
 /// NOAA SWPC OVATION geographic auroral forecast on a 360x181 1-degree grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuroraForecast {
@@ -629,6 +815,18 @@ pub struct Snapshot {
     /// NOAA SWPC OVATION geographic aurora grid; kept in memory only.
     #[serde(skip)]
     pub aurora: Option<Arc<AuroraForecast>>,
+    /// NASA DSCOVR EPIC full-disk Earth photographs; kept in memory only.
+    #[serde(skip)]
+    pub earth_epic: Option<Arc<EarthContactSheet>>,
+    /// NOAA SWPC D-RAP HF absorption grid; kept in memory only.
+    #[serde(skip)]
+    pub drap: Option<Arc<DrapReport>>,
+    /// NASA/JPL CNEOS historical bolide archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fireballs: Option<Arc<Vec<FireballEvent>>>,
+    /// NASA Exoplanet Archive confirmed nearby planetary systems (`<= 15 pc`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exoplanets: Option<Arc<ExoplanetCatalog>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -668,7 +866,15 @@ impl Snapshot {
     }
 
     fn has_report_observations(&self) -> bool {
-        self.has_geo_reports() || self.has_infra_reports() || self.aurora.is_some()
+        self.has_geo_reports() || self.has_infra_reports() || self.has_space_reports()
+    }
+
+    fn has_space_reports(&self) -> bool {
+        self.aurora.is_some()
+            || self.earth_epic.is_some()
+            || self.drap.is_some()
+            || self.fireballs.is_some()
+            || self.exoplanets.is_some()
     }
 
     fn has_geo_reports(&self) -> bool {

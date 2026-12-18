@@ -3,6 +3,10 @@
 mod air;
 mod aurora;
 mod coastal;
+mod drap;
+mod earth_epic;
+mod exoplanets;
+mod fireballs;
 mod flights;
 mod grid;
 mod releases;
@@ -19,6 +23,10 @@ mod stocks;
 mod threats;
 mod weather;
 
+pub(crate) use drap::demo as demo_drap;
+pub(crate) use earth_epic::demo as demo_earth_epic;
+pub(crate) use exoplanets::demo as demo_exoplanets;
+pub(crate) use fireballs::demo as demo_fireballs;
 pub(crate) use flights::lookup_flight;
 
 use crate::config::{Config, Widget};
@@ -714,7 +722,7 @@ impl FeedManager {
         let (Some(dir), Some(entry)) = (&self.cache_dir, self.entries.get(key)) else {
             return;
         };
-        if entry.provider == "aurora" {
+        if matches!(entry.provider, "aurora" | "drap" | "earth-epic") {
             return;
         }
         let cached = DiskEntry {
@@ -866,8 +874,12 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::Threats | Kind::GlobalThreats => &["threats"],
         Kind::Seismology => &["seismology"],
         Kind::WeatherRadar => &["radar"],
-        Kind::Solar => &["solar", "aurora"],
+        Kind::Solar => &["solar", "aurora", "drap"],
         Kind::AuroralOval => &["aurora", "solar"],
+        Kind::EarthContactSheet => &["earth-epic"],
+        Kind::RadioAbsorption => &["drap"],
+        Kind::FireballArchive => &["fireballs"],
+        Kind::ExoplanetAtlas => &["exoplanets"],
         Kind::Coastal => &["coastal"],
         Kind::GridPulse => &["grid"],
         Kind::RiverGauge => &["river"],
@@ -996,6 +1008,10 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
         "seismology" => seismology::fetch(agent),
         "solar" => solar::fetch(agent),
         "aurora" => aurora::fetch(agent),
+        "drap" => drap::fetch(agent),
+        "earth-epic" => earth_epic::fetch(agent),
+        "exoplanets" => exoplanets::fetch(agent),
+        "fireballs" => fireballs::fetch(agent),
         "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
         "grid" => grid::fetch(agent),
         "river" => river::fetch(agent, river::station(&job.config)),
@@ -1037,10 +1053,12 @@ fn interval(
         "grid" => 600,
         "river" => 600,
         "service-status" => 300,
-        "aurora" => 300,
+        "aurora" | "drap" => 300,
+        "earth-epic" => 10800,
         "wave" => 1200,
         "treasury" => 21600,
-        "releases" => 3600,
+        "releases" | "fireballs" => 3600,
+        "exoplanets" => 86400,
         "threats" => config.refresh.threats.max(900),
         "seismology" => config.refresh.seismology.max(300),
         "probe" => probe.map_or(60, crate::probe::ProbeSpec::effective_refresh),
@@ -2358,13 +2376,15 @@ mod tests {
         feeds.cache_dir = Some(dir.clone());
         feeds.configure(&[widget], &Credentials::default());
         let providers: Vec<_> = feeds.bindings.iter().map(|b| b.provider).collect();
-        assert_eq!(providers, ["solar", "aurora"]);
-        let aurora = feeds.bindings[1].clone();
-        assert_eq!(aurora.interval, 300);
-        feeds.entries.get_mut(&aurora.key).unwrap().snapshot =
-            Some(snapshot("aurora", "NOAA SWPC / OVATION", 42));
-        feeds.save_cache(&aurora.key);
-        assert!(!dir.exists());
+        assert_eq!(providers, ["solar", "aurora", "drap"]);
+        for (idx, name) in [(1, "aurora"), (2, "drap")] {
+            let binding = feeds.bindings[idx].clone();
+            assert_eq!(binding.interval, 300);
+            feeds.entries.get_mut(&binding.key).unwrap().snapshot =
+                Some(snapshot(name, "NOAA SWPC", 42));
+            feeds.save_cache(&binding.key);
+            assert!(!dir.exists());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

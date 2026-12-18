@@ -107,6 +107,7 @@ pub enum SolarPage {
     TwinPoles,
     NorthDetail,
     SouthDetail,
+    HfRadio,
 }
 
 impl SolarPage {
@@ -115,13 +116,14 @@ impl SolarPage {
             Self::Observatory => Self::TwinPoles,
             Self::TwinPoles => Self::NorthDetail,
             Self::NorthDetail => Self::SouthDetail,
-            Self::SouthDetail => Self::Observatory,
+            Self::SouthDetail => Self::HfRadio,
+            Self::HfRadio => Self::Observatory,
         }
     }
 
     pub const fn aurora_view(self) -> Option<AuroraView> {
         match self {
-            Self::Observatory => None,
+            Self::Observatory | Self::HfRadio => None,
             Self::TwinPoles => Some(AuroraView::DualPoles),
             Self::NorthDetail => Some(AuroraView::NorthDetail),
             Self::SouthDetail => Some(AuroraView::SouthDetail),

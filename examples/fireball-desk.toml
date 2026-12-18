@@ -1,0 +1,29 @@
+# Preview: cybercenter --demo --config examples/fireball-desk.toml
+# Live NASA/JPL CNEOS: cybercenter --live --config examples/fireball-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "fireball-desk"
+name = "CNEOS Bolide Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "cneos-bolides"
+kind = "fireball_archive"
+title = ""
+accent = "yellow"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

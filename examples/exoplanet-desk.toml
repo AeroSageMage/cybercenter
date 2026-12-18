@@ -1,0 +1,29 @@
+# Preview: cybercenter --demo --config examples/exoplanet-desk.toml
+# Live NASA Exoplanet Archive: cybercenter --live --config examples/exoplanet-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "exoplanet-desk"
+name = "Nearby Exoplanet Atlas"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "exoplanet-atlas"
+kind = "exoplanet_atlas"
+title = ""
+accent = "green"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

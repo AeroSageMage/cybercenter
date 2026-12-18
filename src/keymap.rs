@@ -269,6 +269,54 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Thresh"),
         },
     ),
+    (
+        Kind::EarthContactSheet,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Frame"),
+            orbit: false,
+            view: Some("Sheet"),
+            tour: Some("Lapse"),
+            verb: Some("HUD"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::RadioAbsorption,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Band"),
+            orbit: false,
+            view: Some("Globe/2D"),
+            tour: Some("Spin"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::FireballArchive,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Event"),
+            orbit: false,
+            view: Some("Globe/2D/Atmo"),
+            tour: Some("Lock"),
+            verb: Some("Sort"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::ExoplanetAtlas,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("System"),
+            orbit: false,
+            view: Some("Orb/3D/Cmp"),
+            tour: Some("Anim"),
+            verb: Some("Planet"),
+            zoom: Some("Zoom"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

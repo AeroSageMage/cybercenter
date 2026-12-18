@@ -1247,18 +1247,47 @@ impl App {
         if self.view.widget().kind.is_interactive() {
             self.view.nav.focus = FocusMode::Widget;
         }
-        let kind = self.view.widget().kind;
-        let can_orbit = kind == Kind::Wireframe
-            || kind == Kind::Seismology
-            || (kind == Kind::WeatherRadar
-                && self
-                    .view
-                    .radar_ctrls
-                    .get(&self.view.widget().id)
-                    .is_some_and(|c| c.view == crate::radar_view::RadarView::Global));
-        if can_orbit {
+        if self.pane_can_orbit() {
             let id = self.view.widget().id.clone();
             self.view.orbit_cameras.entry(id).or_default().drag(dx, dy);
+        }
+    }
+    fn pane_can_orbit(&self) -> bool {
+        let w = self.view.widget();
+        match w.kind {
+            Kind::Wireframe | Kind::Seismology => true,
+            Kind::WeatherRadar => self
+                .view
+                .radar_ctrls
+                .get(&w.id)
+                .is_some_and(|c| c.view == crate::radar_view::RadarView::Global),
+            Kind::RadioAbsorption => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.radio.view == crate::tracking::RadioView::Globe3D),
+            Kind::FireballArchive => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.fireball.view == crate::tracking::FireballView::Globe3D),
+            Kind::ExoplanetAtlas => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.exoplanet.view != crate::tracking::ExoplanetView::Compare),
+            Kind::Solar => {
+                self.view
+                    .aurora_ctrls
+                    .get(&w.id)
+                    .is_some_and(|c| c.solar_page == crate::aurora_view::SolarPage::HfRadio)
+                    && self
+                        .view
+                        .tracking
+                        .get(&w.id)
+                        .is_none_or(|t| t.radio.view == crate::tracking::RadioView::Globe3D)
+            }
+            _ => false,
         }
     }
     fn persist(&mut self) {
@@ -3261,6 +3290,8 @@ mod tests {
 
         press(&mut a, KeyCode::Char('v'));
         assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::SouthDetail);
+        press(&mut a, KeyCode::Char('v'));
+        assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::HfRadio);
         press(&mut a, KeyCode::Char('v'));
         assert_eq!(a.view.aurora_ctrls[&id].solar_page, SolarPage::Observatory);
 

@@ -1,6 +1,380 @@
 use crate::{keymap::WidgetOp, model::Snapshot, scenes::Kind};
 pub const DWELL: u64 = 270;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EarthView {
+    #[default]
+    FullDisk,
+    ContactSheet,
+}
+
+impl EarthView {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::FullDisk => Self::ContactSheet,
+            Self::ContactSheet => Self::FullDisk,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EarthCtrl {
+    pub view: EarthView,
+    pub frame: Option<usize>,
+    pub timelapse: bool,
+    pub show_hud: bool,
+    pub zoom_step: u8,
+}
+
+impl Default for EarthCtrl {
+    fn default() -> Self {
+        Self {
+            view: EarthView::FullDisk,
+            frame: None,
+            timelapse: false,
+            show_hud: true,
+            zoom_step: 0,
+        }
+    }
+}
+
+impl EarthCtrl {
+    pub(crate) fn resolved_frame(self, len: usize, tick: u64) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        if self.timelapse {
+            return ((tick / 45) as usize) % len;
+        }
+        self.frame.unwrap_or(len - 1) % len
+    }
+
+    pub(crate) fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            0 => 1.0,
+            1 => 1.45,
+            _ => 2.0,
+        }
+    }
+
+    pub(crate) fn action(&mut self, len: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(_) | WidgetOp::View => self.view = self.view.toggle(),
+            WidgetOp::Item(delta) if len > 0 => {
+                let cur = self.resolved_frame(len, tick);
+                let step = if delta >= 0 { 1 } else { len - 1 };
+                self.frame = Some((cur + step) % len);
+                self.timelapse = false;
+            }
+            WidgetOp::Tour => {
+                if self.timelapse {
+                    self.frame = Some(self.resolved_frame(len, tick));
+                    self.timelapse = false;
+                } else {
+                    self.timelapse = true;
+                }
+            }
+            WidgetOp::Verb => self.show_hud = !self.show_hud,
+            WidgetOp::Zoom(delta) => {
+                let next = (i16::from(self.zoom_step) + i16::from(delta)).clamp(0, 2);
+                self.zoom_step = next as u8;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RadioView {
+    #[default]
+    Globe3D,
+    Map2D,
+}
+
+impl RadioView {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Globe3D => Self::Map2D,
+            Self::Map2D => Self::Globe3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RadioCtrl {
+    pub view: RadioView,
+    /// `0` = all bands, `1..=7` highlights `DRAP_BANDS[band_filter - 1]` blackout zones.
+    pub band_filter: usize,
+    pub auto_spin: bool,
+    pub zoom_step: i8,
+}
+
+impl Default for RadioCtrl {
+    fn default() -> Self {
+        Self {
+            view: RadioView::Globe3D,
+            band_filter: 0,
+            auto_spin: true,
+            zoom_step: 0,
+        }
+    }
+}
+
+impl RadioCtrl {
+    pub(crate) fn active_band_mhz(self) -> Option<f32> {
+        self.band_filter
+            .checked_sub(1)
+            .and_then(|i| crate::model::DRAP_BANDS.get(i).copied())
+    }
+
+    pub(crate) fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub(crate) fn action(&mut self, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(_) | WidgetOp::View => self.view = self.view.toggle(),
+            WidgetOp::Item(delta) => {
+                let n = crate::model::DRAP_BANDS.len() + 1;
+                let step = if delta >= 0 { 1 } else { n - 1 };
+                self.band_filter = (self.band_filter + step) % n;
+            }
+            WidgetOp::Tour => self.auto_spin = !self.auto_spin,
+            WidgetOp::Verb => self.band_filter = 0,
+            WidgetOp::Zoom(delta) => {
+                self.zoom_step = (self.zoom_step + delta).clamp(-1, 2);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FireballView {
+    #[default]
+    Globe3D,
+    Map2D,
+    AtmoProfile,
+}
+
+impl FireballView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Globe3D => Self::Map2D,
+            Self::Map2D => Self::AtmoProfile,
+            Self::AtmoProfile => Self::Globe3D,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Globe3D => Self::AtmoProfile,
+            Self::Map2D => Self::Globe3D,
+            Self::AtmoProfile => Self::Map2D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FireballSort {
+    #[default]
+    Date,
+    Energy,
+    Altitude,
+}
+
+impl FireballSort {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Date => Self::Energy,
+            Self::Energy => Self::Altitude,
+            Self::Altitude => Self::Date,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Date => "DATE",
+            Self::Energy => "ENERGY",
+            Self::Altitude => "ALT",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FireballCtrl {
+    pub view: FireballView,
+    pub sort: FireballSort,
+    pub pinned_utc: Option<u64>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl FireballCtrl {
+    pub(crate) fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub(crate) fn resolved_index(
+        self,
+        events: &[&crate::model::FireballEvent],
+        tick: u64,
+    ) -> usize {
+        if events.is_empty() {
+            return 0;
+        }
+        if let Some(utc) = self.pinned_utc
+            && let Some(pos) = events.iter().position(|e| e.utc == utc)
+        {
+            return pos;
+        }
+        if self.tour_disabled {
+            return 0;
+        }
+        ((tick / DWELL) as usize) % events.len()
+    }
+
+    pub(crate) fn action(
+        &mut self,
+        events: &[&crate::model::FireballEvent],
+        tick: u64,
+        op: WidgetOp,
+    ) {
+        match op {
+            WidgetOp::Tab(delta) => {
+                self.view = if delta < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                };
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(delta) if !events.is_empty() => {
+                let cur = self.resolved_index(events, tick);
+                let step = if delta >= 0 { 1 } else { events.len() - 1 };
+                let next = (cur + step) % events.len();
+                self.pinned_utc = Some(events[next].utc);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => {
+                if self.tour_disabled || self.pinned_utc.is_some() {
+                    self.tour_disabled = false;
+                    self.pinned_utc = None;
+                } else if !events.is_empty() {
+                    let cur = self.resolved_index(events, tick);
+                    self.pinned_utc = Some(events[cur].utc);
+                    self.tour_disabled = true;
+                }
+            }
+            WidgetOp::Verb => self.sort = self.sort.next(),
+            WidgetOp::Zoom(delta) => {
+                self.zoom_step = (self.zoom_step + delta).clamp(-1, 2);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ExoplanetView {
+    #[default]
+    OrbitalDeck,
+    LocalMap3D,
+    Compare,
+}
+
+impl ExoplanetView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::OrbitalDeck => Self::LocalMap3D,
+            Self::LocalMap3D => Self::Compare,
+            Self::Compare => Self::OrbitalDeck,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::OrbitalDeck => Self::Compare,
+            Self::LocalMap3D => Self::OrbitalDeck,
+            Self::Compare => Self::LocalMap3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExoplanetCtrl {
+    pub view: ExoplanetView,
+    pub system_idx: usize,
+    pub planet_idx: usize,
+    pub animate: bool,
+    pub zoom_step: i8,
+}
+
+impl Default for ExoplanetCtrl {
+    fn default() -> Self {
+        Self {
+            view: ExoplanetView::OrbitalDeck,
+            system_idx: 0,
+            planet_idx: 0,
+            animate: true,
+            zoom_step: 0,
+        }
+    }
+}
+
+impl ExoplanetCtrl {
+    pub(crate) fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub(crate) fn action(&mut self, cat: Option<&crate::model::ExoplanetCatalog>, op: WidgetOp) {
+        let sys_len = cat.map_or(0, |c| c.systems.len());
+        match op {
+            WidgetOp::Tab(delta) => {
+                self.view = if delta < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                };
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(delta) if sys_len > 0 => {
+                let step = if delta >= 0 { 1 } else { sys_len - 1 };
+                self.system_idx = (self.system_idx % sys_len + step) % sys_len;
+                self.planet_idx = 0;
+            }
+            WidgetOp::Verb if sys_len > 0 => {
+                let p_len = cat
+                    .and_then(|c| c.systems.get(self.system_idx % sys_len))
+                    .map_or(0, |s| s.planets.len());
+                if p_len > 0 {
+                    self.planet_idx = (self.planet_idx + 1) % p_len;
+                }
+            }
+            WidgetOp::Tour => self.animate = !self.animate,
+            WidgetOp::Zoom(delta) => {
+                self.zoom_step = (self.zoom_step + delta).clamp(-1, 2);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tracking {
     pinned: Option<Target>,
@@ -9,6 +383,10 @@ pub struct Tracking {
     pub(crate) table: bool,
     pub(crate) radar: bool,
     pub(crate) stock: Option<usize>,
+    pub earth: EarthCtrl,
+    pub radio: RadioCtrl,
+    pub fireball: FireballCtrl,
+    pub exoplanet: ExoplanetCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {
@@ -58,7 +436,27 @@ impl Tracking {
         let t = (tick % DWELL) as f64 / DWELL as f64;
         1. + 1.8 * (std::f64::consts::PI * t).sin().powi(4)
     }
+    fn observatory_action(&mut self, kind: Kind, s: &Snapshot, tick: u64, op: WidgetOp) -> bool {
+        match kind {
+            Kind::EarthContactSheet => {
+                let len = s.earth_epic.as_ref().map_or(0, |e| e.frames.len());
+                self.earth.action(len, tick, op);
+            }
+            Kind::RadioAbsorption => self.radio.action(op),
+            Kind::FireballArchive => {
+                let events = s.fireballs.as_deref().map_or(&[][..], Vec::as_slice);
+                let sorted = crate::fireball_view::ordered_events(events, self.fireball.sort);
+                self.fireball.action(&sorted, tick, op);
+            }
+            Kind::ExoplanetAtlas => self.exoplanet.action(s.exoplanets.as_deref(), op),
+            _ => return false,
+        }
+        true
+    }
     pub(crate) fn action(&mut self, kind: Kind, s: &Snapshot, tick: u64, op: WidgetOp) {
+        if self.observatory_action(kind, s, tick, op) {
+            return;
+        }
         if kind == Kind::Stocks {
             self.stock_action(stock_count(s), tick, op);
             return;
