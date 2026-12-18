@@ -65,7 +65,7 @@ builddate = ${BUILDDATE}
 packager = ${MAINTAINER}
 size = ${size_bytes}
 arch = ${arch}
-license = MPL-2.0
+license = AGPL-3.0-or-later
 EOF
 
   (
@@ -201,7 +201,7 @@ pkginfo = (
     f"size = {size_bytes}\n"
     f"arch = {arch}\n"
     f"origin = cybercenter\n"
-    f"license = MPL-2.0\n"
+    f"license = AGPL-3.0-or-later\n"
     f"datahash = {datahash}\n"
 ).encode("utf-8")
 

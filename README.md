@@ -3,13 +3,13 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-Kitty GPU pixel graphics, keyless live global feeds (USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 40 live &amp; procedural channels — packed into one native Rust binary.<br>
+Kitty GPU pixel graphics, keyless live global feeds (NASA EPIC Earth, NOAA D-RAP HF Radio, NASA/JPL CNEOS Bolides &amp; SBDB Asteroid Flybys, NASA Exoplanet Archive, USGS Geomagnetism Magnetometers, USNO/IERS Earth Rotation, USGS Seismology &amp; PB2002 Tectonics, RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar, NetAPI Compromised IPs + 2.5D Geo-Relief, Yahoo Finance, CelesTrak, OpenSky/adsb.lol searchable Air Traffic, Open-Meteo, NOAA SWPC, SANS ISC), 6-page beyond-<code>btop</code> system telemetry, real-time PipeWire/PulseAudio, Core Audio &amp; WASAPI DSP, and 47 live &amp; procedural channels — packed into one native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
   <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_40s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 40s 1080p Showcase Video"></a>
   <a href="https://github.com/masterhej/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/masterhej/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL--2.0-8b5cf6?style=for-the-badge" alt="License MPL-2.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-8b5cf6?style=for-the-badge" alt="License AGPL-3.0-or-later"></a>
 </p>
 
 <p>
@@ -23,7 +23,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.8.0 live animated showcase — 24-Channel Control Wall with Slim Top Bar and Usage HUD, NOAA OVATION Auroral Oval, Volumetric HDR Starfields, HOLOCORE 2.5D/3D Tier 2 Live Channels, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
+  <img src="docs/reel-hero.webp" width="100%" alt="Cybercenter v1.9.0 live animated showcase — 24-Channel Control Wall with Slim Top Bar and Usage HUD, 7 New HOLOCORE v3 Space &amp; Geophysics Observatories, NOAA OVATION Auroral Oval, Volumetric HDR Starfields, HOLOCORE 2.5D/3D Tier 2 Live Channels, Phosphor Theme Wipes, 2D/3D Weather Radar, Seismology Tectonics, and Holographic OPSEC Mainframe">
 </a>
 
 <p>
@@ -47,12 +47,24 @@ a deterministic tour with no network requests. If glyphs render poorly,
 try `cybercenter --demo --ascii`. Press `Z` for controls and `QQ` to quit.
 
 - **Windows x64, no install:** extract the
-  [v1.8.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-x86_64-pc-windows-msvc.zip)
+  [v1.9.0 portable ZIP](https://github.com/masterhej/cybercenter/releases/download/v1.9.0/cybercenter-x86_64-pc-windows-msvc.zip)
   and run `.\cybercenter.exe --demo` from the extracted folder in PowerShell.
-- **macOS:** the [v1.8.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.8.0)
+- **macOS:** the [v1.9.0 release](https://github.com/masterhej/cybercenter/releases/tag/v1.9.0)
   includes an Apple Silicon binary. For Intel Mac, [build from source](#build-from-source-rust-199-linux-macos--windows).
 
-## What's New in v1.8.0
+## What's New in v1.9.0
+
+- **7 New Flagship HOLOCORE v3 Live Keyless Space & Geophysics Observatories (47 Total Channels):**
+  - **`EARTH EPIC` ([`examples/earth-contact-desk.toml`](examples/earth-contact-desk.toml)):** Live **NASA DSCOVR/EPIC** L1 full-disc sunlit Earth imagery decoded in pure Rust (`jpeg-decoder`) with interactive `FILMSTRIP` / `FULL-DISC` views, real-time subsolar coordinates, and Space-Weather L1 geometry telemetry.
+  - **`D-RAP HF RADIO` ([`examples/radio-desk.toml`](examples/radio-desk.toml) & `05 SOLAR ACTIVITY` `V`-view):** Live **NOAA SWPC D-RAP** global ionospheric HF blackout & Highest Affected Frequency (`HAF`, MHz) observatory across `2D HAF MAP`, interactive `3D IONOSPHERE` globe, and `BAND STATUS` (1.8–30 MHz amateur/maritime/aviation propagation).
+  - **`CNEOS BOLIDES` ([`examples/fireball-desk.toml`](examples/fireball-desk.toml)):** Live **NASA/JPL CNEOS** atmospheric fireball & bolide archive (backed offline by an authentic 40-row NASA/JPL archive featuring Chelyabinsk `441 kt`, Bering Sea `49 kt`, and `2008 TC3`) with interactive `3D GLOBE` shockwave blasts, `ALT / ENERGY` airburst scatter, and `HISTORY` timeline.
+  - **`EXOPLANET ATLAS` ([`examples/exoplanet-desk.toml`](examples/exoplanet-desk.toml)):** Live **NASA Exoplanet Archive** (`TAP`) confirmed-worlds observatory with `ORBIT/RADIUS` habitable-zone scatter, interactive `3D GALACTIC` distance star-map, and `DISCOVERY` method telemetry.
+  - **`ASTEROID FLYBY` ([`examples/flyby-desk.toml`](examples/flyby-desk.toml)):** Live **NASA/JPL SBDB Close Approach Data API** + **Apophis 2029** (`0.099 LD`, sub-GEO) benchmark (`F` toggle) with interactive drag-orbit `3D CORRIDOR` (log-radial `GEO 0.11 / 1 / 5 / 10 / 20 LD` shells + hyperbolic pulse conduit), `RANGE/TDB` scatter with 3-sigma bars, and `SIZE/VEL` kinetic hazard matrix with `10 kt` / `1 Mt` / `100 Mt` impact iso-energy contours (`1.51 ms` / `662 FPS` in Kitty SHM).
+  - **`MAGNETOMETERS` ([`examples/magnetometer-desk.toml`](examples/magnetometer-desk.toml)):** Live **USGS Geomagnetism 1-minute XYZ** observatory array (`CMO` College AK, `BOU` Boulder CO, `TUC` Tucson AZ; real **May 2024 G5 Superstorm** offline demo) featuring `ARRAY DECK` (3 volumetric fluxgate pickup coils, synced strip charts, and `STORM DIAGNOSTICS` + `AURORAL GRADIENT` telemetry), interactive drag-orbit `3D HODOGRAM` magnetic tornado with floor shadow, and `GIC dB/dt` induction monitor (`3.04 ms` / `329 FPS` in Kitty SHM).
+  - **`EARTH ROTATION` ([`examples/earth-rotation-desk.toml`](examples/earth-rotation-desk.toml)):** Live **USNO/IERS Bulletin A** (`finals2000A.daily`) explicitly separating IERS observed (`I`, solid) vs USNO forecast (`P`, dashed), with cached machined 96-segment `GYRO CONSOLE` polar-wobble vernier gimbal, interactive drag-orbit `3D HELIX` space-time Chandler cylinder, and `SPIN BENCH` (`UT1-UTC` phase drift & fortnightly lunar-tide `LOD` oscillations — `1.37 ms` / `729 FPS` in Kitty SHM).
+- **License Update:** Relicense Cybercenter under the **GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`)** while preserving full copyright & third-party attributions in [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+### Earlier Highlights (v1.8.0)
 
 - **Flagship HOLOCORE v3 NOAA SWPC OVATION Auroral Oval Observatory (`AURORAL OVAL` & `05 SOLAR ACTIVITY`):**
   - Pulls live global 360×181 **NOAA SWPC OVATION** short-term auroral intensity forecasts (`services.swpc.noaa.gov/json/ovation_aurora_latest.json`) with separate observation and valid UTC timestamps, magnetic-pole alignment, and zero API keys.
@@ -244,13 +256,13 @@ Controls inside OPSEC Mainframe (after engaging with `E` / `Enter`): `A` / `D` o
 
 ---
 
-## All 40 Built-In Channels
+## All 47 Built-In Channels
 
-Cybercenter ships **40 live & procedural channels**. Press `R` on any tile to replace it with any of the 40 built-in Cybercenter channels, disable/enable channels anytime in `~` → **Configurations → Channels** (24 live by default on the Control Wall — the 16 core channels plus all 8 HOLOCORE GPU Tier 2 live channels: **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`). You can also launch the dedicated two-desk research layout via [`examples/research-wall.toml`](examples/research-wall.toml) or the space-weather aurora layout via [`examples/aurora-desk.toml`](examples/aurora-desk.toml).
+Cybercenter ships **47 live & procedural channels**. Press `R` on any tile to replace it with any of the 47 built-in Cybercenter channels, disable/enable channels anytime in `~` → **Configurations → Channels** (24 live by default on the Control Wall — the 16 core channels plus all 8 HOLOCORE GPU Tier 2 live channels: **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, and **Release Radar**), or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`). You can also launch dedicated observatory desks via [`examples/research-wall.toml`](examples/research-wall.toml), [`examples/aurora-desk.toml`](examples/aurora-desk.toml), [`examples/earth-contact-desk.toml`](examples/earth-contact-desk.toml), [`examples/radio-desk.toml`](examples/radio-desk.toml), [`examples/fireball-desk.toml`](examples/fireball-desk.toml), [`examples/exoplanet-desk.toml`](examples/exoplanet-desk.toml), [`examples/flyby-desk.toml`](examples/flyby-desk.toml), [`examples/magnetometer-desk.toml`](examples/magnetometer-desk.toml), or [`examples/earth-rotation-desk.toml`](examples/earth-rotation-desk.toml).
 
 | Category | Channels | Highlights |
 | --- | --- | --- |
-| **Live Global Feeds** *(12)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Auroral Oval**, **Lunar Phase** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection searchable airspace + Flight Dossier, live packet ingress threat radar, 3-section NetAPI World Threat Grid + 2.5D Geo-Relief + IP Stream, 5-category USGS/EONET/HANS/GDACS/PB2002 Seismology & Tectonics, Yahoo Finance OHLC candlesticks, 7-day GPU weather cards, 2D 6-projection & 3D Fresnel Globe RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar with landmarks, GOES X-ray + NOAA 3-hour Kp timeline + HDR Sun + L1 upstream solar wind, NOAA SWPC OVATION dual-pole auroral oval maps + 2.5D meridian profile + observer sky-view, local SunCalc lunar phase. |
+| **Live Global Feeds** *(19)* | **Global Tracking**, **Orbital Objects**, **Air Traffic**, **Network Threats**, **Global Threats**, **Seismology**, **Market Tape**, **Weather**, **Weather Radar**, **Solar Activity**, **Auroral Oval**, **Lunar Phase**, **Earth EPIC**, **D-RAP HF Radio**, **CNEOS Bolides**, **Exoplanet Atlas**, **Asteroid Flyby**, **Magnetometers**, **Earth Rotation** | Multi-layer composite globe, SGP4 TLE tracking + Sat Recon, 6-projection searchable airspace + Flight Dossier, live packet ingress threat radar, 3-section NetAPI World Threat Grid + 2.5D Geo-Relief + IP Stream, 5-category USGS/EONET/HANS/GDACS/PB2002 Seismology & Tectonics, Yahoo Finance OHLC candlesticks, 7-day GPU weather cards, 2D 6-projection & 3D Fresnel Globe RainViewer/NHC/EONET/GDACS Doppler Hurricane Radar with landmarks, GOES X-ray + NOAA 3-hour Kp timeline + HDR Sun + L1 upstream solar wind, NOAA SWPC OVATION dual-pole auroral oval maps, local SunCalc lunar phase, NASA DSCOVR/EPIC full-disc Earth contact sheet, NOAA D-RAP HF ionospheric absorption, NASA/JPL CNEOS fireball airbursts, NASA Exoplanet Archive habitable-zone & galactic atlas, NASA/JPL SBDB NEO close-approach corridor & Apophis 2029 reference, USGS 1-min XYZ geomagnetic array (`CMO`/`BOU`/`TUC`) + 3D hodogram + GIC `|dB/dt|`, and USNO/IERS Bulletin A polar wobble gimbal + 3D Chandler helix + `UT1-UTC`/`LOD`. |
 | **HOLOCORE GPU Tier 2 Live Channels** *(8, opt-in)* | **Coastal Signal**, **Grid Pulse**, **Wave Watch**, **River Gauge**, **Yield Curve**, **Air Quality**, **Status Deck**, **Release Radar** | NOAA CO-OPS observed/predicted tides, NESO Great Britain carbon intensity + generation mix, NOAA buoy wave traces, USGS river flow/height, U.S. Treasury curve spreads, CAMS/Open-Meteo AQI, official provider status pages, and GitHub/npm/PyPI release tracking. |
 | **Live Local Ops & Probes** *(6)* | **System Telemetry**, **Audio Analyzer**, **World Pulse**, **Custom Probe**, **Process Tree**, **Event Stream** | 6-page hardware monitor, 7-mode PipeWire/PulseAudio/Core Audio/WASAPI DSP, cross-channel anomaly pulse bus & live top ticker, user-defined HTTP/JSON/RTT latency probe with secret redaction, live OS process tree, live local event stream. |
 | **Host Indices & Telemetry** *(3)* | **File Index**, **Transfers**, **Manual** | Live filesystem index, active host transfer rates, built-in interactive reference manual. |
@@ -294,13 +306,13 @@ Prebuilt zero-dependency static packages are attached to every [**GitHub Release
 
 ```bash
 # Arch Linux (.pkg.tar.zst)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-1.8.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.8.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.9.0/cybercenter-1.9.0-1-x86_64.pkg.tar.zst && sudo pacman -U cybercenter-1.9.0-1-x86_64.pkg.tar.zst
 
 # Debian / Ubuntu (.deb)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter_1.8.0_amd64.deb && sudo apt install ./cybercenter_1.8.0_amd64.deb
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.9.0/cybercenter_1.9.0_amd64.deb && sudo apt install ./cybercenter_1.9.0_amd64.deb
 
 # Alpine Linux (.apk — compatible with apk 2.x and apk 3.x)
-curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.8.0/cybercenter-1.8.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.8.0-r0-x86_64.apk
+curl -fLO https://github.com/masterhej/cybercenter/releases/download/v1.9.0/cybercenter-1.9.0-r0-x86_64.apk && sudo apk add --allow-untrusted ./cybercenter-1.9.0-r0-x86_64.apk
 ```
 
 > [!NOTE]
@@ -388,6 +400,13 @@ Cybercenter works live **with zero API keys** and degrades gracefully if any ups
 | **[Open-Meteo](https://open-meteo.com/)** (`api.open-meteo.com/v1/forecast`) | **Weather**, **Weather Radar** | Current temperature, humidity, feels-like, wind speed/direction, WMO condition codes, 7-day forecasts, and storm-eye sea-level pressure/gust/precip enrichment. | None required | `15m` / `10m` |
 | **[NOAA SWPC](https://www.swpc.noaa.gov/)** (`services.swpc.noaa.gov`) | **Solar Activity**, **Auroral Oval** | GOES primary 6-hour X-ray flux, latest X-ray flares, planetary K-index (`Kp`) in observed/estimated/predicted 3-hour bins, real-time solar wind speed, and Geospace 1-hour upstream IMF `Bz` &amp; estimated proton dynamic pressure. | None required | `5m` |
 | **[NOAA SWPC OVATION Aurora](https://www.swpc.noaa.gov/products/aurora-30-minute-forecast)** (`services.swpc.noaa.gov/json/ovation_aurora_latest.json`) | **Auroral Oval**, **Solar Activity** | Global 360×181 short-term auroral oval model grid (0–100) with separate observation/valid UTC timestamps, dual-pole maps, 2.5D meridian profile &amp; observer sky-view (model intensity, not a local cloud or visibility guarantee). | None required | `5m` |
+| **[NOAA SWPC D-RAP](https://www.swpc.noaa.gov/products/d-region-absorption-predictions-d-rap)** (`services.swpc.noaa.gov/text/drap_global_frequencies.txt`) | **D-RAP HF Radio**, **Solar Activity** | Global D-Region Absorption Predictions Highest Affected Frequency (`HAF`, MHz) grid for 1.8–30 MHz HF blackout monitoring. | None required | `5m` |
+| **[NASA DSCOVR / EPIC](https://epic.gsfc.nasa.gov/)** (`epic.gsfc.nasa.gov/api/natural` &amp; `/archive/natural/.../thumbs/`) | **Earth EPIC** | Full-disc sunlit Earth thumbnails from the Sun-Earth L1 point with capture UTC, Earth centroid coordinates, and Sun/DSCOVR distance metadata. | None required | `1h` |
+| **[NASA/JPL CNEOS Fireball API](https://cneos.jpl.nasa.gov/fireballs/)** (`ssd-api.jpl.nasa.gov/fireball.api`) | **CNEOS Bolides** | Global atmospheric fireball &amp; bolide airburst events (UTC, lat/lon, altitude km, velocity km/s, radiated &amp; impact energy kt). | None required | `6h` |
+| **[NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/)** (`exoplanetarchive.ipac.caltech.edu/TAP/sync`) | **Exoplanet Atlas** | Confirmed exoplanet TAP catalog (`pscomppars`) with orbital period, planetary radius, insolation flux, distance pc, and discovery method. | None required | `24h` |
+| **[NASA/JPL SBDB CAD API](https://ssd-api.jpl.nasa.gov/doc/cad.html)** (`ssd-api.jpl.nasa.gov/cad.api`) | **Asteroid Flyby** | Upcoming 21-day Earth close approaches (`<= 0.05 AU`) with nominal/3-sigma distances, TDB time, relative velocity, diameter/H-mag, plus Apophis 2029 reference. | None required | `6h` |
+| **[USGS Geomagnetism Program](https://geomag.usgs.gov/)** (`geomag.usgs.gov/ws/data/`) | **Magnetometers** | 1-minute definitive/variation XYZ geomagnetic observatory time series (`CMO` College AK, `BOU` Boulder CO, `TUC` Tucson AZ) with delta-B and `|dB/dt|` GIC induction rates. | None required | `15m` |
+| **[USNO / IERS Bulletin A](https://maia.usno.navy.mil/)** (`maia.usno.navy.mil/ser7/finals2000A.daily`) | **Earth Rotation** | Daily Earth Orientation Parameters (`I` IERS observed vs `P` USNO predicted): polar motion (`X, Y` arcsec), `UT1-UTC`, and Excess Length of Day (`LOD`). | None required | `24h` |
 | **[NOAA CO-OPS](https://tidesandcurrents.noaa.gov/)** (`api.tidesandcurrents.noaa.gov/api/prod/datagetter`) | **Coastal Signal** | Six-minute UTC water-level observations and tide predictions in MLLW metres for a configurable seven-digit station, including 24h history + 12h forecast. | None required | `6m` |
 | **[NESO Carbon Intensity](https://api.carbonintensity.org.uk/)** (`api.carbonintensity.org.uk/intensity/.../fw48h`, `/generation`) | **Grid Pulse** | Great Britain half-hourly actual/forecast carbon intensity and live generation fuel mix. | None required | `10m` |
 | **[USGS Water Data](https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items)** | **River Gauge** | Past-24h continuous discharge (`00060`) and gauge height (`00065`) for a configurable USGS monitoring location. | None required | `10m` |
@@ -449,4 +468,4 @@ See [docs/validation.md](docs/validation.md) for multi-OS verification results a
 
 **Copyright © 2026 ALEKSANDR ORESKIN and [CYBERFRACTURE.COM](https://cyberfracture.com).**
 
-Cybercenter is free and open-source software licensed under the **Mozilla Public License Version 2.0 (MPL-2.0)**. See [LICENSE](LICENSE) for the full license text and [NOTICE](NOTICE) for third-party attributions, including [NetAPI Compromised IPs](https://netapi.com/compromised-ips/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), Peter Bird PB2002 tectonic plate boundaries, SunCalc (BSD-2-Clause), Natural Earth (public-domain coastlines, country borders & labels), and visual concept inspiration from Hollywood.
+Cybercenter is free and open-source software licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See [LICENSE](LICENSE) for the full license text and [NOTICE](NOTICE) for third-party attributions, including [NetAPI Compromised IPs](https://netapi.com/compromised-ips/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), Peter Bird PB2002 tectonic plate boundaries, SunCalc (BSD-2-Clause), Natural Earth (public-domain coastlines, country borders & labels), and visual concept inspiration from Hollywood.

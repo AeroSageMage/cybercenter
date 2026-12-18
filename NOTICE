@@ -1,6 +1,6 @@
 Cybercenter
 Copyright (c) 2026 ALEKSANDR ORESKIN and CYBERFRACTURE.COM
-Licensed under the Mozilla Public License Version 2.0 (MPL-2.0).
+Licensed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later).
 
 Cybercenter is an original implementation. Its visual-panel concept is
 inspired in part by the Hollywood terminal application:
@@ -12,8 +12,9 @@ code, binaries, or widget programs.
 Data source names and product names belong to their respective providers.
 Cybercenter is not affiliated with Yahoo Finance, Finnhub, OpenSky Network,
 adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, NetAPI, ip-api.com,
-abuse.ch, NOAA SWPC, NOAA National Hurricane Center, USGS, NASA EONET, GDACS,
-or RainViewer.
+abuse.ch, NOAA SWPC, NOAA National Hurricane Center, NOAA CO-OPS, NOAA NDBC,
+USGS, NASA EPIC, NASA EONET, NASA/JPL CNEOS, NASA/JPL SBDB, NASA Exoplanet
+Archive, USNO/IERS, U.S. Treasury, NESO, GDACS, or RainViewer.
 
 NetAPI Compromised IPs dataset
 https://netapi.com/compromised-ips/
