@@ -4,6 +4,9 @@
 //! `WarpTunnel`. All motion uses strictly monotonic `state.tick` so nothing ever stalls
 //! or reverses, and `--demo` stays 100% deterministic.
 
+#[path = "starfield_fx.rs"]
+mod fx;
+
 use crate::{
     holo::{self, braille, color_rgb, fb::PixelFb, kitty, palette_hash, sig_hash},
     palette::Palette,
@@ -11,12 +14,7 @@ use crate::{
     theme::{self, BAR, MUTED, fg, row, write},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
-use std::{
-    cell::RefCell,
-    f64::consts::{FRAC_PI_4, TAU},
-    rc::Rc,
-    sync::OnceLock,
-};
+use std::{cell::RefCell, f64::consts::TAU, rc::Rc, sync::OnceLock};
 
 const LIMIT: usize = 320;
 
@@ -256,10 +254,10 @@ pub fn render_gpu(fb: &mut PixelFb, mode: StarfieldMode, pal: Palette, seed: u64
     match mode {
         StarfieldMode::DeepSpace => gpu_deep_space(fb, pal, seed, tick),
         StarfieldMode::SpiralGalaxy => gpu_spiral_galaxy(fb, pal, seed, tick),
-        StarfieldMode::MeteorShower => gpu_meteor_shower(fb, pal, seed, tick),
+        StarfieldMode::MeteorShower => fx::gpu_meteor_shower(fb, pal, seed, tick),
         StarfieldMode::NebulaCluster => gpu_nebula_cluster(fb, pal, seed, tick),
-        StarfieldMode::PulsarArray => gpu_pulsar_array(fb, pal, seed, tick),
-        StarfieldMode::WarpTunnel => gpu_warp_tunnel(fb, pal, seed, tick),
+        StarfieldMode::PulsarArray => fx::gpu_pulsar_array(fb, pal, seed, tick),
+        StarfieldMode::WarpTunnel => fx::gpu_warp_tunnel(fb, pal, seed, tick),
     }
     fb.draw_hud_ticks(color_rgb(pal.edge));
 }
@@ -484,46 +482,6 @@ fn gpu_spiral_galaxy(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
     }
 }
 
-/// 3. Deep twinkling night sky swept by diagonal incandescent meteors and comet trails.
-fn gpu_meteor_shower(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
-    let (w, h) = (fb.w as f32, fb.h as f32);
-    let cols = star_palette(pal);
-    let alert = color_rgb(pal.alert);
-    bg_sky_pinpoints(fb, seed ^ 0x2222, tick, &cols, 360);
-    let angle = FRAC_PI_4 * (0.85 + 0.30 * unit(mix(seed ^ 0x7711)));
-    let (dy_d, dx_d) = angle.sin_cos();
-    let diag = w.hypot(h);
-    let meteors = 26usize;
-    for i in 0..meteors {
-        let s = mix(seed ^ (i as u64 + 31).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let s2 = mix(s ^ 0x517c_c1b7);
-        let speed = 0.008 + unit(s) * 0.011;
-        let phase = (unit(s2) + tick as f64 * speed).fract();
-        let lane = (unit(s >> 14) - 0.5) * 1.75;
-        let travel = (phase - 0.15) * 1.35;
-        let hx = w * 0.5 + (travel * dx_d - lane * dy_d) as f32 * diag * 0.55;
-        let hy = h * 0.5 + (travel * dy_d + lane * dx_d) as f32 * diag * 0.55;
-        let len = (diag * (0.08 + unit(s2 >> 16) as f32 * 0.14)).clamp(24.0, 210.0);
-        let tx = hx - dx_d as f32 * len;
-        let ty = hy - dy_d as f32 * len;
-        let env = (phase * std::f64::consts::PI).sin().clamp(0.0, 1.0) as f32;
-        if env < 0.05 {
-            continue;
-        }
-        let tail_col = if (s & 3) == 0 {
-            alert
-        } else if (s & 1) == 0 {
-            cols[1]
-        } else {
-            cols[3]
-        };
-        let mid = (hx - dx_d as f32 * len * 0.35, hy - dy_d as f32 * len * 0.35);
-        fb.line_aa((tx, ty), mid, tail_col, 0.55, 2.2, 0.32 * env, true);
-        fb.line_aa(mid, (hx, hy), cols[0], 0.95, 3.4, 0.92 * env, true);
-        fb.dot_glow(hx, hy, cols[0], 1.6, 5.4, 0.98 * env, true);
-    }
-}
-
 /// 4. Luminous open star cluster embedded in drifting translucent neon nebula clouds.
 fn gpu_nebula_cluster(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
     let (w, h) = (fb.w as f32, fb.h as f32);
@@ -559,272 +517,6 @@ fn gpu_nebula_cluster(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
         fb.dot_glow(px, py, rgb, r, r * 3.4, 0.85 * tw, true);
         if (s & 7) == 0 {
             draw_star_spikes(fb, px, py, r * 4.5 * tw, cols[0], 0.52 * tw);
-        }
-    }
-}
-
-/// 5. Relativistic magnetar & pulsar observatory: sweeping twin synchrotron jet beams,
-///    3D magnetic dipole field loops, tilted accretion rings, and harmonic pulse shockwaves.
-fn gpu_pulsar_array(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
-    let (w, h) = (fb.w as f32, fb.h as f32);
-    let cols = star_palette(pal);
-    let alert = color_rgb(pal.alert);
-    let t = tick as f64 * 0.028;
-    // Soft deep-space nebula backdrop wisps + rich distant twinkling cosmos.
-    for k in 0..6usize {
-        let s = mix(seed ^ 0x4455 ^ (k as u64).wrapping_mul(0x517c_c1b7));
-        let nx = (0.10 + unit(s) * 0.80) as f32 * w;
-        let ny = (0.12 + unit(s >> 16) * 0.76) as f32 * h;
-        let col = if k.is_multiple_of(2) { cols[2] } else { alert };
-        fb.dot_glow(nx, ny, col, 0.0, w.min(h) * 0.34, 0.10, true);
-    }
-    bg_sky_pinpoints(fb, seed ^ 0x4444, tick, &cols, 340);
-    // 3 sculpted relativistic pulsars: 1 dramatic hero foreground magnetar + 2 mid-ground pulsars.
-    let layout = [
-        (0.50f32, 0.50f32, 1.00f32, 0usize),
-        (0.19f32, 0.30f32, 0.56f32, 1usize),
-        (0.82f32, 0.70f32, 0.52f32, 2usize),
-    ];
-    for (fx, fy, scale, idx) in layout {
-        let s = mix(seed ^ (idx as u64 + 73).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let jx = (unit(s) as f32 - 0.5) * 0.08 * scale;
-        let jy = (unit(s >> 16) as f32 - 0.5) * 0.08 * scale;
-        let cx = (fx + jx) * w;
-        let cy = (fy + jy) * h;
-        let r_base = w.min(h) * 0.30 * scale;
-        let jet_col = match idx {
-            0 => cols[1],
-            1 => cols[2],
-            _ => cols[3],
-        };
-        let accent = if idx == 0 { cols[3] } else { alert };
-        draw_hero_pulsar_gpu(fb, cx, cy, r_base, s, t, jet_col, accent, cols[0]);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_hero_pulsar_gpu(
-    fb: &mut PixelFb,
-    cx: f32,
-    cy: f32,
-    rad: f32,
-    s: u64,
-    t: f64,
-    jet_col: [u8; 3],
-    accent: [u8; 3],
-    white: [u8; 3],
-) {
-    let spin_rate = 0.65 + unit(s >> 8) * 0.55;
-    let spin = t * spin_rate + unit(s >> 20) * TAU;
-    let tilt = (unit(s >> 12) - 0.5) * 0.95 + (spin * 0.35).sin() * 0.38;
-    // Soft magnetosphere glow aura (core_r = 0.0 for organic falloff).
-    fb.dot_glow(cx, cy, jet_col, 0.0, rad * 0.92, 0.22, true);
-    // 3 staggered concentric electromagnetic pulse shockwaves.
-    for w_idx in 0..3usize {
-        let phase = (unit(s >> 24) + t * 0.22 + w_idx as f64 / 3.0).fract() as f32;
-        let wr = rad * (0.14 + phase * 1.12);
-        let wa = (1.0 - phase).powi(2) * 0.56;
-        let wcol = if w_idx == 0 { jet_col } else { accent };
-        fb.ring_aa(cx, cy, wr, wcol, 0.75, 2.2, wa, true);
-    }
-    draw_pulsar_dipole_loops(fb, cx, cy, rad, tilt as f32, spin as f32, jet_col, accent);
-    draw_pulsar_accretion(fb, cx, cy, rad, tilt as f32, accent, white);
-    draw_pulsar_jets(
-        fb,
-        cx,
-        cy,
-        rad,
-        tilt as f32,
-        spin as f32,
-        t as f32,
-        jet_col,
-        white,
-    );
-    // Orbiting companion star + faint tidal plasma bridge.
-    let orb_r = rad * 0.62;
-    let oang = t * 0.75 + unit(s >> 4) * TAU;
-    let bx = cx + oang.cos() as f32 * orb_r;
-    let by = cy + oang.sin() as f32 * orb_r * 0.42;
-    fb.line_aa((cx, cy), (bx, by), accent, 0.5, 1.4, 0.22, true);
-    fb.dot_glow(bx, by, accent, 1.3, 4.4, 0.90, true);
-    fb.dot_glow(bx, by, white, 0.8, 1.8, 0.95, true);
-    // Incandescent neutron-star core + razor diffraction spikes.
-    let flare = 0.88 + 0.24 * (spin * 2.0).sin().abs() as f32;
-    fb.dot_glow(cx, cy, jet_col, 2.2 * flare, 10.5 * flare, 0.95, true);
-    fb.dot_glow(cx, cy, white, 1.4 * flare, 4.0 * flare, 1.0, true);
-    draw_star_spikes(
-        fb,
-        cx,
-        cy,
-        (rad * 0.24 * flare).clamp(10.0, 32.0),
-        white,
-        0.88,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_pulsar_dipole_loops(
-    fb: &mut PixelFb,
-    cx: f32,
-    cy: f32,
-    rad: f32,
-    tilt: f32,
-    spin: f32,
-    col_a: [u8; 3],
-    col_b: [u8; 3],
-) {
-    let (st, ct) = tilt.sin_cos();
-    for lobe in 0..4usize {
-        let side = if lobe < 2 { 1.0f32 } else { -1.0 };
-        let scale = if lobe.is_multiple_of(2) { 0.58 } else { 0.38 };
-        let col = if lobe.is_multiple_of(2) { col_a } else { col_b };
-        let squash = 0.55 + 0.42 * (spin + lobe as f32 * 0.8).cos().abs();
-        let mut prev = (cx, cy);
-        for k in 1..=22 {
-            let th = std::f32::consts::PI * k as f32 / 22.0;
-            let s = th.sin();
-            let r = rad * scale * s * s;
-            let lx = side * r * s * squash;
-            let ly = -r * th.cos();
-            let px = cx + lx * ct - ly * st;
-            let py = cy + lx * st + ly * ct;
-            fb.line_aa(prev, (px, py), col, 0.55, 1.2, 0.36 * s, true);
-            prev = (px, py);
-        }
-    }
-}
-
-fn draw_pulsar_accretion(
-    fb: &mut PixelFb,
-    cx: f32,
-    cy: f32,
-    rad: f32,
-    tilt: f32,
-    col: [u8; 3],
-    white: [u8; 3],
-) {
-    let (st, ct) = tilt.sin_cos();
-    for band in 0..2usize {
-        let rx = rad * (0.34 + band as f32 * 0.12);
-        let ry = rx * 0.24;
-        let mut prev: Option<(f32, f32)> = None;
-        for k in 0..=36 {
-            let (s, c) = (std::f32::consts::TAU * k as f32 / 36.0).sin_cos();
-            let lx = rx * c;
-            let ly = ry * s;
-            let pt = (cx + lx * ct - ly * st, cy + lx * st + ly * ct);
-            if let Some(a) = prev {
-                let doppler = 0.32 + 0.55 * (0.5 + 0.5 * c);
-                let c_use = if c > 0.55 && band == 0 { white } else { col };
-                fb.line_aa(a, pt, c_use, 0.72, 1.6, doppler, true);
-            }
-            prev = Some(pt);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_pulsar_jets(
-    fb: &mut PixelFb,
-    cx: f32,
-    cy: f32,
-    rad: f32,
-    tilt: f32,
-    spin: f32,
-    t: f32,
-    jet_col: [u8; 3],
-    white: [u8; 3],
-) {
-    let beam_ang = tilt + spin.sin() * 0.26;
-    let (sa, ca) = beam_ang.sin_cos();
-    let len = rad * 1.48;
-    let pulse = 0.78 + 0.22 * (spin * 2.0).cos().abs();
-    // Smooth tapered volumetric relativistic synchrotron jet cones out both poles.
-    for dir in [-1.0f32, 1.0] {
-        for fan in -6..=6i32 {
-            let off = fan as f32 * 0.015;
-            let (sf, cf) = (beam_ang + off).sin_cos();
-            let gauss = (-(fan * fan) as f32 * 0.14).exp();
-            let is_core = fan.abs() <= 1;
-            let col = if fan == 0 { white } else { jet_col };
-            let segs = [
-                (0.0f32, 0.38f32, 0.44f32),
-                (0.38, 0.74, 0.24),
-                (0.74, 1.06, 0.09),
-            ];
-            for (s0, s1, falloff) in segs {
-                let p0 = (cx + sf * len * s0 * dir, cy - cf * len * s0 * dir);
-                let p1 = (cx + sf * len * s1 * dir, cy - cf * len * s1 * dir);
-                let a = (if is_core {
-                    falloff * 1.65
-                } else {
-                    falloff * 0.95
-                }) * gauss
-                    * pulse;
-                fb.line_aa(
-                    p0,
-                    p1,
-                    col,
-                    if fan == 0 { 1.0 } else { 1.8 },
-                    3.2,
-                    a.min(0.92),
-                    true,
-                );
-            }
-        }
-        // Racing relativistic plasma knots streaming outward along each pole.
-        for k in 0..3usize {
-            let p =
-                ((t * 0.55 + k as f32 / 3.0 + if dir < 0.0 { 0.17 } else { 0.0 }) % 1.0).max(0.08);
-            let kx = cx + sa * len * p * dir;
-            let ky = cy - ca * len * p * dir;
-            let ka = (1.0 - p).powf(1.2) * 0.92;
-            fb.dot_glow(kx, ky, jet_col, 1.4, 5.4, ka, true);
-            fb.dot_glow(kx, ky, white, 0.8, 2.2, ka, true);
-        }
-    }
-}
-
-/// 6. Hyperdrive radial star-streaks accelerating seamlessly out of a central hyperspace lane.
-fn gpu_warp_tunnel(fb: &mut PixelFb, pal: Palette, seed: u64, tick: u64) {
-    let (w, h) = (fb.w as f32, fb.h as f32);
-    let (cx, cy) = (w * 0.5, h * 0.5);
-    let focal = cx.max(cy) * 0.72;
-    let cols = star_palette(pal);
-    let max_r = cx.hypot(cy);
-    // Faint expanding hyperspace ring pulses.
-    for k in 0..4usize {
-        let p = ((tick as f32 * 0.011 + k as f32 * 0.25) % 1.0).powf(1.65);
-        let r = 8.0 + p * max_r;
-        fb.ring_aa(cx, cy, r, cols[2], 0.55, 1.4, (1.0 - p) * 0.20, true);
-    }
-    let count = ((fb.w * fb.h) / 2400).clamp(180, 460);
-    for i in 0..count {
-        let s = mix(seed ^ (i as u64 + 101).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let s2 = mix(s ^ 0x517c_c1b7);
-        let (sa, ca) = (unit(s) * TAU).sin_cos();
-        let spread = 0.05 + unit(s2).powf(1.15) * 0.88;
-        let rate = 0.0085 + unit(s2 >> 16) * 0.0095;
-        let frac = (unit(s >> 14) + tick as f64 * rate).fract();
-        let z_now = (1.0 - frac * 0.94).max(0.05);
-        let z_tail = (z_now + 0.07 + 0.14 * frac).min(1.0);
-        let x0 = cx + (ca * spread / z_tail) as f32 * focal;
-        let y0 = cy + (sa * spread / z_tail) as f32 * focal;
-        let x1 = cx + (ca * spread / z_now) as f32 * focal;
-        let y1 = cy + (sa * spread / z_now) as f32 * focal;
-        let close = frac as f32;
-        let rgb = star_color(s, &cols);
-        fb.line_aa(
-            (x0, y0),
-            (x1, y1),
-            rgb,
-            0.55 + close * 0.65,
-            1.6 + close * 1.4,
-            0.28 + close * 0.70,
-            true,
-        );
-        if close > 0.55 {
-            fb.dot_glow(x1, y1, cols[0], 0.9 + close * 0.8, 3.0, 0.92, true);
         }
     }
 }
@@ -872,7 +564,64 @@ fn render_braille(
             let (px, py, ink, pri) = braille_star(mode, i, s, tick, cx, cy, w, h, focal, &inks);
             grid.dot(px, py, ink, pri);
         }
+        braille_mode_fx(grid, mode, seed, tick, &inks);
     });
+}
+
+fn braille_mode_fx(
+    grid: &mut braille::BrailleGrid,
+    mode: StarfieldMode,
+    seed: u64,
+    tick: u64,
+    inks: &[Color; 4],
+) {
+    let (w, h) = (grid.width(), grid.height());
+    match mode {
+        StarfieldMode::MeteorShower => {
+            let (rx, ry) = (w * 0.20, h * 0.12);
+            let diag = w.hypot(h);
+            for i in 0..8usize {
+                let s = mix(seed ^ (i as u64 + 19).wrapping_mul(0x517c_c1b7));
+                let p = (unit(s) + tick as f64 * (0.009 + unit(s >> 8) * 0.01)).fract();
+                let ang = 0.25 + unit(s >> 16) * 0.95;
+                let (dy, dx) = ang.sin_cos();
+                let dist = diag * (0.08 + p * 0.78);
+                let len = diag * 0.14 * (0.4 + p);
+                let head = (rx + dx * dist, ry + dy * dist);
+                let tail = (head.0 - dx * len, head.1 - dy * len);
+                grid.line(tail, head, if i < 2 { inks[2] } else { inks[1] }, 4);
+                grid.dot(head.0, head.1, inks[3], 5);
+            }
+        }
+        StarfieldMode::PulsarArray => {
+            let (cx, cy) = (w * 0.54, h * 0.52);
+            let rad = w.min(h) * 0.34;
+            let spin = tick as f64 * 0.03;
+            let ang = 0.44 + spin.sin() * 0.24;
+            let (sa, ca) = ang.sin_cos();
+            grid.ring((cx, cy), rad * 0.55, inks[2], 3);
+            grid.line(
+                (cx - sa * rad * 1.35, cy + ca * rad * 1.35),
+                (cx + sa * rad * 1.35, cy - ca * rad * 1.35),
+                inks[1],
+                4,
+            );
+            grid.dot(cx, cy, inks[3], 5);
+        }
+        StarfieldMode::WarpTunnel => {
+            let t = tick as f64 * 0.022;
+            let (vx, vy) = (
+                w * 0.5 + t.sin() * w * 0.08,
+                h * 0.5 + (t * 0.7).cos() * h * 0.08,
+            );
+            for k in 0..4usize {
+                let p = ((k as f64 * 0.25 + t * 0.4) % 1.0).powf(1.5);
+                let r = 3.0 + p * w.min(h) * 0.52;
+                grid.ring((vx, vy), r, if k % 2 == 0 { inks[0] } else { inks[1] }, 3);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

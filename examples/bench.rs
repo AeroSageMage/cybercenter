@@ -468,12 +468,17 @@ fn build_cases(theme: ThemeId) -> Vec<(String, ViewState)> {
         add(&mut out, tag, st);
     }
 
-    let mut galaxy = make_state(Some(Kind::Starfield), theme, DeskLayout::ControlDesk);
-    let id = galaxy.widget().id.clone();
-    galaxy
-        .starfield_modes
-        .insert(id, StarfieldMode::SpiralGalaxy);
-    add(&mut out, "starfield-galaxy", galaxy);
+    for (tag, mode) in [
+        ("starfield-galaxy", StarfieldMode::SpiralGalaxy),
+        ("starfield-meteors", StarfieldMode::MeteorShower),
+        ("starfield-pulsars", StarfieldMode::PulsarArray),
+        ("starfield-warp", StarfieldMode::WarpTunnel),
+    ] {
+        let mut st = make_state(Some(Kind::Starfield), theme, DeskLayout::ControlDesk);
+        let id = st.widget().id.clone();
+        st.starfield_modes.insert(id, mode);
+        add(&mut out, tag, st);
+    }
 
     for mode in OpsecMode::ALL {
         let mut st = make_state(Some(Kind::Opsec), theme, DeskLayout::ControlDesk);
