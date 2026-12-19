@@ -1,0 +1,28 @@
+# Whodis Domain Intel Workstation: cybercenter --demo --config examples/whodis-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "whodis"
+name = "Whodis Domain Intel"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "whodis-intel"
+kind = "whodis"
+title = ""
+accent = "green"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

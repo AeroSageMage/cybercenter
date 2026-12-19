@@ -1574,6 +1574,7 @@ pub struct Tracking {
     pub(crate) canyon_relief: crate::canyon_relief::Ctrl,
     pub(crate) ocean_cargo: crate::ocean_cargo_ctrl::CargoCtrl,
     pub(crate) polar_ice: crate::polar_ice_ctrl::IceCtrl,
+    pub whodis: crate::whodis_ctrl::WhodisCtrl,
     pub ext: crate::ext_ui::ExtCtrl,
 }
 impl Tracking {

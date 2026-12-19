@@ -14,7 +14,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 
 <p>
   <a href="https://github.com/masterhej/cybercenter/releases"><img src="https://img.shields.io/github/downloads/masterhej/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
-  <img src="https://img.shields.io/badge/Channels-81_Built--In-10b981" alt="81 Built-In Channels">
+  <img src="https://img.shields.io/badge/Channels-82_Built--In-10b981" alt="82 Built-In Channels">
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
   <img src="https://img.shields.io/badge/macOS-Apple_Silicon-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon">
@@ -154,7 +154,7 @@ Launch any dedicated single-observatory or research desk directly (swap `--demo`
 
 ---
 
-## All 81 Built-In Channels
+## All 82 Built-In Channels
 
 The default Control Wall displays **24 live channels** (`01–24`) on a condensed single-row rail. Press **`R`** on any slot to replace it with any built-in channel, toggle channels on/off in **`~` → Configurations → Channels**, or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
 
@@ -209,10 +209,11 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **RF Foundry** | Pure-Rust optional `rtl_tcp` (`CYBERCENTER_RTL_TCP`) or wideband synthetic I/Q engine: drag-orbit **3D Resonant-Cavity RF Occupancy Mesa**, circular **I/Q Constellation Loupe**, and 2D waterfall. |
 | **Kepler Transit Lab** | **NASA Kepler MAST Q2 DR25** long-cadence photometry (`TrES-2 b`, `Kepler-10 b`): phase-folded & single-transit light curves in ppm, per-passage event waterfall with gap honesty, and limb-darkened transiting star optic. |
 
-### Cybersecurity, Operator, Markets & Global Infrastructure *(21)*
+### Cybersecurity, Operator, Markets & Global Infrastructure *(22)*
 
 | Channel | Key Features |
 | --- | --- |
+| **Whodis Domain Intel** | Integrated **[Whodis v2](https://github.com/masterhej/whodis)** domain, IP, CIDR & ASN investigatory lab (bridges installed `whodis` CLI with a zero-dependency pure-Rust RDAP/DNS/HTTPS fallback): drag-orbit **3D Attribution Citadel**, **6-Axis Diagnostics Radar + Delegation Cascade + 12-Tile Hardening Matrix**, **3D DNS TTL Cathedral + Dual Lifespan Chronometer + Tech Stack Strata**, interactive **Orbital Pivot Graph** (`V` pivots + breadcrumb trail + semantic diff ledger), and inline **`[F] TARGET`** investigator modal. |
 | **Network Threats** | Live packet-ingress radar plotting curved attack trajectories from NetAPI Compromised IPs (~33.8k IPs across 170+ countries) & SANS ISC with real per-country `PROTO`, flow stages, and live `PCAP ▸` readouts. |
 | **Global Threats** | 3-section NetAPI Command Deck: rotating **3D World Threat Grid**, **2.5D Geo-Relief Cartography** (177 Natural Earth country polygons + 3D threat spike pylons), and **IP Analysis Stream + Random Deep Inspector**. |
 | **Market Tape** | Keyless Yahoo Finance 5-day hourly OHLCV candlesticks, EMA/volume history & intraday quotes (optional Finnhub live price overlay). |

@@ -39,6 +39,7 @@ pub mod tor_mesh;
 pub mod trace_lab;
 mod treasury;
 mod wave;
+pub mod whodis;
 pub(crate) use grid::PERIOD as GRID_PERIOD;
 mod radar;
 mod river;
@@ -1139,6 +1140,7 @@ fn ext_providers_w4(kind: Kind) -> &'static [&'static str] {
         Kind::RfFoundry => &["rf_foundry"],
         Kind::DsnNow => &["dsn_now"],
         Kind::FleetRack => &["fleet_rack"],
+        Kind::Whodis => &["whodis"],
         _ => &[],
     }
 }
@@ -1151,7 +1153,7 @@ fn ext_interval(id: &str) -> Option<u64> {
         "ocean_ais" | "baltic_ais" => 90,
         "net_recon" | "mempool" | "clock_orrery" | "harbor" => 45,
         "bgp_storm" | "ct_frontier" => 120,
-        "tor_mesh" | "ooni_pressure" | "cosmic_impact" | "gamma_lab" => 300,
+        "tor_mesh" | "ooni_pressure" | "cosmic_impact" | "gamma_lab" | "whodis" => 300,
         "patch_gravity" => 1800,
         _ => return None,
     })
@@ -1290,6 +1292,10 @@ fn fetch_ext_w4(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
             "AGENTLESS FLEET NDJSON RACK",
             ExtPayload::Fleet(Arc::new(fleet::collect_live())),
         ),
+        "whodis" => (
+            "WHODIS v2 + RDAP / DNS / TLS",
+            ExtPayload::Whodis(Arc::new(whodis::fetch_initial())),
+        ),
         _ => return None,
     };
     let mut s = snapshot(provider, source, now());
@@ -1315,6 +1321,7 @@ fn demo_ext_w4(key: &str) -> Option<crate::model::ExtPayload> {
         "rf_foundry" => ExtPayload::RfFoundry(Arc::new(rf_sdr::demo_rf_foundry())),
         "dsn_now" => ExtPayload::Dsn(Arc::new(dsn::demo_dsn())),
         "fleet_rack" => ExtPayload::Fleet(Arc::new(fleet::demo_fleet())),
+        "whodis" => ExtPayload::Whodis(Arc::new(whodis::demo_dossier(0))),
         _ => return None,
     })
 }

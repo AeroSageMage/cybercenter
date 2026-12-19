@@ -120,3 +120,6 @@ mod polar_ice_gpu;
 mod polar_ice_view;
 mod ridgecrest;
 mod transit_lab;
+pub mod whodis_ctrl;
+pub mod whodis_gpu;
+pub mod whodis_view;

@@ -796,6 +796,7 @@ pub enum ExtPayload {
     RfFoundry(Arc<crate::providers::rf_sdr::RfFoundrySnapshot>),
     Dsn(Arc<crate::providers::dsn::DsnSnapshot>),
     Fleet(Arc<crate::providers::fleet::FleetSnapshot>),
+    Whodis(Arc<crate::providers::whodis::WhodisDossier>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

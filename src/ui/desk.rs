@@ -220,6 +220,8 @@ fn fixed_origin(kind: Kind, mode: Mode) -> Option<&'static str> {
             Some("ARCHIVE")
         }
         Kind::OceanCargo => Some("AIS / REPLAY"),
+        Kind::Whodis if mode == Mode::Demo => Some("DEMO"),
+        Kind::Whodis => Some("WHODIS"),
         Kind::Scope if mode == Mode::Demo => Some("SIM"),
         Kind::Scope => Some("AUDIO"),
         Kind::Globe => Some("COMPOSITE"),
@@ -317,6 +319,15 @@ fn draw_active_chrome(
             return;
         }
         flight_controls(frame, inner, scene, hits);
+    }
+    if kind == Kind::Whodis && state.ops.whodis_search.active {
+        dialogs::whodis(
+            frame,
+            inner,
+            &state.ops.whodis_search,
+            &state.ops.whodis_session,
+        );
+        return;
     }
     register_pane_tabs(kind, inner, scene, hits);
     register_track_hits(kind, inner, scene, hits);

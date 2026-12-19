@@ -714,6 +714,18 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
         },
     ),
     (
+        Kind::Whodis,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Entity"),
+            orbit: false,
+            view: Some("Pivot/Demo"),
+            tour: Some("Tour/Lock"),
+            verb: Some("Target"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
         Kind::TransitLab,
         WidgetKeys {
             tab: Some("Target"),

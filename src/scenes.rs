@@ -92,6 +92,7 @@ pub enum Kind {
     CanyonRelief,
     TransitLab,
     Ridgecrest,
+    Whodis,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -176,6 +177,7 @@ pub const PANELS: &[Kind] = &[
     Kind::CanyonRelief,
     Kind::TransitLab,
     Kind::Ridgecrest,
+    Kind::Whodis,
 ];
 
 impl Kind {
@@ -262,6 +264,7 @@ impl Kind {
             "canyon_relief",
             "transit_lab",
             "ridgecrest",
+            "whodis",
         ];
         KEYS[self as usize]
     }
@@ -348,6 +351,7 @@ impl Kind {
             "SEAFLOOR CANYON ATLAS",
             "KEPLER TRANSIT LAB",
             "RIDGECREST RUPTURE REPLAY",
+            "WHODIS DOMAIN INTEL",
         ];
         TITLES[self as usize]
     }
@@ -435,6 +439,7 @@ impl Kind {
             "NOAA ETOPO 2022 3D seafloor canyon relief & linked Monterey/Hudson transects",
             "NASA Kepler Q2 photometry, per-passage waterfall and phase-folded transit light curves",
             "USGS 2019 Ridgecrest 3D subsurface finite-fault slip replay & first-week aftershock catalog",
+            "Whodis v2 domain investigation: 3D attribution citadel, 6-axis diagnostics radar, DNS/stack & pivot graph",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -442,6 +447,7 @@ impl Kind {
     pub fn source_key(self) -> Option<&'static str> {
         match self {
             Self::OceanCargo => Some("ocean_ais"),
+            Self::Whodis => Some("whodis"),
             Self::Satellites => Some("satellites"),
             Self::Flights => Some("flights"),
             Self::Threats | Self::GlobalThreats => Some("threats"),
@@ -625,6 +631,7 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::CanyonRelief => crate::canyon_relief::render(buf, rect, state),
         Kind::TransitLab => crate::transit_lab::render(buf, rect, state),
         Kind::Ridgecrest => crate::ridgecrest::render(buf, rect, state),
+        Kind::Whodis => crate::whodis_view::render(buf, rect, state),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::render(buf, rect, other, state)
         }

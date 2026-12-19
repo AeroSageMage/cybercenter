@@ -88,6 +88,12 @@ Embedded planetary and geophysical benchmark fixtures:
   GPR browse radargram (NASA PDS Geosciences Node).
 - Event Horizon Telescope 2017 M87* published VLBI station ECEF coordinates
   (https://eventhorizontelescope.org/for-astronomers/data).
+
+Whodis Domain Investigation Suite integration
+https://github.com/masterhej/whodis
+Copyright (c) Aleksandr Oreskin / CYBERFRACTURE.COM, distributed under the MIT License.
+Cybercenter optionally bridges the `whodis` v2 CLI JSON report schema (`schema_version: 6`)
+with a built-in pure-Rust RDAP / RFC 1035 DNS / HTTPS fallback engine.
 - Fintraffic Digitraffic Marine AIS v1 & Port Call v2 open data
   (https://www.digitraffic.fi/en/marine/, CC BY 4.0).
 - German Federal Office for Radiation Protection (BfS) ODL / EURDEP ambient

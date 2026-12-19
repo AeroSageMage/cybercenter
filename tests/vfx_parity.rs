@@ -924,6 +924,7 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::CanyonRelief,
         Kind::TransitLab,
         Kind::Ridgecrest,
+        Kind::Whodis,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -949,6 +950,7 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/canyon-relief.toml",
         "examples/transit-lab.toml",
         "examples/ridgecrest.toml",
+        "examples/whodis-desk.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));

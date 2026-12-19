@@ -200,6 +200,8 @@ pub struct ViewOpsState {
     pub loupe: bool,
     pub loupe_cell: Option<(u16, u16)>,
     pub focus: Option<crate::focus::FocusContext>,
+    pub whodis_search: crate::whodis_ctrl::WhodisSearch,
+    pub whodis_session: crate::whodis_ctrl::WhodisSession,
 }
 
 pub struct ViewState {
@@ -538,6 +540,7 @@ impl ViewState {
             | Kind::CanyonRelief
             | Kind::TransitLab
             | Kind::Ridgecrest => self.track_rd_option_a(kind, raw, op),
+            Kind::Whodis => self.track_whodis(raw, op),
             Kind::Scope => {
                 if let crate::keymap::WidgetOp::Tab(delta) = op {
                     let id = self.widget().id.clone();
@@ -895,6 +898,95 @@ impl ViewState {
                 }
                 true
             }
+            MapPick::Whodis(click) => {
+                self.apply_whodis_click(widget, data, click);
+                true
+            }
+        }
+    }
+
+    fn track_whodis(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        let w = self.widget().clone();
+        let data = widget_snapshots(self, &w, raw);
+        let tick = widget_tick(self, &w);
+        let ctrl_before = self
+            .tracking
+            .get(&w.id)
+            .map(|t| t.whodis)
+            .unwrap_or_default();
+        let d = crate::whodis_view::active_dossier(
+            &data,
+            &self.ops.whodis_session,
+            ctrl_before.demo_idx,
+        );
+        let len = crate::whodis_view::item_count(&d, ctrl_before.view);
+        let ctrl = {
+            let t = self.tracking.entry(w.id).or_default();
+            t.whodis.action(op, len, tick);
+            t.whodis
+        };
+        if let Some(ent) =
+            crate::whodis_view::focus_for(&data, &self.ops.whodis_session, ctrl, tick)
+        {
+            let summary = ent.short_label();
+            self.ops.focus = Some(crate::focus::FocusContext {
+                entity: ent,
+                source: Kind::Whodis,
+                set_at: self.clock(),
+                summary,
+            });
+        }
+    }
+
+    fn apply_whodis_click(
+        &mut self,
+        widget: &Widget,
+        data: &dyn SnapshotLookup,
+        click: crate::whodis_view::WhodisClick,
+    ) {
+        use crate::whodis_view::WhodisClick::*;
+        let tick = widget_tick(self, widget);
+        let cur = self
+            .tracking
+            .get(&widget.id)
+            .map(|t| t.whodis)
+            .unwrap_or_default();
+        let d = crate::whodis_view::active_dossier(data, &self.ops.whodis_session, cur.demo_idx);
+        let len = crate::whodis_view::item_count(&d, cur.view);
+        match click {
+            View(v) => {
+                let c = &mut self.tracking.entry(widget.id.clone()).or_default().whodis;
+                c.view = v;
+                c.item = 0;
+            }
+            OpenSearch => self.ops.whodis_search.open(&d.target),
+            ToggleTour => self
+                .tracking
+                .entry(widget.id.clone())
+                .or_default()
+                .whodis
+                .action(crate::keymap::WidgetOp::Tour, len, tick),
+            Item(idx) if len > 0 => {
+                let c = &mut self.tracking.entry(widget.id.clone()).or_default().whodis;
+                c.item = idx % len;
+                c.pinned = true;
+            }
+            Item(_) => {}
+        }
+        let ctrl = self
+            .tracking
+            .get(&widget.id)
+            .map(|t| t.whodis)
+            .unwrap_or_default();
+        if let Some(ent) = crate::whodis_view::focus_for(data, &self.ops.whodis_session, ctrl, tick)
+        {
+            let summary = ent.short_label();
+            self.ops.focus = Some(crate::focus::FocusContext {
+                entity: ent,
+                source: Kind::Whodis,
+                set_at: self.clock(),
+                summary,
+            });
         }
     }
 
@@ -1113,6 +1205,7 @@ enum MapPick {
     Planetary(PlanetaryClick),
     RdArchive(RdArchivePick),
     Ext(crate::ext_ui::ExtClick),
+    Whodis(crate::whodis_view::WhodisClick),
 }
 
 enum RdArchivePick {
@@ -1569,7 +1662,8 @@ fn find_map_pick(
         | Kind::OceanCargo
         | Kind::CanyonRelief
         | Kind::TransitLab
-        | Kind::Ridgecrest => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        | Kind::Ridgecrest
+        | Kind::Whodis => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::pick_click(other, inner, col, row_y)
                 .map_or(MapPick::None, MapPick::Ext)
@@ -1694,6 +1788,9 @@ fn find_rd_option_a_pick(
             .map_or(MapPick::None, |p| {
                 MapPick::RdArchive(RdArchivePick::Ridgecrest(p))
             }),
+        Kind::Whodis => {
+            crate::whodis_view::pick_click(inner, col, row_y).map_or(MapPick::None, MapPick::Whodis)
+        }
         _ => MapPick::None,
     }
 }
@@ -1763,82 +1860,88 @@ pub fn draw_with_fx(
         state.reduced_color,
         state.config.crt_scanlines,
     );
-    if state.flight_search.active
-        || matches!(
-            state.screen,
-            Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector { .. } | Screen::Help
-        )
-    {
+    if should_suppress_kitty(state) {
         crate::holo::kitty::suppress_frame();
     }
     let replaying = !matches!(state.ops.dvr_mode, crate::dvr::DvrMode::Live);
     crate::dvr::with_replay(replaying, || {
-        crate::focus::with_focus(state.ops.focus.as_ref(), || {
-            theme::with_palette(pal, || {
-                theme::fill(frame.buffer_mut(), area, theme::BASE);
-                match &state.screen {
-                    Screen::Settings(settings) => {
-                        desk::draw_into(frame, state, snapshots, hits);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                        settings.draw_with_state(frame, state.mode, &state.ai_usage);
-                        let rect = theme::dialog_rect(area, crate::commands::MENU_SIZE);
-                        crate::palette::remap_buffer(
+        crate::whodis_ctrl::with_session(Some(&state.ops.whodis_session), || {
+            crate::focus::with_focus(state.ops.focus.as_ref(), || {
+                theme::with_palette(pal, || {
+                    theme::fill(frame.buffer_mut(), area, theme::BASE);
+                    match &state.screen {
+                        Screen::Settings(settings) => {
+                            desk::draw_into(frame, state, snapshots, hits);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                            settings.draw_with_state(frame, state.mode, &state.ai_usage);
+                            let rect = theme::dialog_rect(area, crate::commands::MENU_SIZE);
+                            crate::palette::remap_buffer(
+                                frame.buffer_mut(),
+                                rect,
+                                settings.preview_palette(),
+                            );
+                        }
+                        Screen::Picker { query, cursor } => {
+                            dialogs::picker(frame, state, snapshots, query, *cursor);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                        }
+                        Screen::Commands { query, cursor } => {
+                            desk::draw_into(frame, state, snapshots, hits);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                            let rect = dialogs::commands(frame, state, query, *cursor);
+                            crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                        }
+                        Screen::Inspector { scroll } => {
+                            desk::draw_into(frame, state, snapshots, hits);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                            let data = instance_snapshots(state, state.selected, snapshots);
+                            let rect = dialogs::inspector(frame, state, &data, *scroll);
+                            crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                        }
+                        Screen::Help => {
+                            desk::draw_into(frame, state, snapshots, hits);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                            let rect = dialogs::help(frame, state);
+                            crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                        }
+                        _ => {
+                            desk::draw_into(frame, state, snapshots, hits);
+                            remap_skip(frame.buffer_mut(), area, pal);
+                        }
+                    }
+                    if let Some((engine, dt_ms)) = fx {
+                        engine.process(
+                            dt_ms,
                             frame.buffer_mut(),
-                            rect,
-                            settings.preview_palette(),
+                            area,
+                            state.config.fx_transitions && !state.paused,
+                            state.reduced_color,
                         );
                     }
-                    Screen::Picker { query, cursor } => {
-                        dialogs::picker(frame, state, snapshots, query, *cursor);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                    }
-                    Screen::Commands { query, cursor } => {
-                        desk::draw_into(frame, state, snapshots, hits);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                        let rect = dialogs::commands(frame, state, query, *cursor);
-                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-                    }
-                    Screen::Inspector { scroll } => {
-                        desk::draw_into(frame, state, snapshots, hits);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                        let data = instance_snapshots(state, state.selected, snapshots);
-                        let rect = dialogs::inspector(frame, state, &data, *scroll);
-                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-                    }
-                    Screen::Help => {
-                        desk::draw_into(frame, state, snapshots, hits);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                        let rect = dialogs::help(frame, state);
-                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-                    }
-                    _ => {
-                        desk::draw_into(frame, state, snapshots, hits);
-                        remap_skip(frame.buffer_mut(), area, pal);
-                    }
-                }
-                if let Some((engine, dt_ms)) = fx {
-                    engine.process(
-                        dt_ms,
-                        frame.buffer_mut(),
-                        area,
-                        state.config.fx_transitions && !state.paused,
-                        state.reduced_color,
-                    );
-                }
-                crate::holo::skip_rects(|rects| {
-                    crate::fx::apply_scanlines_skip(
-                        frame.buffer_mut(),
-                        area,
-                        pal,
-                        state.config.crt_scanlines,
-                        state.reduced_color,
-                        rects,
-                    );
+                    crate::holo::skip_rects(|rects| {
+                        crate::fx::apply_scanlines_skip(
+                            frame.buffer_mut(),
+                            area,
+                            pal,
+                            state.config.crt_scanlines,
+                            state.reduced_color,
+                            rects,
+                        );
+                    });
+                    finish_display(frame, area, state, pal);
                 });
-                finish_display(frame, area, state, pal);
             });
         });
     });
+}
+
+fn should_suppress_kitty(state: &ViewState) -> bool {
+    state.flight_search.active
+        || state.ops.whodis_search.active
+        || matches!(
+            state.screen,
+            Screen::Settings(_) | Screen::Commands { .. } | Screen::Inspector { .. } | Screen::Help
+        )
 }
 
 fn remap_skip(buf: &mut ratatui::buffer::Buffer, area: Rect, pal: crate::palette::Palette) {
@@ -2091,6 +2194,7 @@ fn instance_snapshots<'a>(
             | Kind::CanyonRelief
             | Kind::TransitLab
             | Kind::Ridgecrest
+            | Kind::Whodis
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -2632,6 +2736,11 @@ fn rd_option_a_source_lines(kind: Kind) -> Option<Vec<String>> {
             crate::ridgecrest::URL.into(),
             "Single-plane inversion and separate first-week ComCat window. Modeled slip is not observed surface offset.".into(),
         ],
+        Kind::Whodis => vec![
+            "WHODIS v2 // WEB HOST OBSERVATORY DOMAIN INVESTIGATION SUITE".into(),
+            "https://github.com/masterhej/whodis  |  RDAP / WHOIS / RFC 1035 DNS / TLS / WAPPALYZER".into(),
+            "Uses installed `whodis` CLI (`CYBERCENTER_WHODIS_BIN` / PATH) with zero-dependency pure-Rust RDAP+DNS+HTTPS fallback.".into(),
+        ],
         Kind::TransitLab => vec![
             "NASA KEPLER / MAST DR25 Q2 LONG CADENCE".into(),
             crate::transit_lab::URL.into(),
@@ -2667,6 +2776,16 @@ fn rd_option_a_source_lines(kind: Kind) -> Option<Vec<String>> {
 }
 
 fn source_lines(kind: Kind, snapshots: &dyn SnapshotLookup, clock: u64) -> Vec<String> {
+    if kind == Kind::Whodis {
+        let mut lines = rd_option_a_source_lines(kind).unwrap_or_default();
+        let d = crate::whodis_ctrl::with_active_session(|sess| {
+            let empty = crate::whodis_ctrl::WhodisSession::default();
+            crate::whodis_view::active_dossier(snapshots, sess.unwrap_or(&empty), 0)
+        });
+        lines.push(String::new());
+        lines.extend(crate::whodis_view::inspector_lines(&d));
+        return lines;
+    }
     if let Some(lines) = rd_option_a_source_lines(kind) {
         return lines;
     }

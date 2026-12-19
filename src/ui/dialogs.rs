@@ -144,6 +144,48 @@ pub(super) fn flights(
     );
 }
 
+pub(super) fn whodis(
+    frame: &mut Frame,
+    area: Rect,
+    search: &crate::whodis_ctrl::WhodisSearch,
+    session: &crate::whodis_ctrl::WhodisSession,
+) {
+    let suggestions = search.suggestions(&session.history);
+    let count = format!("{} TARGETS", suggestions.len());
+    let inner = theme::dialog(
+        frame,
+        area,
+        (84, 16),
+        "WHODIS // DOMAIN · IP · CIDR · ASN INVESTIGATOR",
+        &count,
+    );
+    if inner.is_empty() {
+        return;
+    }
+    let inner = inset(inner, 1, 0);
+    search_input(
+        frame,
+        inner,
+        "?",
+        &search.query,
+        "Type domain, URL, IPv4/IPv6, CIDR, or AS13335 then press Enter",
+    );
+    let list = list_area(inner);
+    let cursor = search.cursor.min(suggestions.len().saturating_sub(1));
+    let offset = (cursor + 1).saturating_sub(list.height as usize);
+    let end = (offset + usize::from(list.height)).min(suggestions.len());
+    let entries: Vec<(&str, &str)> = suggestions[offset..end]
+        .iter()
+        .map(|(t, d)| (t.as_str(), d.as_str()))
+        .collect();
+    results(frame, list, &entries, cursor.saturating_sub(offset));
+    hint(
+        frame,
+        inner,
+        &format!("Enter Run  ↑↓ Pick  Esc Close  {}", search.status),
+    );
+}
+
 fn preview_widget(frame: &mut Frame, r: Rect, state: &ViewState, raw: &Sources, kind: Kind) {
     if state.config.is_channel_disabled(kind) {
         let inner = theme::plate(frame, r, "PREVIEW", "[OFF]", AMBER);

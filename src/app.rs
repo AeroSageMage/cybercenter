@@ -29,6 +29,7 @@ use std::{
 };
 
 type FlightLookupRx = std::sync::mpsc::Receiver<(String, Result<Vec<crate::model::Point>, String>)>;
+type WhodisLookupRx = std::sync::mpsc::Receiver<crate::providers::whodis::WhodisDossier>;
 
 pub struct App {
     pub view: ViewState,
@@ -55,6 +56,7 @@ pub struct App {
     quit_armed_at: Option<Instant>,
     demo_sig_cache: Option<(u64, u64, BTreeMap<String, Snapshot>)>,
     flight_lookup_rx: Option<FlightLookupRx>,
+    whodis_lookup_rx: Option<WhodisLookupRx>,
     ai_poller: Option<crate::ai_usage::AiUsagePoller>,
     dirty: bool,
 }
@@ -170,6 +172,7 @@ impl App {
             quit_armed_at: None,
             demo_sig_cache: None,
             flight_lookup_rx: None,
+            whodis_lookup_rx: None,
             ai_poller: None,
             dirty: true,
         };
@@ -208,6 +211,7 @@ impl App {
         let mut changed = !self.view.paused || self.fx.is_active();
         changed |= self.poll_feeds();
         changed |= self.poll_flight_lookup();
+        changed |= self.poll_whodis_lookup();
         let listen = self.view.mode != Mode::Demo && self.view.audio_visible();
         self.audio.update(listen, &mut self.view.audio);
         self.last_dt_ms = u32::try_from(delta.as_millis())
@@ -403,6 +407,101 @@ impl App {
         });
     }
 
+    fn poll_whodis_lookup(&mut self) -> bool {
+        let Some(rx) = &self.whodis_lookup_rx else {
+            return false;
+        };
+        let Ok(dossier) = rx.try_recv() else {
+            return false;
+        };
+        self.whodis_lookup_rx = None;
+        self.apply_whodis_dossier(dossier);
+        true
+    }
+
+    fn apply_whodis_dossier(&mut self, dossier: crate::providers::whodis::WhodisDossier) {
+        let key = format!("{}:whodis", self.view.widget().id);
+        let mut snap = crate::model::Snapshot {
+            id: "whodis".into(),
+            source: dossier.origin.badge().into(),
+            observed: dossier.observed_unix,
+            fetched: dossier.observed_unix,
+            ..Default::default()
+        };
+        self.view.ops.whodis_session.complete(dossier);
+        if let Some(active) = &self.view.ops.whodis_session.active {
+            snap.ext = Some(std::sync::Arc::new(crate::model::ExtPayload::Whodis(
+                std::sync::Arc::clone(active),
+            )));
+            self.snapshots.insert(key, snap);
+        }
+        self.fx.trigger_pulse(self.screen_area, false);
+    }
+
+    fn start_whodis_lookup(&mut self, target: String) {
+        if self.view.mode == Mode::Demo {
+            let d = crate::providers::whodis::demo_for_target(&target);
+            self.apply_whodis_dossier(d);
+            return;
+        }
+        self.view
+            .ops
+            .whodis_session
+            .begin_scan(&target, self.view.tick);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.whodis_lookup_rx = Some(rx);
+        std::thread::spawn(move || {
+            let dossier = crate::providers::whodis::investigate_live(&target);
+            let _ = tx.send(dossier);
+        });
+    }
+
+    fn open_whodis_search(&mut self) {
+        if self.screen_tracks() && self.view.widget().kind == Kind::Whodis {
+            let cur = self
+                .view
+                .ops
+                .whodis_session
+                .active
+                .as_deref()
+                .map_or("", |d| d.target.as_str())
+                .to_string();
+            self.view.ops.whodis_search.open(&cur);
+            self.mouse.reset();
+        }
+    }
+
+    fn whodis_pivot_or_cycle(&mut self) {
+        let w = self.view.widget().clone();
+        let ctrl = self
+            .view
+            .tracking
+            .get(&w.id)
+            .map(|t| t.whodis)
+            .unwrap_or_default();
+        let d = crate::whodis_view::active_dossier(
+            &self.snapshots,
+            &self.view.ops.whodis_session,
+            ctrl.demo_idx,
+        );
+        if let Some(target) = crate::whodis_view::selected_pivot(&d, ctrl, self.view.tick)
+            && ctrl.view == crate::whodis_ctrl::WhodisView::PivotGraph
+        {
+            self.start_whodis_lookup(target);
+            return;
+        }
+        self.view.track(&self.snapshots, WidgetOp::View);
+        if self.view.mode == Mode::Demo {
+            let idx = self
+                .view
+                .tracking
+                .get(&w.id)
+                .map_or(0, |t| t.whodis.demo_idx);
+            let next = crate::providers::whodis::demo_dossier(idx);
+            self.apply_whodis_dossier(next);
+        }
+    }
+
     fn merge_locked_flight(&mut self, point: crate::model::Point) {
         let key = format!("{}:flights", self.view.widget().id);
         let Some(snap) = self.snapshots.get_mut(&key) else {
@@ -458,6 +557,7 @@ impl App {
         }
         if self.view.config.rotation.enabled
             && !self.view.flight_search.active
+            && !self.view.ops.whodis_search.active
             && matches!(self.view.screen, Screen::Dashboard)
             && self.view.nav.focus == FocusMode::Mainframe
         {
@@ -616,6 +716,19 @@ impl App {
             }
             return false;
         }
+        if self.view.ops.whodis_search.active {
+            self.disarm_quit();
+            if key.modifiers.contains(event::KeyModifiers::CONTROL) {
+                return false;
+            }
+            let hist = self.view.ops.whodis_session.history.clone();
+            if let crate::whodis_ctrl::WhodisSearchAction::Investigate(target) =
+                self.view.ops.whodis_search.handle_key(key.code, &hist)
+            {
+                self.start_whodis_lookup(target);
+            }
+            return false;
+        }
         match self.view.screen {
             Screen::Picker { .. } | Screen::Commands { .. } => {
                 self.disarm_quit();
@@ -690,6 +803,10 @@ impl App {
         self.dirty = true;
         if self.view.flight_search.active {
             self.view.flight_search.append(text);
+            return;
+        }
+        if self.view.ops.whodis_search.active {
+            self.view.ops.whodis_search.append(text);
             return;
         }
         match &mut self.view.screen {
@@ -914,6 +1031,8 @@ impl App {
         let kind = self.view.widget().kind;
         match (kind, op) {
             (Kind::Flights, WidgetOp::Verb) => self.open_flight_search(),
+            (Kind::Whodis, WidgetOp::Verb) => self.open_whodis_search(),
+            (Kind::Whodis, WidgetOp::View) => self.whodis_pivot_or_cycle(),
             (Kind::Opsec, WidgetOp::Verb) => {
                 self.view.track(&self.snapshots, op);
                 self.fx.trigger_pulse(self.screen_area, false);
@@ -1174,7 +1293,10 @@ impl App {
             self.view.ops.loupe_cell = Some((event.column, event.row));
             self.dirty = true;
         }
-        if self.view.flight_search.active || !self.screen_tracks() {
+        if self.view.flight_search.active
+            || self.view.ops.whodis_search.active
+            || !self.screen_tracks()
+        {
             return;
         }
         let now_ms = self.started.elapsed().as_millis() as u64;
@@ -1322,6 +1444,7 @@ impl App {
                 | Kind::CanyonRelief
                 | Kind::TransitLab
                 | Kind::Ridgecrest
+                | Kind::Whodis
         ) || (kind == Kind::OceanDrifters
             && self
                 .view
@@ -1456,6 +1579,11 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.ridgecrest.is_3d()),
+            Kind::Whodis => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.whodis.view.is_3d()),
             Kind::SolarButterfly => self
                 .view
                 .tracking
