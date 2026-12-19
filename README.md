@@ -3,7 +3,7 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-52 live &amp; procedural channels powered by the SIMD/multi-threaded <strong>HOLOCORE v3</strong> Kitty GPU + Braille pixel engine, keyless live planetary/geophysical/space/cyber feeds, beyond-<code>btop</code> 6-page hardware telemetry, real-time PipeWire/PulseAudio/Core Audio/WASAPI DSP, and a 6-view holographic OPSEC mainframe — packed into one zero-dependency native Rust binary.<br>
+76 live &amp; procedural channels powered by the SIMD/multi-threaded <strong>HOLOCORE v3</strong> Kitty GPU + Braille pixel engine, keyless live planetary/space/earth/cyber/RF feeds, local operator &amp; SRE diagnostics, <strong>BLACK BOX Chrono-DVR</strong> time-travel scrubbing, <strong>SYNAPSE LENS</strong> cross-channel brushing, beyond-<code>btop</code> 6-page hardware telemetry, real-time PipeWire/PulseAudio/Core Audio/WASAPI DSP, and a 6-view holographic OPSEC mainframe — packed into one zero-dependency native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -14,7 +14,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 
 <p>
   <a href="https://github.com/masterhej/cybercenter/releases"><img src="https://img.shields.io/github/downloads/masterhej/cybercenter/total?label=Downloads&amp;color=2dd4bf" alt="Total Downloads"></a>
-  <img src="https://img.shields.io/badge/Channels-52_Built--In-10b981" alt="52 Built-In Channels">
+  <img src="https://img.shields.io/badge/Channels-76_Built--In-10b981" alt="76 Built-In Channels">
   <img src="https://img.shields.io/badge/Rust-1.99%2B-f97316?logo=rust&amp;logoColor=white" alt="Rust 1.99+">
   <img src="https://img.shields.io/badge/Linux-x86__64%20%7C%20aarch64-22c55e?logo=linux&amp;logoColor=white" alt="Linux x86_64 and aarch64">
   <img src="https://img.shields.io/badge/macOS-Apple_Silicon-64748b?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon">
@@ -89,6 +89,7 @@ cybercenter --demo                                  # 100% offline deterministic
 cybercenter --theme amber_crt --layout command_grid # Choose phosphor theme & desk layout
 cybercenter --fps 60                                # Target 1..60 FPS (default 30)
 cybercenter --ascii                                 # Strict 7-bit ASCII / universal terminal fallback
+cybercenter --emit-host-json                        # Emit one NDJSON telemetry line for SSH Fleet Rack piping
 CYBERCENTER_KITTY_ZLIB=1 cybercenter                # Compressed Kitty Direct graphics over slow SSH
 ```
 
@@ -109,6 +110,9 @@ Launch any dedicated single-observatory or research desk directly (swap `--demo`
 | [`examples/radio-desk.toml`](examples/radio-desk.toml) | NOAA SWPC **D-RAP HF Radio Absorption** 3D ionosphere & propagation rail |
 | [`examples/fireball-desk.toml`](examples/fireball-desk.toml) | NASA/JPL **CNEOS Bolides** 3D airburst archive (Chelyabinsk & global meteors) |
 | [`examples/exoplanet-desk.toml`](examples/exoplanet-desk.toml) | NASA **Exoplanet Atlas** habitable-zone & 3D galactic star map |
+| [`examples/solar-butterfly-desk.toml`](examples/solar-butterfly-desk.toml) | NASA Marshall **Solar Butterfly** 140-year sunspot spectrogram & 3D Solar Magnetic Dynamo |
+| [`examples/saturn-occultation-desk.toml`](examples/saturn-occultation-desk.toml) | Cassini UVIS **Saturn Rings** 3D optical-depth ring system & EUV occultation laser |
+| [`examples/subsurface-lab.toml`](examples/subsurface-lab.toml) | Mars Perseverance **RIMFAX Jezero GPR** 3D trench & **Apollo 15/17** lunar thermal boreholes |
 | [`examples/research-wall.toml`](examples/research-wall.toml) | Two-desk 12-widget **HOLOCORE GPU Research Wall** (`[` / `]` flips desks) |
 
 > [!TIP]
@@ -140,15 +144,16 @@ Launch any dedicated single-observatory or research desk directly (swap `--demo`
 | **Beyond-`btop` 6-Page Telemetry** | Dedicated `Overview`, `Cores`, `Memory`, `GPU` (Linux AMD/Intel `drm`/`hwmon` + NVIDIA `nvidia-smi`; macOS Apple Silicon/discrete `IOAccelerator`; Windows display registry + `nvidia-smi`), `Net & I/O`, and interactive sortable `Tasks` via native OS APIs (`procfs`, Mach/`sysctl`/`libproc`, Win32/NT). |
 | **Real-Time Audio DSP Deck** | Native PipeWire/PulseAudio (Linux), Core Audio (macOS), and WASAPI (Windows) capture driving a 7-mode analyzer (`Waveform`, `512-pt FFT`, `L×R XY Phase Goniometer`, `64-Band HDR Waterfall`, `360° Polar Radar`, `Dual VU+RTA`, `3D Wave Terrain`) plus cross-channel audio reactivity. |
 | **Two-Stage WASD Focus & Pluggable Top Bar** | Left-hand `WASD` + arrow navigation with clean `Mainframe → Widget → Fullscreen` engagement (`E`/`Enter`, `Esc`), click-to-lock target tracking across every touring channel, and a flush 1-row HOLOCORE Top Bar with an optional vendor-neutral local **Usage HUD** (off by default; bring your own JSON snapshot or local script). |
+| **BLACK BOX DVR · SYNAPSE LENS · Optical Post-FX** | `Ctrl+R` opens an in-memory 32 MiB byte-accounted **Chrono-DVR** ring to scrub/replay snapshots and export compressed `CCR1` cassettes; **SYNAPSE LENS** links clicked/selected IPs, ASNs, prefixes, PIDs, domains, and MMSIs across panes (`Shift+Y` OSC-52 copies safe read-only commands); opt-in **P31 CRT Phosphor Afterglow** (`Shift+P`) & **2.5× Optical Focus Loupe** (`Shift+L`). |
 | **One Native Binary, Zero Bloat** | Single stripped static Linux `musl` (~6 MiB), native macOS ARM64 Mach-O (~5 MiB), or native Windows x64 PE (~6 MiB) executable — zero runtime dependencies, zero telemetry, private `0600`/user-ACL credential storage, and lean 1–24 widget custom dashboards. |
 
 ---
 
-## All 52 Built-In Channels
+## All 76 Built-In Channels
 
-The default Control Wall displays **24 live channels** (`01–24`) on a condensed single-row rail. Press **`R`** on any slot to replace it with any of the **52 built-in channels**, toggle channels on/off in **`~` → Configurations → Channels**, or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
+The default Control Wall displays **24 live channels** (`01–24`) on a condensed single-row rail. Press **`R`** on any slot to replace it with any of the **76 built-in channels**, toggle channels on/off in **`~` → Configurations → Channels**, or build up to 99 custom multi-page dashboards (`F1`–`F12`, `[` / `]`).
 
-### Earth, Ocean & Atmosphere Observatories *(13)*
+### Earth, Ocean & Atmosphere Observatories *(17)*
 
 | Channel | Key Features & Interactive Views (`A`/`D` · `W`/`S` · `F` · `T` · Drag 3D) |
 | --- | --- |
@@ -165,8 +170,12 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **River Gauge** | USGS Water Data continuous 24h streamflow discharge (`ft³/s`) and gauge height (`ft`) marking provisional observations and gaps. |
 | **Air Quality** | Open-Meteo / CAMS ENSEMBLE current & 48h US AQI, PM2.5, and PM10 multi-city comparison. |
 | **Grid Pulse** | NESO Great Britain half-hourly carbon-intensity actuals & 48h forecast paired with a 3D HV Substation generation-mix manifold. |
+| **Subsurface Lab** | Dual-world (`F` toggle) subsurface observatory: Mars 2020 Perseverance **RIMFAX Sol 909 Jezero Crater** 3D cutaway GPR trench + rover radar cone & **Apollo 15/17 1973** lunar borehole thermal shafts. |
+| **Harbor Basin** | Verified keyless Fintraffic Digitraffic Marine **Baltic / Finland AIS** 2.5D Admiralty Model Basin with physically exact **19.47° Kelvin wave V-wakes**, Port Call v2 quay timeline, and VTS polar rose. |
+| **Gamma Lab** | Keyless German BfS ODL / EURDEP ambient gamma (`μSv/h`) 3D NaI(Tl) scintillation crystal chamber, darkroom autoradiograph, and cosmic/terrestrial decade caliper. |
+| **Grid Hum ENF** | Zero-network pure-Rust Goertzel **50/60 Hz Electrical Network Frequency** resonator (live mic/audio or synthetic grid load; `F` switches 50/60 Hz) with phasor synchroscope spiral & inertia pendulum. |
 
-### Space, Solar, Orbital & Airspace Observatories *(13)*
+### Space, Solar, Orbital, RF & Deep-Space Observatories *(19)*
 
 | Channel | Key Features & Interactive Views |
 | --- | --- |
@@ -183,8 +192,14 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **Magnetometers** | Live USGS 1-minute XYZ ground observatory array (`CMO` College AK, `BOU` Boulder CO, `TUC` Tucson AZ; real May 2024 G5 Superstorm demo) with volumetric fluxgate coils, drag-orbit `3D HODOGRAM` magnetic tornado, and `GIC dB/dt` monitor. |
 | **Earth Rotation** | Live USNO/IERS Bulletin A (`finals2000A.daily`) distinguishing IERS measured (`I`) vs forecast (`P`) across machined `GYRO CONSOLE` polar-wobble gimbal, drag-orbit `3D HELIX` Chandler cylinder, and `UT1-UTC`/`LOD` bench. |
 | **Lunar Phase** | Offline SunCalc astronomical ephemeris showing live phase disc, illumination, age, rise/set, and observer Alt/Az. |
+| **Solar Butterfly** | NASA Marshall 140-year sunspot area archive (1,907 Carrington rotations, 1874–2016) rendered as a latitude butterfly spectrogram, drag-orbit **3D Solar Magnetic Dynamo** with migrating toroidal belts, and Cycle Lab. |
+| **Saturn Rings** | Cassini UVIS 2008 solar ring occultation ingress (`1,811` radial points): drag-orbit **3D Banded Saturn** + translucent horizontal UVIS optical-depth ring system & glowing EUV laser, Transparency/Tau trace, and Ring Optics. |
+| **EHT VLBI Array** | Authentic Event Horizon Telescope 2017 **M87\*** 230 GHz 7-station baseline engine: `(u,v)` Earth-rotation aperture plane, **real-time 2D Dirty Beam PSF synthesis** (`F`/click toggles ALMA/APEX/LMT/SMT/SMA/JCMT/PV live!), and 3D Earth VLBI chords. |
+| **Cosmic Impact** | Keyless Oulu/NMDB multi-rigidity neutron monitors + **Pierre Auger 25 ns** 19-tank hexagonal Cherenkov air-shower cascade in drag-orbit 3D, Geiger tube bank, and wavefront isochrones. |
+| **NASA DSN Now** | Live keyless 5-second **NASA JPL Deep Space Network** XML (`roxmltree`): drag-orbit **3D Steerable Parabolic Cassegrain Dish Gantries** (`Goldstone`/`Madrid`/`Canberra`) firing S/X/Ka beams at Voyager 1/JWST/MRO, `-170 dBm` carrier rack, and Az/El skyplot. |
+| **RF Foundry** | Pure-Rust optional `rtl_tcp` (`CYBERCENTER_RTL_TCP`) or wideband synthetic I/Q engine: drag-orbit **3D Resonant-Cavity RF Occupancy Mesa**, circular **I/Q Constellation Loupe**, and 2D waterfall. |
 
-### Cybersecurity, Markets & Infrastructure *(7)*
+### Cybersecurity, Operator, Markets & Global Infrastructure *(21)*
 
 | Channel | Key Features |
 | --- | --- |
@@ -195,6 +210,20 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **Status Deck** | 3D Infrastructure Citadel tracking official provider status pages (GitHub, Cloudflare, npm, Docker, OpenAI) with cache/expiry honesty. |
 | **Release Radar** | 3D Chrono-Monolith vault tracking public GitHub stable releases (`masterhej/whodis`, `stratacat`, `cybercenter`, `aeris` by default), npm tags, and PyPI RSS uploads. |
 | **Custom Probe** | User-configured HTTP/HTTPS JSON dot-path metric extractor, threshold alert evaluator & RTT latency monitor with automatic secret redaction. |
+| **Socket Matrix** | Live unprivileged `/proc/net` + `/proc/<pid>/fd` **2.5D MDF Patch-Bay** with real-time **NetAPI threat IP cross-join** crimson overdrive, pull-out PID FD Spine cartridges (with secret redaction), and radial port matrix. |
+| **Path Prism** | Pure-Rust RFC 1035 UDP/53 split-horizon **DNS Twin-Prism Comparator** (`System` vs `1.1.1.1` vs `9.9.9.9`), drag-orbit **3D Path-Jitter Optical Tunnel** with ECMP braids & loss fractures, and TLS/RDAP handshake chamber. |
+| **Pod Forge** | Pure-Rust Docker/Podman Unix-socket & Linux cgroup v2 **Hex-Cell Isolation Honeycomb** with OOM shockwaves, 3-lane kernel **PSI Scope**, and ingress port topology. |
+| **LAN Reef** | Passive `/proc/net/arp` L2 neighbor census + IEEE OUI vendor lookup: drag-orbit **3D Hexagonal Subnet Floor** with extruded pylons & crimson **New-MAC Sonar Rings**, polar radar, and OUI ledger. |
+| **Trace Lab** | Overlap-safe OTLP critical-path **Span Engine** (`exclusive self_ms`), interactive **Hydraulic Latency Wind Tunnel** (`+/-` dials synthetic delay!), and **Lockbreaker** mechanical contention jaws (`/proc/locks`, tagging OFD `pid:-1`). |
+| **Log Radar** | Multi-stream tailer (`CYBERCENTER_LOG_FILES`) with automatic auth-token redaction, drag-orbit **3D 4-Lane Burst Heat-Ridge Terrain**, and polar **EWMA+MAD `1σ–5σ` Z-Score Radar**. |
+| **BGP Storm** | Live keyless RIPEstat prefix `bgp-updates` (preserving withdrawals!) + on-demand **RPKI Validation** + Georgia Tech **IODA v2** outages: **16×16 `/8` IPv4 Hilbert Churn Matrix**, Jacquard AS-Path Loom, and IODA scope. |
+| **Patch Gravity** | Live keyless **CISA KEV** joined against **FIRST EPSS**: drag-orbit **3D Stepped Exploitation Gravity Well** plunging into a Zero-Day Singularity, Vulnerability Munitions Rack, and EPSS Pareto matrix. |
+| **Tor Mesh** | Live keyless **Tor Project Onionoo** relay consensus: drag-orbit **3D Counter-Rotating Guard/Middle/Exit Torus** with pulsing 3-hop circuit chords, circular chord wheel, and Nakamoto ASN Sybil-threshold gauge. |
+| **CT Frontier** | Live keyless RFC 6962 **Certificate Transparency** `get-sth` poller + pure-Rust DER SAN scanner & `xn--` homoglyph watch: drag-orbit **3D Binary Merkle Pyramid** with audit beams & Rotary Issuance Press. |
+| **Mempool Quarry** | Live keyless `mempool.space/api/v1` fee queue: drag-orbit **3D Isometric Hydraulic Fee-Strata Block-Press** with descending forging ram, fee strata bands, and confirmation dials. |
+| **OONI Pressure** | Live keyless **OONI Explorer** censorship aggregation: drag-orbit **3D Geological Censorship Fault-Plane Core Samples** (`OK` / `ANOMALY` / `CONFIRMED BLOCK`), protocol interference matrix, and signal arcs. |
+| **Clock Orrery** | Hand-rolled 48-byte **RFC 5905 UDP/123 SNTP** wire probes computing offset, delay, stratum & **Allan Deviation**: Horological Escapement Dial, Allan Scope, and **13-Root DNS Anycast Honeycomb**. |
+| **Fleet 42U Rack** | Agentless **3D Isometric 42U Datacenter Chassis Elevation** driven by `CYBERCENTER_FLEET_FILE` NDJSON (`ssh host "cybercenter --emit-host-json"`), 4×4 thermal matrix, and ToR 100GbE switching fabric. |
 
 ### System Telemetry, Audio DSP & Host Ops *(8)*
 
@@ -237,7 +266,8 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **Two-Stage Focus** | `E` / `Enter` · `Esc` | Engage highlighted widget (`Mainframe → Widget → Fullscreen`; passive channels jump straight to Fullscreen) · `Esc` steps back one level |
 | **Mainframe Navigation** | `WASD` / `↑↓←→` · `Shift+Arrows` | Traverse visible panes & Channels rail spatially · Reorder widget slots |
 | **Active Widget / Fullscreen** | `A`/`D` (`←`/`→`) · `W`/`S` (`↑`/`↓`) · `V` · `T` · `F` · `+`/`-` | Tabs/views/projections · Items/rows/time/targets (`WASD` orbits 3D Wireframe) · Alt view/mesh/sort · Lock/Tour toggle (`[TOUR]`/`[LOCK]`) · Search/strike/ref-toggle/site · Zoom/window |
-| **Desk & Channels** | `R` · `G` · `V` · `T` · `Tab`/`Shift+Tab` · `PgUp`/`PgDn` · `1`–`0` | Replace widget (searchable 52-channel picker) · Widget config · Cycle layout · Toggle auto-rotate · Next/prev channel · Flip page · Jump to channel 1–10 |
+| **Desk & Channels** | `R` · `G` · `V` · `T` · `Tab`/`Shift+Tab` · `PgUp`/`PgDn` · `1`–`0` | Replace widget (searchable 76-channel picker) · Widget config · Cycle layout · Toggle auto-rotate · Next/prev channel · Flip page · Jump to channel 1–10 |
+| **DVR · Lens · Post-FX** | `Ctrl+R` · `,`/`.` · `Shift+P` · `Shift+L` · `Shift+Y` | Toggle BLACK BOX Chrono-DVR replay bar · Scrub DVR cursor · Toggle P31 CRT Phosphor Afterglow · Toggle 2.5× Optical Focus Loupe · OSC-52 copy focused Synapse Lens command |
 | **Commands & Config** | `~` / `` ` `` / `Ctrl+K` · `C` · `X` · `Z` / `?` · `Space` · `[`/`]` · `F1`–`F12` | Unified Commands & 2-Pane Configurations deck (`Tab` switches tabs; arrow/`WASD` traversal, `Add`/`Delete`/`Replace` slots, enable/disable channels, `Ctrl+S` save) · Cycle theme · Scrollable Source Inspector · Context Help · Pause · Switch dashboards |
 | **Safe Quit & Mouse** | `Q` `Q` *(1.5s)* · `Ctrl+Q` · Click / Double-Click / Scroll / Drag | Double-tap `Q` or instant `Ctrl+Q` · Click engages pane & hits tabs/targets/pills · Double-click fullscreens · Scroll zooms/steps · Drag orbits 3D cameras |
 
@@ -264,6 +294,9 @@ Cybercenter runs live with **zero API keys** and degrades gracefully if any upst
 | **[Yahoo Finance](https://finance.yahoo.com/)** *(+ optional [Finnhub](https://finnhub.io/))* · **[U.S. Treasury](https://home.treasury.gov/)** | **Market Tape**, **Yield Curve** | 5-day hourly OHLCV candlesticks + intraday quotes and daily par yield curve reference observations (3M–30Y) | `30s` / `6h` |
 | **[NOAA CO-OPS](https://tidesandcurrents.noaa.gov/)** · **[NOAA NDBC](https://www.ndbc.noaa.gov/)** · **[USGS Water Data](https://api.waterdata.usgs.gov/)** · **[NESO](https://api.carbonintensity.org.uk/)** | **Coastal Signal**, **Wave Watch**, **River Gauge**, **Grid Pulse** | Observed/predicted tides, offshore buoy waves, continuous river discharge/height, and GB carbon intensity + generation mix | `6m`–`20m` |
 | **Provider Status APIs** · **GitHub / npm / PyPI** · **Custom HTTP Probe** | **Status Deck**, **Release Radar**, **Custom Probe** | Official provider status JSON, public release tags/RSS metadata, and user-defined HTTP/JSON/RTT probes | `15s`–`1h` |
+| **[RIPEstat](https://stat.ripe.net/)** · **[Georgia Tech IODA](https://ioda.inetintel.cc.gatech.edu/)** · **[CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog)** · **[FIRST EPSS](https://www.first.org/epss/)** | **BGP Storm**, **Patch Gravity** | Prefix BGP announcements/withdrawals, RPKI ROA validation, global outage signals, and live KEV + EPSS exploitation scores | `2m`–`30m` |
+| **[Tor Onionoo](https://onionoo.torproject.org/)** · **RFC 6962 CT Logs** · **[mempool.space](https://mempool.space/)** · **[OONI Explorer](https://explorer.ooni.org/)** · **RFC 5905 SNTP** | **Tor Mesh**, **CT Frontier**, **Mempool Quarry**, **OONI Pressure**, **Clock Orrery** | Relay consensus & ASN shares, Signed Tree Heads, projected block fee strata, censorship aggregations, and UDP/123 atomic time offsets | `45s`–`5m` |
+| **[NASA JPL DSN](https://eyes.nasa.gov/dsn/)** · **[Fintraffic Digitraffic](https://www.digitraffic.fi/en/marine/)** · **[BfS ODL / EURDEP](https://odlinfo.bfs.de/)** · **[Oulu NMDB](https://cosmicrays.oulu.fi/)** | **NASA DSN Now**, **Harbor Basin**, **Gamma Lab**, **Cosmic Impact** | 5-second deep-space dish XML, Baltic/Finland AIS & Port Call v2, German ambient gamma `μSv/h`, and cosmic-ray neutron monitor flux | `10s`–`5m` |
 
 ### Embedded Offline Planetary & Reference Datasets (Zero Network)
 

@@ -15,7 +15,11 @@ adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, NetAPI, ip-api.com,
 abuse.ch, NOAA SWPC, NOAA National Hurricane Center, NOAA CO-OPS, NOAA NDBC,
 NOAA NCEI, Iowa Environmental Mesonet, USGS, NASA EPIC, NASA EONET,
 NASA/JPL CNEOS, NASA/JPL SBDB, NASA Exoplanet Archive, NASA PDS, NASA GSFC,
-USNO/IERS, U.S. Treasury, NESO, GDACS, or RainViewer.
+USNO/IERS, U.S. Treasury, NESO, GDACS, RainViewer, RIPE NCC / RIPEstat,
+Georgia Tech IODA, CISA, FIRST EPSS, The Tor Project, Let's Encrypt, Google
+Trust Services, Cloudflare, mempool.space, OONI, Fintraffic Digitraffic,
+German BfS ODL / EURDEP, University of Oulu / NMDB, Pierre Auger Observatory,
+Event Horizon Telescope Collaboration, or NASA JPL Deep Space Network.
 
 NetAPI Compromised IPs dataset
 https://netapi.com/compromised-ips/
@@ -82,3 +86,9 @@ Embedded planetary and geophysical benchmark fixtures:
 - NASA PDS Apollo 15 & 17 Lunar Heat Flow Experiment (1973 Probe 1 daily
   temperatures) and NASA Mars 2020 Perseverance RIMFAX Sol 909 Jezero Crater
   GPR browse radargram (NASA PDS Geosciences Node).
+- Event Horizon Telescope 2017 M87* published VLBI station ECEF coordinates
+  (https://eventhorizontelescope.org/for-astronomers/data).
+- Fintraffic Digitraffic Marine AIS v1 & Port Call v2 open data
+  (https://www.digitraffic.fi/en/marine/, CC BY 4.0).
+- German Federal Office for Radiation Protection (BfS) ODL / EURDEP ambient
+  gamma open data (https://odlinfo.bfs.de/, dl-de/by-2-0).
