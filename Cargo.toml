@@ -1,11 +1,11 @@
 [package]
 name = "cybercenter"
-version = "1.9.0"
+version = "1.10.0"
 edition = "2024"
 rust-version = "1.99"
 license = "AGPL-3.0-or-later"
 authors = ["Aleksandr Oreskin <https://cyberfracture.com>"]
-description = "High-DPI Linux, macOS, and Windows terminal control wall with SIMD/parallel HOLOCORE Kitty GPU graphics, 47 live & procedural channels (Earth EPIC, D-RAP HF Radio, CNEOS Bolides, Exoplanet Atlas, Asteroid Flyby, USGS Magnetometers, USNO/IERS Earth Rotation, NOAA OVATION Auroral Oval, Seismology & PB2002 Tectonics, 2D/3D Doppler Hurricane Radar, Global Threats 2.5D Geo-Relief, searchable Air Traffic, 6-view OPSEC Mainframe), 6-page system telemetry, and real-time audio DSP"
+description = "High-DPI Linux, macOS, and Windows terminal control wall with SIMD/parallel HOLOCORE v3 Kitty GPU graphics, 52 live & procedural channels (Mars MOLA 3D Relief, Solar Eclipse Shadow, NOAA DART Tsunami Array, Atmospheric Radiosonde Skew-T, NOAA Global Ocean Drifters, Earth EPIC, D-RAP HF Radio, CNEOS Bolides, Exoplanet Atlas, Asteroid Flyby, USGS Magnetometers, USNO/IERS Earth Rotation, NOAA OVATION Auroral Oval, Seismology & PB2002 Tectonics, 2D/3D Doppler Hurricane Radar, Global Threats 2.5D Geo-Relief, searchable Air Traffic, 6-view OPSEC Mainframe), 6-page system telemetry, and real-time audio DSP"
 homepage = "https://cyberfracture.com"
 repository = "https://github.com/masterhej/cybercenter"
 readme = "README.md"

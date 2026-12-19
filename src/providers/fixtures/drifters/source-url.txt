@@ -1,0 +1,1 @@
+https://erddap.aoml.noaa.gov/gdp/erddap/tabledap/drifter_hourly_qc.csv?ID,time,latitude,longitude,ve,vn,err_ve,err_vn,gap,drogue_lost_date,expno&ID%3D~%22%2836300%7C37658%7C37663%7C37702%29%22&time%3E%3D2012-09-22T00%3A00%3A00Z&time%3C2012-10-06T00%3A00%3A00Z

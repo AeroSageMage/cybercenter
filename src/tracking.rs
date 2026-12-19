@@ -1152,6 +1152,113 @@ impl EclipseCtrl {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DrifterView {
+    #[default]
+    CurrentTracks,
+    OceanGlobe3D,
+    VelocityRoses,
+}
+
+impl DrifterView {
+    pub fn next(self) -> Self {
+        match self {
+            Self::CurrentTracks => Self::OceanGlobe3D,
+            Self::OceanGlobe3D => Self::VelocityRoses,
+            Self::VelocityRoses => Self::CurrentTracks,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::CurrentTracks => Self::VelocityRoses,
+            Self::OceanGlobe3D => Self::CurrentTracks,
+            Self::VelocityRoses => Self::OceanGlobe3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DrifterCtrl {
+    pub view: DrifterView,
+    pub track_focus: usize,
+    pub atlantic_ref: bool,
+    pub pinned_utc: Option<u64>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl DrifterCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_utc(self, times: &[u64], tick: u64) -> u64 {
+        if times.is_empty() {
+            return 0;
+        }
+        if let Some(u) = self.pinned_utc {
+            return u;
+        }
+        if self.tour_disabled {
+            return times[times.len() / 2];
+        }
+        let idx = ((tick / 4) as usize + times.len() / 3) % times.len();
+        times[idx]
+    }
+
+    pub(crate) fn action(&mut self, times: &[u64], n_tracks: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if !times.is_empty() => {
+                let cur = self.resolved_utc(times, tick);
+                let pos = times.partition_point(|&t| t < cur).min(times.len() - 1);
+                let step = if d >= 0 {
+                    2
+                } else {
+                    times.len().saturating_sub(2)
+                };
+                self.pinned_utc = Some(times[(pos + step) % times.len()]);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(times, tick),
+            WidgetOp::Verb => {
+                if n_tracks > 1 && self.track_focus + 1 < n_tracks {
+                    self.track_focus += 1;
+                } else {
+                    self.track_focus = 0;
+                    self.atlantic_ref = !self.atlantic_ref;
+                    self.pinned_utc = None;
+                }
+            }
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, times: &[u64], tick: u64) {
+        if self.tour_disabled || self.pinned_utc.is_some() {
+            self.tour_disabled = false;
+            self.pinned_utc = None;
+        } else if !times.is_empty() {
+            self.pinned_utc = Some(self.resolved_utc(times, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tracking {
     pinned: Option<Target>,
@@ -1171,6 +1278,7 @@ pub struct Tracking {
     pub sounding: SoundingCtrl,
     pub mars: MarsCtrl,
     pub eclipse: EclipseCtrl,
+    pub drifter: DrifterCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {
@@ -1284,6 +1392,13 @@ impl Tracking {
                 let cat = crate::eclipse_data::catalog();
                 let ec = &cat[self.eclipse.eclipse_idx % cat.len()];
                 self.eclipse.action(ec.timed_samples().len(), tick, op);
+            }
+            Kind::OceanDrifters => {
+                let arr = crate::drifters_view::resolved_array(Some(s), self.drifter);
+                let (times, n) = arr
+                    .as_deref()
+                    .map_or((Vec::new(), 0), |a| (a.time_grid(), a.tracks.len()));
+                self.drifter.action(&times, n, tick, op);
             }
             _ => return false,
         }

@@ -62,6 +62,7 @@ pub enum Kind {
     SoundingDesk,
     MarsRelief,
     EclipseShadow,
+    OceanDrifters,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -116,6 +117,7 @@ pub const PANELS: &[Kind] = &[
     Kind::SoundingDesk,
     Kind::MarsRelief,
     Kind::EclipseShadow,
+    Kind::OceanDrifters,
 ];
 
 impl Kind {
@@ -172,6 +174,7 @@ impl Kind {
             "sounding_desk",
             "mars_relief",
             "eclipse_shadow",
+            "ocean_drifters",
         ];
         KEYS[self as usize]
     }
@@ -228,6 +231,7 @@ impl Kind {
             "RADIOSONDE",
             "MARS MOLA 3D",
             "SOLAR ECLIPSE",
+            "OCEAN DRIFTERS",
         ];
         TITLES[self as usize]
     }
@@ -285,6 +289,7 @@ impl Kind {
             "Global 00Z/12Z upper-air radiosonde Skew-T/Log-P, wind hodograph & 3D wind spiral",
             "NASA MGS MOLA 16-ppd Mars 3D terrain relief (Olympus Mons & Hebes Chasma) + transects",
             "NASA/GSFC 3D solar eclipse umbra globe, corona/ring optics & 2027/2024 ground tracks",
+            "NOAA AOML Global Drifter Program live Iridium buoys, 3D ocean globe & eddy current roses",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -309,6 +314,7 @@ impl Kind {
             Self::EarthRotation => Some("earth_rotation"),
             Self::DartTsunami => Some("dart"),
             Self::SoundingDesk => Some("sounding"),
+            Self::OceanDrifters => Some("drifters"),
             Self::Coastal => Some("coastal"),
             Self::GridPulse => Some("grid"),
             Self::RiverGauge => Some("river"),
@@ -464,6 +470,7 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::SoundingDesk => crate::sounding_view::render(buf, rect, state),
         Kind::MarsRelief => crate::mars_view::render(buf, rect, state),
         Kind::EclipseShadow => crate::eclipse_view::render(buf, rect, state),
+        Kind::OceanDrifters => crate::drifters_view::render(buf, rect, state),
     }
 }
 

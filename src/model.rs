@@ -842,6 +842,9 @@ pub struct Snapshot {
     /// Global 00Z/12Z upper-air radiosonde soundings (IEM RAOB / NOAA IGRA 2.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sounding: Option<Arc<crate::providers::SoundingCatalog>>,
+    /// NOAA AOML Global Drifter Program hourly ocean drifters (live SBD / 2012 Atlantic).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drifters: Option<Arc<crate::providers::DrifterArray>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -901,6 +904,7 @@ impl Snapshot {
             || self.earth_rotation.is_some()
             || self.dart.is_some()
             || self.sounding.is_some()
+            || self.drifters.is_some()
     }
 
     fn has_geo_reports(&self) -> bool {

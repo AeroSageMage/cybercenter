@@ -6,6 +6,7 @@ mod close_approaches;
 mod coastal;
 mod dart;
 mod drap;
+mod drifters;
 mod earth_epic;
 mod earth_rotation;
 mod exoplanets;
@@ -35,6 +36,10 @@ pub use close_approaches::{Approach as FlybyApproach, Catalog as FlybyCatalog};
 pub use dart::{Array as DartArray, Buoy as DartBuoy, Sample as DartSample};
 pub(crate) use dart::{demo as demo_dart, reference_tohoku as dart_reference_tohoku};
 pub(crate) use drap::demo as demo_drap;
+pub use drifters::{DrifterArray, DrifterTrack, Fix as DrifterFix, SwarmFix as DrifterSwarmFix};
+pub(crate) use drifters::{
+    demo as demo_drifters, reference_atlantic_2012 as drifters_reference_2012,
+};
 pub(crate) use earth_epic::demo as demo_earth_epic;
 pub(crate) use earth_rotation::demo_snapshot as demo_earth_rotation;
 pub use earth_rotation::{Day as EarthRotationDay, Status as EarthRotationStatus};
@@ -904,6 +909,7 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::EarthRotation => &["earth_rotation"],
         Kind::DartTsunami => &["dart"],
         Kind::SoundingDesk => &["sounding"],
+        Kind::OceanDrifters => &["drifters"],
         Kind::Coastal => &["coastal"],
         Kind::GridPulse => &["grid"],
         Kind::RiverGauge => &["river"],
@@ -1049,6 +1055,11 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
             s.sounding = Some(cat);
             acquired(s)
         }),
+        "drifters" => drifters::fetch(agent).map(|arr| {
+            let mut s = snapshot("drifters", "NOAA AOML GDP SBD", now());
+            s.drifters = Some(arr);
+            acquired(s)
+        }),
         "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
         "grid" => grid::fetch(agent),
         "river" => river::fetch(agent, river::station(&job.config)),
@@ -1094,7 +1105,7 @@ fn interval(
         "earth-epic" => 10800,
         "wave" => 1200,
         "treasury" => 21600,
-        "releases" | "fireballs" | "sounding" => 3600,
+        "releases" | "fireballs" | "sounding" | "drifters" => 3600,
         "flyby" => 21600,
         "magnetometer" | "dart" => 900,
         "exoplanets" | "earth_rotation" => 86400,

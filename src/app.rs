@@ -1309,6 +1309,11 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.eclipse.view == crate::tracking::EclipseView::UmbraGlobe3D),
+            Kind::OceanDrifters => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_some_and(|t| t.drifter.view == crate::tracking::DrifterView::OceanGlobe3D),
             Kind::Solar => {
                 self.view
                     .aurora_ctrls

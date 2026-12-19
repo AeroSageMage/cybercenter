@@ -851,6 +851,18 @@ fn assert_planetary_view_switches() {
     let eid = ec.widget().id.clone();
     ec.tracking.entry(eid).or_default().eclipse.view = EclipseView::PathCorridor;
     assert_ne!(ea, encode_frame_pack(&render_gpu_direct(&ec, 160, 50)));
+
+    let mut dr = build_state(
+        Some(Kind::OceanDrifters),
+        ThemeId::ArcticRadar,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let dra = encode_frame_pack(&render_gpu_direct(&dr, 160, 50));
+    let drid = dr.widget().id.clone();
+    dr.tracking.entry(drid).or_default().drifter.view =
+        cybercenter::tracking::DrifterView::OceanGlobe3D;
+    assert_ne!(dra, encode_frame_pack(&render_gpu_direct(&dr, 160, 50)));
 }
 
 #[test]
@@ -867,6 +879,7 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::SoundingDesk,
         Kind::MarsRelief,
         Kind::EclipseShadow,
+        Kind::OceanDrifters,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -883,6 +896,7 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/sounding-desk.toml",
         "examples/mars-relief-desk.toml",
         "examples/eclipse-desk.toml",
+        "examples/drifter-desk.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));

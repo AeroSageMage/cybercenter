@@ -547,7 +547,8 @@ impl ViewState {
             | Kind::DartTsunami
             | Kind::SoundingDesk
             | Kind::MarsRelief
-            | Kind::EclipseShadow => {
+            | Kind::EclipseShadow
+            | Kind::OceanDrifters => {
                 self.track_feed(raw, op);
             }
             _ => {}
@@ -824,7 +825,11 @@ impl ViewState {
                 .action(kind, s, tick, op);
         } else if matches!(
             kind,
-            Kind::DartTsunami | Kind::SoundingDesk | Kind::MarsRelief | Kind::EclipseShadow
+            Kind::DartTsunami
+                | Kind::SoundingDesk
+                | Kind::MarsRelief
+                | Kind::EclipseShadow
+                | Kind::OceanDrifters
         ) {
             self.tracking
                 .entry(id)
@@ -994,6 +999,7 @@ enum PlanetaryClick {
     Sounding(crate::sounding_view::SoundingClick),
     Mars(crate::mars_view::MarsClick),
     Eclipse(crate::eclipse_view::EclipseClick),
+    Drifter(crate::drifters_view::DrifterClick),
 }
 
 fn apply_earth_click(
@@ -1132,6 +1138,30 @@ fn apply_planetary_click(track: &mut crate::tracking::Tracking, click: Planetary
         PlanetaryClick::Sounding(c) => apply_sounding_click(&mut track.sounding, c),
         PlanetaryClick::Mars(c) => apply_mars_click(&mut track.mars, c),
         PlanetaryClick::Eclipse(c) => apply_eclipse_click(&mut track.eclipse, c),
+        PlanetaryClick::Drifter(c) => apply_drifter_click(&mut track.drifter, c),
+    }
+}
+
+fn apply_drifter_click(
+    d: &mut crate::tracking::DrifterCtrl,
+    click: crate::drifters_view::DrifterClick,
+) {
+    use crate::drifters_view::DrifterClick::*;
+    match click {
+        View(v) => d.view = v,
+        Track(idx) => d.track_focus = idx.min(3),
+        ToggleArchive => {
+            d.atlantic_ref = !d.atlantic_ref;
+            d.pinned_utc = None;
+        }
+        ToggleTour => {
+            if d.tour_disabled || d.pinned_utc.is_some() {
+                d.tour_disabled = false;
+                d.pinned_utc = None;
+            } else {
+                d.tour_disabled = true;
+            }
+        }
     }
 }
 
@@ -1315,7 +1345,8 @@ fn find_map_pick(
         | Kind::DartTsunami
         | Kind::SoundingDesk
         | Kind::MarsRelief
-        | Kind::EclipseShadow => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        | Kind::EclipseShadow
+        | Kind::OceanDrifters => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         _ => MapPick::None,
     }
 }
@@ -1376,6 +1407,10 @@ fn find_planetary_pick(
         Kind::EclipseShadow => crate::eclipse_view::pick_click(col, row_y, inner)
             .map_or(MapPick::None, |c| {
                 MapPick::Planetary(PlanetaryClick::Eclipse(c))
+            }),
+        Kind::OceanDrifters => crate::drifters_view::pick_click(col, row_y, inner)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Drifter(c))
             }),
         _ => MapPick::None,
     }
@@ -1635,6 +1670,7 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
         "magnetometer" => crate::providers::demo_magnetometer(&mut snap),
         "dart" => crate::providers::demo_dart(&mut snap),
         "sounding" => crate::providers::demo_sounding(&mut snap),
+        "drifters" => crate::providers::demo_drifters(&mut snap),
         "coastal" => crate::coastal_view::demo(&mut snap),
         "grid" => crate::grid_view::demo(&mut snap),
         "river" => crate::river_view::demo(&mut snap),
@@ -1749,6 +1785,7 @@ fn instance_snapshots<'a>(
             | Kind::SoundingDesk
             | Kind::MarsRelief
             | Kind::EclipseShadow
+            | Kind::OceanDrifters
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -1876,6 +1913,7 @@ fn live_only_source(key: &str) -> bool {
             | "earth_rotation"
             | "dart"
             | "sounding"
+            | "drifters"
             | "coastal"
             | "grid"
             | "river"
@@ -1945,8 +1983,8 @@ fn raw_widget_snapshot<'a>(
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
         "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "flyby"
-        | "magnetometer" | "earth_rotation" | "dart" | "sounding" | "coastal" | "grid"
-        | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
+        | "magnetometer" | "earth_rotation" | "dart" | "sounding" | "drifters" | "coastal"
+        | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -2252,6 +2290,10 @@ fn planetary_source_guide(kind: Kind) -> Option<(&'static str, &'static str)> {
         Kind::EclipseShadow => (
             "https://eclipse.gsfc.nasa.gov/SEcat5/SE2001-2100.html",
             "Eclipse Predictions by Fred Espenak, NASA's GSFC (2027-08-02 Total, 2027-02-06 Annular, 2024-04-08 Total); central-line Besselian ephemeris.",
+        ),
+        Kind::OceanDrifters => (
+            "https://erddap.aoml.noaa.gov/gdp/erddap/",
+            "NOAA AOML Global Drifter Program live hourly Iridium SBD buoys (SBD_RealTime) + 2012 North Atlantic eddy archive (doi:10.25921/x46c-3620, CC BY 4.0).",
         ),
         _ => return None,
     })

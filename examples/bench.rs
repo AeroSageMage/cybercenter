@@ -395,6 +395,7 @@ fn build_cases(theme: ThemeId) -> Vec<(String, ViewState)> {
         ("sounding_desk", Kind::SoundingDesk),
         ("mars_relief", Kind::MarsRelief),
         ("eclipse_shadow", Kind::EclipseShadow),
+        ("ocean_drifters", Kind::OceanDrifters),
         ("coastal", Kind::Coastal),
         ("grid-pulse", Kind::GridPulse),
         ("river-gauge", Kind::RiverGauge),

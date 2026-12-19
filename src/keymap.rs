@@ -401,6 +401,18 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::OceanDrifters,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Time"),
+            orbit: false,
+            view: Some("Trk/3D/Ro"),
+            tour: Some("Lock"),
+            verb: Some("Buoy/Ref"),
+            zoom: Some("Zoom"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

@@ -7,6 +7,7 @@ mod coastal_view;
 pub mod config;
 pub mod credentials;
 pub mod dart_view;
+pub mod drifters_view;
 pub mod dsp;
 pub mod earth_contact_view;
 pub mod earth_rotation_view;
