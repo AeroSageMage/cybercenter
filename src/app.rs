@@ -1289,6 +1289,26 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_some_and(|t| t.earth_rot.view == crate::tracking::EarthRotView::Helix3D),
+            Kind::DartTsunami => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_some_and(|t| t.dart.view == crate::tracking::DartView::Bathymetry3D),
+            Kind::SoundingDesk => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_some_and(|t| t.sounding.view == crate::tracking::SoundingView::WindSpiral3D),
+            Kind::MarsRelief => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.mars.view == crate::tracking::MarsView::Relief3D),
+            Kind::EclipseShadow => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.eclipse.view == crate::tracking::EclipseView::UmbraGlobe3D),
             Kind::Solar => {
                 self.view
                     .aurora_ctrls

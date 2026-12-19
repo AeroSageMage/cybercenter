@@ -353,6 +353,54 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::DartTsunami,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Time"),
+            orbit: false,
+            view: Some("Wave/3D/Sp"),
+            tour: Some("Lock"),
+            verb: Some("Ref/Raw"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::SoundingDesk,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Level"),
+            orbit: false,
+            view: Some("Skw/3D/Th"),
+            tour: Some("Lock"),
+            verb: Some("Stn/Top"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::MarsRelief,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Slice"),
+            orbit: false,
+            view: Some("3D/Map/Tr"),
+            tour: Some("Lock"),
+            verb: Some("Site/Cov"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::EclipseShadow,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("UT"),
+            orbit: false,
+            view: Some("3D/Map/Op"),
+            tour: Some("Lock"),
+            verb: Some("Event"),
+            zoom: Some("Zoom"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

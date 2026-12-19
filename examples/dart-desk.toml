@@ -1,0 +1,29 @@
+# Preview (2011 Tohoku M9.1): cybercenter --demo --config examples/dart-desk.toml
+# Live NOAA NDBC Pacific DART array: cybercenter --live --config examples/dart-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "dart-desk"
+name = "NOAA DART Tsunami Array"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "dart-tsunami"
+kind = "dart_tsunami"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

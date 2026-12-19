@@ -724,6 +724,434 @@ impl EarthRotCtrl {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DartView {
+    #[default]
+    TsunamiWave,
+    Bathymetry3D,
+    WaveSpectra,
+}
+
+impl DartView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::TsunamiWave => Self::Bathymetry3D,
+            Self::Bathymetry3D => Self::WaveSpectra,
+            Self::WaveSpectra => Self::TsunamiWave,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::TsunamiWave => Self::WaveSpectra,
+            Self::Bathymetry3D => Self::TsunamiWave,
+            Self::WaveSpectra => Self::Bathymetry3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DartCtrl {
+    pub view: DartView,
+    pub buoy_focus: usize,
+    pub tohoku_ref: bool,
+    pub raw_column: bool,
+    pub pinned_utc: Option<u64>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl DartCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_utc(self, times: &[u64], tick: u64) -> u64 {
+        if times.is_empty() {
+            return 0;
+        }
+        if let Some(u) = self.pinned_utc {
+            let pos = times.partition_point(|&t| t <= u);
+            return times[pos.saturating_sub(1).min(times.len() - 1)];
+        }
+        if self.tour_disabled {
+            return *times.last().unwrap_or(&0);
+        }
+        times[((tick / 4) as usize) % times.len()]
+    }
+
+    pub(crate) fn cycle_mode(&mut self) {
+        if !self.tohoku_ref && !self.raw_column {
+            self.tohoku_ref = true;
+        } else if self.tohoku_ref && !self.raw_column {
+            self.raw_column = true;
+        } else if self.tohoku_ref {
+            self.tohoku_ref = false;
+        } else {
+            self.raw_column = false;
+        }
+        self.pinned_utc = None;
+    }
+
+    pub(crate) fn action(&mut self, times: &[u64], tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if !times.is_empty() => {
+                let cur = times.partition_point(|&t| t < self.resolved_utc(times, tick));
+                let step = if d >= 0 {
+                    4
+                } else {
+                    times.len().saturating_sub(4)
+                };
+                self.pinned_utc = Some(times[(cur + step) % times.len()]);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(times, tick),
+            WidgetOp::Verb => self.cycle_mode(),
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, times: &[u64], tick: u64) {
+        if self.tour_disabled || self.pinned_utc.is_some() {
+            self.tour_disabled = false;
+            self.pinned_utc = None;
+        } else if !times.is_empty() {
+            self.pinned_utc = Some(self.resolved_utc(times, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SoundingView {
+    #[default]
+    SkewTHodo,
+    WindSpiral3D,
+    ThermoProfile,
+}
+
+impl SoundingView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::SkewTHodo => Self::WindSpiral3D,
+            Self::WindSpiral3D => Self::ThermoProfile,
+            Self::ThermoProfile => Self::SkewTHodo,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::SkewTHodo => Self::ThermoProfile,
+            Self::WindSpiral3D => Self::SkewTHodo,
+            Self::ThermoProfile => Self::WindSpiral3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SoundingCtrl {
+    pub view: SoundingView,
+    pub station_idx: usize,
+    pub stratosphere: bool,
+    pub heat_dome_ref: bool,
+    pub pinned_level: Option<usize>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl SoundingCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_level(self, len: usize, tick: u64) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        if let Some(i) = self.pinned_level {
+            return i.min(len - 1);
+        }
+        if self.tour_disabled {
+            return 0;
+        }
+        ((tick / 4) as usize) % len
+    }
+
+    pub(crate) fn cycle_station_or_ceiling(&mut self, station_count: usize) {
+        if station_count > 1 {
+            self.station_idx = (self.station_idx + 1) % station_count;
+            if self.station_idx == 0 {
+                self.stratosphere = !self.stratosphere;
+            }
+        } else {
+            self.stratosphere = !self.stratosphere;
+            if !self.stratosphere {
+                self.heat_dome_ref = !self.heat_dome_ref;
+            }
+        }
+        self.pinned_level = None;
+    }
+
+    pub(crate) fn action(&mut self, len: usize, stations: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if len > 0 => {
+                let cur = self.resolved_level(len, tick);
+                let step = if d >= 0 { 1 } else { len - 1 };
+                self.pinned_level = Some((cur + step) % len);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(len, tick),
+            WidgetOp::Verb => self.cycle_station_or_ceiling(stations),
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, len: usize, tick: u64) {
+        if self.tour_disabled || self.pinned_level.is_some() {
+            self.tour_disabled = false;
+            self.pinned_level = None;
+        } else if len > 0 {
+            self.pinned_level = Some(self.resolved_level(len, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MarsView {
+    #[default]
+    Relief3D,
+    TopoContour,
+    TransectLab,
+}
+
+impl MarsView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Relief3D => Self::TopoContour,
+            Self::TopoContour => Self::TransectLab,
+            Self::TransectLab => Self::Relief3D,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::Relief3D => Self::TransectLab,
+            Self::TopoContour => Self::Relief3D,
+            Self::TransectLab => Self::TopoContour,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MarsCtrl {
+    pub view: MarsView,
+    pub site_idx: usize,
+    pub coverage: bool,
+    pub pinned_row: Option<usize>,
+    pub pinned_col: Option<usize>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl MarsCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_rc(self, rows: usize, cols: usize, tick: u64) -> (usize, usize) {
+        let r = if let Some(pr) = self.pinned_row {
+            pr.min(rows.saturating_sub(1))
+        } else if self.tour_disabled {
+            rows / 2
+        } else {
+            let phase = (tick / 6) as usize;
+            let span = rows.saturating_sub(16).max(1);
+            let start = span / 2;
+            8 + ((start + phase) % span)
+        };
+        let c = self
+            .pinned_col
+            .map_or(cols / 2, |pc| pc.min(cols.saturating_sub(1)));
+        (r, c)
+    }
+
+    pub(crate) fn cycle_site_mode(&mut self) {
+        if !self.coverage {
+            self.coverage = true;
+        } else {
+            self.coverage = false;
+            self.site_idx = (self.site_idx + 1) % 2;
+            self.pinned_row = None;
+            self.pinned_col = None;
+        }
+    }
+
+    pub(crate) fn action(&mut self, rows: usize, cols: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if rows > 0 => {
+                let (cur_r, cur_c) = self.resolved_rc(rows, cols, tick);
+                let step = if d >= 0 { 4 } else { rows.saturating_sub(4) };
+                self.pinned_row = Some((cur_r + step) % rows);
+                self.pinned_col = Some(cur_c);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(rows, cols, tick),
+            WidgetOp::Verb => self.cycle_site_mode(),
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, rows: usize, cols: usize, tick: u64) {
+        if self.tour_disabled || self.pinned_row.is_some() {
+            self.tour_disabled = false;
+            self.pinned_row = None;
+        } else {
+            let (r, c) = self.resolved_rc(rows, cols, tick);
+            self.pinned_row = Some(r);
+            self.pinned_col = Some(c);
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EclipseView {
+    #[default]
+    UmbraGlobe3D,
+    PathCorridor,
+    EclipseOptics,
+}
+
+impl EclipseView {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::UmbraGlobe3D => Self::PathCorridor,
+            Self::PathCorridor => Self::EclipseOptics,
+            Self::EclipseOptics => Self::UmbraGlobe3D,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::UmbraGlobe3D => Self::EclipseOptics,
+            Self::PathCorridor => Self::UmbraGlobe3D,
+            Self::EclipseOptics => Self::PathCorridor,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EclipseCtrl {
+    pub view: EclipseView,
+    pub eclipse_idx: usize,
+    pub pinned_step: Option<usize>,
+    pub tour_disabled: bool,
+    pub zoom_step: i8,
+}
+
+impl EclipseCtrl {
+    pub fn zoom_factor(self) -> f32 {
+        match self.zoom_step {
+            ..=-1 => 0.85,
+            0 => 1.0,
+            1 => 1.35,
+            _ => 1.75,
+        }
+    }
+
+    pub fn resolved_step(self, len: usize, tick: u64) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        if let Some(i) = self.pinned_step {
+            return i.min(len - 1);
+        }
+        if self.tour_disabled {
+            return len / 2;
+        }
+        ((tick / 4) as usize) % len
+    }
+
+    pub(crate) fn action(&mut self, len: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if len > 0 => {
+                let cur = self.resolved_step(len, tick);
+                let step = if d >= 0 { 1 } else { len - 1 };
+                self.pinned_step = Some((cur + step) % len);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(len, tick),
+            WidgetOp::Verb => {
+                self.eclipse_idx = (self.eclipse_idx + 1) % 3;
+                self.pinned_step = None;
+            }
+            WidgetOp::Zoom(d) => self.zoom_step = (self.zoom_step + d).clamp(-1, 2),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, len: usize, tick: u64) {
+        if self.tour_disabled || self.pinned_step.is_some() {
+            self.tour_disabled = false;
+            self.pinned_step = None;
+        } else if len > 0 {
+            self.pinned_step = Some(self.resolved_step(len, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tracking {
     pinned: Option<Target>,
@@ -739,6 +1167,10 @@ pub struct Tracking {
     pub flyby: FlybyCtrl,
     pub magnetometer: MagnetometerCtrl,
     pub earth_rot: EarthRotCtrl,
+    pub dart: DartCtrl,
+    pub sounding: SoundingCtrl,
+    pub mars: MarsCtrl,
+    pub eclipse: EclipseCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {
@@ -821,6 +1253,37 @@ impl Tracking {
                     self.earth_rot.window,
                 );
                 self.earth_rot.action(slice, tick, op);
+            }
+            _ => return self.planetary_action(kind, s, tick, op),
+        }
+        true
+    }
+    fn planetary_action(&mut self, kind: Kind, s: &Snapshot, tick: u64, op: WidgetOp) -> bool {
+        match kind {
+            Kind::DartTsunami => {
+                let times = crate::dart_view::resolved_array(Some(s), self.dart)
+                    .map(|a| a.common_times())
+                    .unwrap_or_default();
+                self.dart.action(&times, tick, op);
+            }
+            Kind::SoundingDesk => {
+                let cat = crate::sounding_view::resolved_catalog(Some(s), self.sounding);
+                let (len, stns) = cat.as_deref().map_or((0, 0), |c| {
+                    let n = crate::sounding_view::active_sounding(c, self.sounding)
+                        .map_or(0, |x| x.levels.len());
+                    (n, c.soundings.len())
+                });
+                self.sounding.action(len, stns, tick, op);
+            }
+            Kind::MarsRelief => {
+                let sites = crate::mola_data::sites();
+                let site = &sites[self.mars.site_idx % sites.len()];
+                self.mars.action(site.rows, site.cols, tick, op);
+            }
+            Kind::EclipseShadow => {
+                let cat = crate::eclipse_data::catalog();
+                let ec = &cat[self.eclipse.eclipse_idx % cat.len()];
+                self.eclipse.action(ec.timed_samples().len(), tick, op);
             }
             _ => return false,
         }

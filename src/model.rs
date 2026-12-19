@@ -836,6 +836,12 @@ pub struct Snapshot {
     /// USNO/IERS Bulletin A Earth orientation & polar motion records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earth_rotation: Option<Arc<[crate::providers::EarthRotationDay]>>,
+    /// NOAA NDBC/NCEI DART deep-ocean tsunami bottom-pressure array.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dart: Option<Arc<crate::providers::DartArray>>,
+    /// Global 00Z/12Z upper-air radiosonde soundings (IEM RAOB / NOAA IGRA 2.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sounding: Option<Arc<crate::providers::SoundingCatalog>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -890,7 +896,11 @@ impl Snapshot {
     }
 
     fn has_geospace_reports(&self) -> bool {
-        self.flyby.is_some() || self.magnetometer.is_some() || self.earth_rotation.is_some()
+        self.flyby.is_some()
+            || self.magnetometer.is_some()
+            || self.earth_rotation.is_some()
+            || self.dart.is_some()
+            || self.sounding.is_some()
     }
 
     fn has_geo_reports(&self) -> bool {

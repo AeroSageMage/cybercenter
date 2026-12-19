@@ -58,6 +58,10 @@ pub enum Kind {
     FlybyDesk,
     Magnetometer,
     EarthRotation,
+    DartTsunami,
+    SoundingDesk,
+    MarsRelief,
+    EclipseShadow,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -108,6 +112,10 @@ pub const PANELS: &[Kind] = &[
     Kind::FlybyDesk,
     Kind::Magnetometer,
     Kind::EarthRotation,
+    Kind::DartTsunami,
+    Kind::SoundingDesk,
+    Kind::MarsRelief,
+    Kind::EclipseShadow,
 ];
 
 impl Kind {
@@ -160,6 +168,10 @@ impl Kind {
             "flyby_desk",
             "magnetometer",
             "earth_rotation",
+            "dart_tsunami",
+            "sounding_desk",
+            "mars_relief",
+            "eclipse_shadow",
         ];
         KEYS[self as usize]
     }
@@ -212,6 +224,10 @@ impl Kind {
             "ASTEROID FLYBY",
             "MAGNETOMETERS",
             "EARTH ROTATION",
+            "DART TSUNAMI",
+            "RADIOSONDE",
+            "MARS MOLA 3D",
+            "SOLAR ECLIPSE",
         ];
         TITLES[self as usize]
     }
@@ -265,6 +281,10 @@ impl Kind {
             "NASA/JPL CAD close approaches: 3D Earth-Moon NEO corridor, TDB range & hazard matrix",
             "USGS 1-minute ground magnetometers (CMO/BOU/TUC): coils, 3D hodogram & GIC dB/dt",
             "USNO/IERS Bulletin A polar wobble gimbal, 3D Chandler helix, UT1-UTC & day length",
+            "NOAA NDBC/NCEI DART deep-ocean tsunami buoys, 3D abyssal risers & Tohoku 2011 ref",
+            "Global 00Z/12Z upper-air radiosonde Skew-T/Log-P, wind hodograph & 3D wind spiral",
+            "NASA MGS MOLA 16-ppd Mars 3D terrain relief (Olympus Mons & Hebes Chasma) + transects",
+            "NASA/GSFC 3D solar eclipse umbra globe, corona/ring optics & 2027/2024 ground tracks",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -287,6 +307,8 @@ impl Kind {
             Self::FlybyDesk => Some("flyby"),
             Self::Magnetometer => Some("magnetometer"),
             Self::EarthRotation => Some("earth_rotation"),
+            Self::DartTsunami => Some("dart"),
+            Self::SoundingDesk => Some("sounding"),
             Self::Coastal => Some("coastal"),
             Self::GridPulse => Some("grid"),
             Self::RiverGauge => Some("river"),
@@ -438,6 +460,10 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::FlybyDesk => crate::flyby_view::render(buf, rect, state),
         Kind::Magnetometer => crate::magnetometer_view::render(buf, rect, state),
         Kind::EarthRotation => crate::earth_rotation_view::render(buf, rect, state),
+        Kind::DartTsunami => crate::dart_view::render(buf, rect, state),
+        Kind::SoundingDesk => crate::sounding_view::render(buf, rect, state),
+        Kind::MarsRelief => crate::mars_view::render(buf, rect, state),
+        Kind::EclipseShadow => crate::eclipse_view::render(buf, rect, state),
     }
 }
 

@@ -1,0 +1,28 @@
+# Preview NASA GSFC Solar Eclipse Shadow Desk: cybercenter --demo --config examples/eclipse-desk.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "eclipse-desk"
+name = "NASA Solar Eclipse Shadow Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "solar-eclipse"
+kind = "eclipse_shadow"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

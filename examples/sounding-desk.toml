@@ -1,0 +1,29 @@
+# Preview (2021 PNW Heat Dome): cybercenter --demo --config examples/sounding-desk.toml
+# Live global 00Z/12Z IEM RAOB radiosondes: cybercenter --live --config examples/sounding-desk.toml
+version = 2
+theme = "phosphor_mint"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "sounding-desk"
+name = "Atmospheric Radiosonde Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "raob-sounding"
+kind = "sounding_desk"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

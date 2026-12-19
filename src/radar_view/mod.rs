@@ -12,6 +12,7 @@ mod hud;
 mod landmarks;
 mod storm;
 mod vortex;
+pub(crate) use vortex::is_land as backdrop_is_land;
 
 use crate::{
     holo::{

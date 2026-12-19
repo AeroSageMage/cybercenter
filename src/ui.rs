@@ -543,7 +543,11 @@ impl ViewState {
             | Kind::ExoplanetAtlas
             | Kind::FlybyDesk
             | Kind::Magnetometer
-            | Kind::EarthRotation => {
+            | Kind::EarthRotation
+            | Kind::DartTsunami
+            | Kind::SoundingDesk
+            | Kind::MarsRelief
+            | Kind::EclipseShadow => {
                 self.track_feed(raw, op);
             }
             _ => {}
@@ -790,6 +794,11 @@ impl ViewState {
                 apply_earth_rot_click(e, click);
                 true
             }
+            MapPick::Planetary(click) => {
+                let track = self.tracking.entry(widget.id.clone()).or_default();
+                apply_planetary_click(track, click);
+                true
+            }
         }
     }
 
@@ -813,6 +822,14 @@ impl ViewState {
                 .entry(id)
                 .or_default()
                 .action(kind, s, tick, op);
+        } else if matches!(
+            kind,
+            Kind::DartTsunami | Kind::SoundingDesk | Kind::MarsRelief | Kind::EclipseShadow
+        ) {
+            self.tracking
+                .entry(id)
+                .or_default()
+                .action(kind, &Snapshot::default(), tick, op);
         }
     }
 
@@ -969,6 +986,14 @@ enum MapPick {
     Flyby(crate::flyby_view::FlybyClick),
     Mag(crate::magnetometer_view::MagClick),
     EarthRot(crate::earth_rotation_view::EarthRotClick),
+    Planetary(PlanetaryClick),
+}
+
+enum PlanetaryClick {
+    Dart(crate::dart_view::DartClick),
+    Sounding(crate::sounding_view::SoundingClick),
+    Mars(crate::mars_view::MarsClick),
+    Eclipse(crate::eclipse_view::EclipseClick),
 }
 
 fn apply_earth_click(
@@ -1101,6 +1126,110 @@ fn apply_earth_rot_click(
     }
 }
 
+fn apply_planetary_click(track: &mut crate::tracking::Tracking, click: PlanetaryClick) {
+    match click {
+        PlanetaryClick::Dart(c) => apply_dart_click(&mut track.dart, c),
+        PlanetaryClick::Sounding(c) => apply_sounding_click(&mut track.sounding, c),
+        PlanetaryClick::Mars(c) => apply_mars_click(&mut track.mars, c),
+        PlanetaryClick::Eclipse(c) => apply_eclipse_click(&mut track.eclipse, c),
+    }
+}
+
+fn apply_dart_click(d: &mut crate::tracking::DartCtrl, click: crate::dart_view::DartClick) {
+    use crate::dart_view::DartClick::*;
+    match click {
+        View(v) => d.view = v,
+        Buoy(b) => d.buoy_focus = b.min(2),
+        CycleMode => d.tohoku_ref = !d.tohoku_ref,
+        ToggleTour => {
+            if d.tour_disabled || d.pinned_utc.is_some() {
+                d.tour_disabled = false;
+                d.pinned_utc = None;
+            } else {
+                d.tour_disabled = true;
+            }
+        }
+    }
+}
+
+fn apply_sounding_click(
+    s: &mut crate::tracking::SoundingCtrl,
+    click: crate::sounding_view::SoundingClick,
+) {
+    use crate::sounding_view::SoundingClick::*;
+    match click {
+        View(v) => s.view = v,
+        Level(idx) => {
+            s.pinned_level = Some(idx);
+            s.tour_disabled = true;
+        }
+        CycleStation => {
+            s.station_idx = s.station_idx.wrapping_add(1);
+            s.pinned_level = None;
+        }
+        ToggleTour => {
+            if s.tour_disabled || s.pinned_level.is_some() {
+                s.tour_disabled = false;
+                s.pinned_level = None;
+            } else {
+                s.tour_disabled = true;
+            }
+        }
+    }
+}
+
+fn apply_mars_click(m: &mut crate::tracking::MarsCtrl, click: crate::mars_view::MarsClick) {
+    use crate::mars_view::MarsClick::*;
+    match click {
+        View(v) => m.view = v,
+        Landmark(idx) => {
+            let sites = crate::mola_data::sites();
+            let site = &sites[m.site_idx % sites.len()];
+            if let Some(lm) = site.landmarks.get(idx) {
+                m.pinned_row = Some(lm.row);
+                m.pinned_col = Some(lm.col);
+                m.tour_disabled = true;
+            }
+        }
+        CycleSiteMode => {
+            m.site_idx = (m.site_idx + 1) % 2;
+            m.pinned_row = None;
+            m.pinned_col = None;
+        }
+        ToggleTour => {
+            if m.tour_disabled || m.pinned_row.is_some() {
+                m.tour_disabled = false;
+                m.pinned_row = None;
+                m.pinned_col = None;
+            } else {
+                m.tour_disabled = true;
+            }
+        }
+    }
+}
+
+fn apply_eclipse_click(
+    e: &mut crate::tracking::EclipseCtrl,
+    click: crate::eclipse_view::EclipseClick,
+) {
+    use crate::eclipse_view::EclipseClick::*;
+    match click {
+        View(v) => e.view = v,
+        Eclipse(idx) => {
+            e.eclipse_idx = idx.min(2);
+            e.pinned_step = None;
+        }
+        ToggleTour => {
+            if e.tour_disabled || e.pinned_step.is_some() {
+                e.tour_disabled = false;
+                e.pinned_step = None;
+            } else {
+                e.tour_disabled = true;
+            }
+        }
+    }
+}
+
 fn find_map_pick(
     state: &ViewState,
     widget: &Widget,
@@ -1180,9 +1309,13 @@ fn find_map_pick(
             crate::exoplanet_view::pick_click(col, row_y, inner, cat, ctrl)
                 .map_or(MapPick::None, MapPick::Exoplanet)
         }
-        Kind::FlybyDesk | Kind::Magnetometer | Kind::EarthRotation => {
-            find_geospace_pick(widget.kind, &sc, data, inner, col, row_y)
-        }
+        Kind::FlybyDesk
+        | Kind::Magnetometer
+        | Kind::EarthRotation
+        | Kind::DartTsunami
+        | Kind::SoundingDesk
+        | Kind::MarsRelief
+        | Kind::EclipseShadow => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         _ => MapPick::None,
     }
 }
@@ -1212,6 +1345,38 @@ fn find_geospace_pick(
             crate::earth_rotation_view::pick_click(col, row_y, inner, days, ctrl, sc.tick)
                 .map_or(MapPick::None, MapPick::EarthRot)
         }
+        _ => find_planetary_pick(kind, sc, data, inner, col, row_y),
+    }
+}
+
+fn find_planetary_pick(
+    kind: Kind,
+    sc: &SceneState,
+    data: &dyn SnapshotLookup,
+    inner: Rect,
+    col: u16,
+    row_y: u16,
+) -> MapPick {
+    match kind {
+        Kind::DartTsunami => crate::dart_view::pick_click(col, row_y, inner)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Dart(c))
+            }),
+        Kind::SoundingDesk => {
+            let ctrl = sc.tracking.map(|t| t.sounding).unwrap_or_default();
+            crate::sounding_view::pick_click(col, row_y, inner, data.get("sounding"), ctrl, sc.tick)
+                .map_or(MapPick::None, |c| {
+                    MapPick::Planetary(PlanetaryClick::Sounding(c))
+                })
+        }
+        Kind::MarsRelief => crate::mars_view::pick_click(col, row_y, inner)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Mars(c))
+            }),
+        Kind::EclipseShadow => crate::eclipse_view::pick_click(col, row_y, inner)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Eclipse(c))
+            }),
         _ => MapPick::None,
     }
 }
@@ -1468,6 +1633,8 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
         "fireballs" => crate::providers::demo_fireballs(&mut snap, seed),
         "flyby" => crate::providers::demo_flyby(&mut snap),
         "magnetometer" => crate::providers::demo_magnetometer(&mut snap),
+        "dart" => crate::providers::demo_dart(&mut snap),
+        "sounding" => crate::providers::demo_sounding(&mut snap),
         "coastal" => crate::coastal_view::demo(&mut snap),
         "grid" => crate::grid_view::demo(&mut snap),
         "river" => crate::river_view::demo(&mut snap),
@@ -1578,6 +1745,10 @@ fn instance_snapshots<'a>(
             | Kind::FlybyDesk
             | Kind::Magnetometer
             | Kind::EarthRotation
+            | Kind::DartTsunami
+            | Kind::SoundingDesk
+            | Kind::MarsRelief
+            | Kind::EclipseShadow
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -1703,6 +1874,8 @@ fn live_only_source(key: &str) -> bool {
             | "flyby"
             | "magnetometer"
             | "earth_rotation"
+            | "dart"
+            | "sounding"
             | "coastal"
             | "grid"
             | "river"
@@ -1772,8 +1945,8 @@ fn raw_widget_snapshot<'a>(
 fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
     let q_tick = match key {
         "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "flyby"
-        | "magnetometer" | "earth_rotation" | "coastal" | "grid" | "river" | "air"
-        | "service-status" | "wave" | "treasury" | "releases" => 0,
+        | "magnetometer" | "earth_rotation" | "dart" | "sounding" | "coastal" | "grid"
+        | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
         _ => tick,
     };
@@ -2051,12 +2224,37 @@ fn with_source_guide(kind: Kind, mut lines: Vec<String>) -> Vec<String> {
             "https://maia.usno.navy.mil/products/bulletin-a",
             "USNO/IERS Bulletin A daily Earth orientation parameters: polar motion (mas), UT1-UTC (ms), and excess length of day (ms), distinguishing IERS measured vs. forecast.",
         ),
-        _ => return lines,
+        _ => match planetary_source_guide(kind) {
+            Some(pair) => pair,
+            None => return lines,
+        },
     };
     lines.push("LIVE SOURCE GUIDE".into());
     lines.push(guide.into());
     lines.push(reading.into());
     lines
+}
+
+fn planetary_source_guide(kind: Kind) -> Option<(&'static str, &'static str)> {
+    Some(match kind {
+        Kind::DartTsunami => (
+            "https://www.ndbc.noaa.gov/dart.shtml",
+            "NOAA NDBC real-time DART deep-ocean bottom-pressure buoys (46404, 46407, 46411) with harmonic tidal detrending, plus NOAA NCEI 2011 Tohoku M9.1 archive (doi:10.7289/V5F18WNS).",
+        ),
+        Kind::SoundingDesk => (
+            "https://mesonet.agron.iastate.edu/json/raob.py",
+            "Iowa Environmental Mesonet global 00Z/12Z upper-air radiosonde soundings (KUIL, KOAK, KDNR, KOKX), plus NOAA NCEI IGRA 2.2 June 2021 PNW Heat Dome benchmark.",
+        ),
+        Kind::MarsRelief => (
+            "https://pds-geosciences.wustl.edu/missions/mgs/megdr.html",
+            "NASA Mars Global Surveyor MOLA 16-ppd laser altimetry (MEGDR, 3.7 km/px) for Olympus Mons and Hebes Chasma; heights referenced to the Mars equipotential areoid.",
+        ),
+        Kind::EclipseShadow => (
+            "https://eclipse.gsfc.nasa.gov/SEcat5/SE2001-2100.html",
+            "Eclipse Predictions by Fred Espenak, NASA's GSFC (2027-08-02 Total, 2027-02-06 Annular, 2024-04-08 Total); central-line Besselian ephemeris.",
+        ),
+        _ => return None,
+    })
 }
 
 fn source_lines(kind: Kind, snapshots: &dyn SnapshotLookup, clock: u64) -> Vec<String> {
@@ -2154,6 +2352,15 @@ fn source_lines(kind: Kind, snapshots: &dyn SnapshotLookup, clock: u64) -> Vec<S
         return lines;
     }
     let Some(key) = kind.source_key() else {
+        if matches!(kind, Kind::MarsRelief | Kind::EclipseShadow) {
+            return with_source_guide(
+                kind,
+                vec![
+                    "PLANETARY ARCHIVE DATASET".into(),
+                    "Embedded NASA PDS / GSFC observational dataset.".into(),
+                ],
+            );
+        }
         return vec![
             "LOCAL VISUALIZATION".into(),
             "Procedural art generated in the terminal.".into(),

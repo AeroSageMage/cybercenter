@@ -13,8 +13,9 @@ Data source names and product names belong to their respective providers.
 Cybercenter is not affiliated with Yahoo Finance, Finnhub, OpenSky Network,
 adsb.lol, CelesTrak, Open-Meteo, SANS Internet Storm Center, NetAPI, ip-api.com,
 abuse.ch, NOAA SWPC, NOAA National Hurricane Center, NOAA CO-OPS, NOAA NDBC,
-USGS, NASA EPIC, NASA EONET, NASA/JPL CNEOS, NASA/JPL SBDB, NASA Exoplanet
-Archive, USNO/IERS, U.S. Treasury, NESO, GDACS, or RainViewer.
+NOAA NCEI, Iowa Environmental Mesonet, USGS, NASA EPIC, NASA EONET,
+NASA/JPL CNEOS, NASA/JPL SBDB, NASA Exoplanet Archive, NASA PDS, NASA GSFC,
+USNO/IERS, U.S. Treasury, NESO, GDACS, or RainViewer.
 
 NetAPI Compromised IPs dataset
 https://netapi.com/compromised-ips/
@@ -59,3 +60,15 @@ The embedded world map uses Natural Earth public-domain coastline, country borde
 https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-coastline/
 https://www.naturalearthdata.com/downloads/110m-cultural-vectors/110m-admin-0-countries/
 https://www.naturalearthdata.com/downloads/50m-cultural-vectors/50m-admin-0-countries-2/
+
+Embedded planetary and geophysical benchmark fixtures:
+- NOAA National Centers for Environmental Information (NCEI), DART Bottom
+  Pressure Recorder Data (2011-03-11 Tohoku tsunami), doi:10.7289/V5F18WNS.
+- NOAA NCEI Integrated Global Radiosonde Archive (IGRA) Version 2.2 (Quillayute
+  WA USW00094240, 2021-06-24 and 2021-06-28); live upper-air feeds via Iowa
+  Environmental Mesonet (https://mesonet.agron.iastate.edu/json/raob.py).
+- NASA Mars Global Surveyor MOLA Mission Experiment Gridded Data Records
+  (MEGDR, 16 pixels/degree), NASA Planetary Data System Geosciences Node
+  (https://pds-geosciences.wustl.edu/missions/mgs/megdr.html).
+- Solar Eclipse Predictions by Fred Espenak, NASA's GSFC
+  (https://eclipse.gsfc.nasa.gov/SEcat5/SE2001-2100.html).

@@ -14,8 +14,8 @@ use cybercenter::{
     seismology::SeismicView,
     starfield::StarfieldMode,
     tracking::{
-        EarthRotView, EarthView, ExoplanetView, FireballView, FlybyView, MagnetometerView,
-        RadioView,
+        DartView, EarthRotView, EarthView, EclipseView, ExoplanetView, FireballView, FlybyView,
+        MagnetometerView, MarsView, RadioView, SoundingView,
     },
     ui::{Screen, ViewState, draw},
 };
@@ -803,6 +803,54 @@ fn assert_rd_view_switches() {
     let roid = rot.widget().id.clone();
     rot.tracking.entry(roid).or_default().earth_rot.view = EarthRotView::Helix3D;
     assert_ne!(rg, encode_frame_pack(&render_gpu_direct(&rot, 160, 50)));
+
+    assert_planetary_view_switches();
+}
+
+fn assert_planetary_view_switches() {
+    let mut dart = build_state(
+        Some(Kind::DartTsunami),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let da = encode_frame_pack(&render_gpu_direct(&dart, 160, 50));
+    let did = dart.widget().id.clone();
+    dart.tracking.entry(did).or_default().dart.view = DartView::Bathymetry3D;
+    assert_ne!(da, encode_frame_pack(&render_gpu_direct(&dart, 160, 50)));
+
+    let mut snd = build_state(
+        Some(Kind::SoundingDesk),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let sa = encode_frame_pack(&render_gpu_direct(&snd, 160, 50));
+    let sid = snd.widget().id.clone();
+    snd.tracking.entry(sid).or_default().sounding.view = SoundingView::WindSpiral3D;
+    assert_ne!(sa, encode_frame_pack(&render_gpu_direct(&snd, 160, 50)));
+
+    let mut mars = build_state(
+        Some(Kind::MarsRelief),
+        ThemeId::AmberCrt,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let ma = encode_frame_pack(&render_gpu_direct(&mars, 160, 50));
+    let mrid = mars.widget().id.clone();
+    mars.tracking.entry(mrid).or_default().mars.view = MarsView::TopoContour;
+    assert_ne!(ma, encode_frame_pack(&render_gpu_direct(&mars, 160, 50)));
+
+    let mut ec = build_state(
+        Some(Kind::EclipseShadow),
+        ThemeId::ArcticRadar,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    let ea = encode_frame_pack(&render_gpu_direct(&ec, 160, 50));
+    let eid = ec.widget().id.clone();
+    ec.tracking.entry(eid).or_default().eclipse.view = EclipseView::PathCorridor;
+    assert_ne!(ea, encode_frame_pack(&render_gpu_direct(&ec, 160, 50)));
 }
 
 #[test]
@@ -815,6 +863,10 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::FlybyDesk,
         Kind::Magnetometer,
         Kind::EarthRotation,
+        Kind::DartTsunami,
+        Kind::SoundingDesk,
+        Kind::MarsRelief,
+        Kind::EclipseShadow,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -827,6 +879,10 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/flyby-desk.toml",
         "examples/magnetometer-desk.toml",
         "examples/earth-rotation-desk.toml",
+        "examples/dart-desk.toml",
+        "examples/sounding-desk.toml",
+        "examples/mars-relief-desk.toml",
+        "examples/eclipse-desk.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));

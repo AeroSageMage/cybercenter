@@ -4,6 +4,7 @@ mod air;
 mod aurora;
 mod close_approaches;
 mod coastal;
+mod dart;
 mod drap;
 mod earth_epic;
 mod earth_rotation;
@@ -22,6 +23,7 @@ mod river;
 mod satellites;
 mod seismology;
 mod solar;
+mod sounding;
 mod stocks;
 mod threats;
 mod weather;
@@ -30,6 +32,8 @@ pub(crate) use close_approaches::{
     AU_KM as FLYBY_AU_KM, demo as demo_flyby, reference as flyby_reference,
 };
 pub use close_approaches::{Approach as FlybyApproach, Catalog as FlybyCatalog};
+pub use dart::{Array as DartArray, Buoy as DartBuoy, Sample as DartSample};
+pub(crate) use dart::{demo as demo_dart, reference_tohoku as dart_reference_tohoku};
 pub(crate) use drap::demo as demo_drap;
 pub(crate) use earth_epic::demo as demo_earth_epic;
 pub(crate) use earth_rotation::demo_snapshot as demo_earth_rotation;
@@ -39,6 +43,10 @@ pub(crate) use fireballs::demo as demo_fireballs;
 pub(crate) use flights::lookup_flight;
 pub(crate) use magnetometer::demo_snapshot as demo_magnetometer;
 pub use magnetometer::{Array as MagnetometerArray, Station as MagnetometerStation};
+pub use sounding::{Catalog as SoundingCatalog, Level as SoundingLevel, Sounding};
+pub(crate) use sounding::{
+    demo as demo_sounding, reference_heat_dome as sounding_reference_heat_dome,
+};
 
 use crate::config::{Config, Widget};
 use crate::credentials::Credentials;
@@ -894,6 +902,8 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::FlybyDesk => &["flyby"],
         Kind::Magnetometer => &["magnetometer"],
         Kind::EarthRotation => &["earth_rotation"],
+        Kind::DartTsunami => &["dart"],
+        Kind::SoundingDesk => &["sounding"],
         Kind::Coastal => &["coastal"],
         Kind::GridPulse => &["grid"],
         Kind::RiverGauge => &["river"],
@@ -1029,6 +1039,16 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
         "fireballs" => fireballs::fetch(agent),
         "flyby" => close_approaches::fetch(agent),
         "magnetometer" => magnetometer::fetch(agent),
+        "dart" => dart::fetch(agent).map(|arr| {
+            let mut s = snapshot("dart", "NOAA NDBC DART", now());
+            s.dart = Some(arr);
+            acquired(s)
+        }),
+        "sounding" => sounding::fetch(agent).map(|cat| {
+            let mut s = snapshot("sounding", "IEM RAOB 00Z/12Z", now());
+            s.sounding = Some(cat);
+            acquired(s)
+        }),
         "coastal" => coastal::fetch(agent, coastal::station(&job.config)),
         "grid" => grid::fetch(agent),
         "river" => river::fetch(agent, river::station(&job.config)),
@@ -1074,9 +1094,9 @@ fn interval(
         "earth-epic" => 10800,
         "wave" => 1200,
         "treasury" => 21600,
-        "releases" | "fireballs" => 3600,
+        "releases" | "fireballs" | "sounding" => 3600,
         "flyby" => 21600,
-        "magnetometer" => 900,
+        "magnetometer" | "dart" => 900,
         "exoplanets" | "earth_rotation" => 86400,
         "threats" => config.refresh.threats.max(900),
         "seismology" => config.refresh.seismology.max(300),

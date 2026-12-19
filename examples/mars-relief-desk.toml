@@ -1,0 +1,28 @@
+# Preview NASA MGS MOLA 16-ppd Mars 3D Relief: cybercenter --demo --config examples/mars-relief-desk.toml
+version = 2
+theme = "amber_crt"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "mars-relief-desk"
+name = "Mars MOLA 3D Relief Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "mars-mola"
+kind = "mars_relief"
+title = ""
+accent = "yellow"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []
