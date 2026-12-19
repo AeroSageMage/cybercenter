@@ -7,7 +7,7 @@
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
-  <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_40s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 40s 1080p Showcase Video"></a>
+  <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><img src="https://img.shields.io/badge/Showcase_Video-Watch_62s_1080p_Demo-00e5a0?style=for-the-badge&amp;logo=vlcmediaplayer&amp;logoColor=0b1114" alt="Watch 62s 1080p Showcase Video"></a>
   <a href="https://github.com/masterhej/cybercenter/releases/latest"><img src="https://img.shields.io/github/v/release/masterhej/cybercenter?style=for-the-badge&amp;color=38bdf8&amp;label=Release" alt="Latest Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-8b5cf6?style=for-the-badge" alt="License AGPL-3.0-or-later"></a>
 </p>
@@ -23,12 +23,12 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/cybercenter-showcase.gif" width="100%" alt="Cybercenter v1.10.0 animated showcase — 24-Channel Control Wall, Phosphor Theme Wipes, Mars MOLA 3D Relief, Solar Eclipse Corona & Umbra Globe, NOAA DART 3D Tsunami Array, Atmospheric Radiosonde Skew-T, NOAA Ocean Drifters 3D Eddy Currents, Weather Radar, Seismology, Volumetric Starfields, Telemetry GPU, and OPSEC Mainframe">
+  <img src="docs/cybercenter-showcase.gif" width="100%" alt="Cybercenter v1.10.0 animated showcase — 24-Channel Control Wall, All 5 Phosphor Theme Wipes, Saturn Rings 3D, BGP Storm, Weather Radar, Fleet 42U Rack, Mars MOLA 3D, System GPU Telemetry, Harbor Kelvin Wakes, NASA JPL DSN, Mempool Quarry, Tor Mesh, Solar Eclipse, Mars RIMFAX GPR, CT Merkle Pyramid, Solar Dynamo, Patch Gravity, DART Tsunami, Clock Orrery, Cosmic Impact, Pod Forge, Ocean Drifters, RF Foundry, EHT M87*, Audio 3D Wave Terrain, and HDR Warp Tunnel">
 </a>
 
 <p>
   <sub>
-    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 40-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
+    <strong><a href="docs/cybercenter-showcase.mp4">▶ Open full 62-second 1080p @ 30 FPS showcase video (with audio — in-repo MP4)</a></strong>
     &nbsp;·&nbsp;
     <a href="https://github.com/masterhej/cybercenter/releases/latest/download/cybercenter-showcase.mp4"><strong>Direct HD MP4 Download (Release)</strong></a>
     &nbsp;·&nbsp;
@@ -123,9 +123,9 @@ Launch any dedicated single-observatory or research desk directly (swap `--demo`
 
 ## High-Resolution Gallery (1920×1050 HOLOCORE v3 GPU)
 
-| 24-Channel Control Wall & Slim Top Bar | `MARS MOLA 3D` — Olympus Mons Cutaway & Transect |
+| 24-Channel Control Wall & Slim Top Bar | `MARS MOLA 3D` — Hebes Chasma Cutaway & Transect |
 | :---: | :---: |
-| [<img src="docs/shot-control-wall.png" alt="Cybercenter 24-Channel Control Wall with Slim Flush Top Bar, Orbital Sat Recon, System Telemetry, Market Tape, Audio DSP, Global Threats, and OPSEC">](docs/shot-control-wall.png) | [<img src="docs/shot-mars-mola.png" alt="Cybercenter NASA MOLA 3D Mars Relief cutaway geological block of Olympus Mons with glowing laser transect and synchronized cross-section">](docs/shot-mars-mola.png) |
+| [<img src="docs/shot-control-wall.png" alt="Cybercenter 24-Channel Control Wall with Slim Flush Top Bar, Weather Radar, System Telemetry, Fleet 42U Rack, Saturn Rings 3D, Audio DSP, and BGP Storm">](docs/shot-control-wall.png) | [<img src="docs/shot-mars-mola.png" alt="Cybercenter NASA MOLA 3D Mars Relief cutaway geological block of Hebes Chasma with glowing laser transect and synchronized cross-section">](docs/shot-mars-mola.png) |
 | **`SOLAR ECLIPSE` — 2027 Total Corona & 3D Umbra Globe** | **`DART TSUNAMI` — 3D Abyssal BPR Mooring & Wavefront** |
 | [<img src="docs/shot-solar-eclipse.png" alt="Cybercenter NASA GSFC Solar Eclipse 2027-08-02 Total 3D Fresnel Umbra Globe, volumetric dipole Solar Corona and Diamond Ring optics">](docs/shot-solar-eclipse.png) | [<img src="docs/shot-dart-tsunami.png" alt="Cybercenter NOAA DART Tsunami Array 3D abyssal water column with seabed BPR mooring risers, acoustic telemetry pings, and 2011 Tohoku M9.1 crests">](docs/shot-dart-tsunami.png) |
 | **`RADIOSONDE` — Skew-T/Log-P, Wind Barbs & Hodograph** | **`OCEAN DRIFTERS` — 3D Atlantic Gyre & Eddy Volume** |
