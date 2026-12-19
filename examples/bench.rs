@@ -241,6 +241,7 @@ fn make_state(kind: Option<Kind>, theme: ThemeId, layout: DeskLayout) -> ViewSta
         audio: Default::default(),
         signals,
         ai_usage: Default::default(),
+        ops: Default::default(),
     }
 }
 

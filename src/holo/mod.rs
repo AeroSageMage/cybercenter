@@ -12,6 +12,7 @@ pub mod mesh3d;
 mod mesh3d_extra;
 pub mod pip;
 pub mod pool;
+pub mod postfx;
 pub mod stage25d;
 pub mod vector;
 

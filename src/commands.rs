@@ -14,6 +14,10 @@ pub(crate) enum Target {
     ToggleAscii,
     ToggleReducedColor,
     ToggleCrt,
+    ToggleAfterglow,
+    ToggleLoupe,
+    ToggleDvr,
+    CopyFocusCmd,
     ToggleReactive,
     ToggleUsageHud,
     CycleTopBarStyle,
@@ -83,6 +87,14 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
         ("Next channel page", "PgDn", Key(PageDown)),
         ("Previous channel page", "PgUp", Key(PageUp)),
         ("Toggle CRT scanlines", "", ToggleCrt),
+        ("Toggle P31 phosphor afterglow", "Shift+P", ToggleAfterglow),
+        ("Toggle optical focus loupe", "Shift+L", ToggleLoupe),
+        ("Toggle BLACK BOX time-machine DVR", "Ctrl+R", ToggleDvr),
+        (
+            "Copy focused entity command (OSC-52)",
+            "Shift+Y",
+            CopyFocusCmd,
+        ),
         ("Toggle signal reactivity", "", ToggleReactive),
         ("Toggle usage HUD layout", "", ToggleUsageHud),
         ("Cycle top bar style", "", CycleTopBarStyle),
@@ -223,6 +235,7 @@ mod tests {
             audio: Default::default(),
             signals: Default::default(),
             ai_usage: Default::default(),
+            ops: Default::default(),
             notice: String::new(),
         }
     }

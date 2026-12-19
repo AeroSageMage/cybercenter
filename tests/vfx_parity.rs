@@ -80,6 +80,7 @@ fn build_state(kind: Option<Kind>, theme: ThemeId, layout: DeskLayout, tick: u64
         audio: Default::default(),
         signals,
         ai_usage: Default::default(),
+        ops: Default::default(),
     }
 }
 

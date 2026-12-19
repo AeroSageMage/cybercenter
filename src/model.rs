@@ -771,6 +771,13 @@ fn aurora_metrics(grid: &[u8]) -> AuroraMetrics {
     }
 }
 
+/// Extensible typed report payload for next-generation observatories and local
+/// collectors, keeping `Snapshot::has_observations` flat (`CCN <= 10`).
+#[derive(Clone, Debug)]
+pub enum ExtPayload {
+    Empty,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub id: String,
@@ -845,6 +852,9 @@ pub struct Snapshot {
     /// NOAA AOML Global Drifter Program hourly ocean drifters (live SBD / 2012 Atlantic).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drifters: Option<Arc<crate::providers::DrifterArray>>,
+    /// Extensible typed report payload for Wave 2+ channels (in-memory only).
+    #[serde(skip)]
+    pub ext: Option<Arc<ExtPayload>>,
     /// Local host observations are shared between panes and kept in memory.
     #[serde(skip)]
     pub host: Option<Arc<crate::metrics::Host>>,
@@ -888,6 +898,7 @@ impl Snapshot {
             || self.has_infra_reports()
             || self.has_space_reports()
             || self.has_geospace_reports()
+            || self.ext.is_some()
     }
 
     fn has_space_reports(&self) -> bool {

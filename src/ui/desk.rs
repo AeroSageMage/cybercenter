@@ -513,8 +513,17 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, hits: &mut HitMap) {
     let line = row(area, area.height - 1);
     let buf = frame.buffer_mut();
     write_rule(buf, top, fg(EDGE));
-    if !state.notice.is_empty() {
+    if !matches!(state.ops.dvr_mode, crate::dvr::DvrMode::Live) {
+        draw_dvr_bar(buf, top, state);
+    } else if !state.notice.is_empty() {
         write(buf, top, &format!(" {} ", state.notice), fg(AMBER).bg(BASE));
+    } else if let Some(ctx) = &state.ops.focus {
+        write(
+            buf,
+            top,
+            &format!(" {}  [Shift+Y] Copy  [Esc] Clear ", ctx.badge()),
+            fg(MINT).bg(BASE),
+        );
     }
     theme::fill(buf, line, BAR);
     if state.nav.quit_armed {
@@ -554,6 +563,44 @@ fn footer(frame: &mut Frame, area: Rect, state: &ViewState, hits: &mut HitMap) {
             fg(if state.paused { AMBER } else { TEAL }),
         );
     }
+}
+
+fn draw_dvr_bar(buf: &mut ratatui::buffer::Buffer, top: Rect, state: &ViewState) {
+    let (tag, cursor) = match state.ops.dvr_mode {
+        crate::dvr::DvrMode::Scrub { cursor } => ("BLACK BOX SCRUB", cursor),
+        crate::dvr::DvrMode::Play { cursor, speed } => {
+            let label = match speed {
+                1 => "BLACK BOX 1x",
+                2 => "BLACK BOX 2x",
+                4 => "BLACK BOX 4x",
+                _ => "BLACK BOX 8x",
+            };
+            (label, cursor)
+        }
+        crate::dvr::DvrMode::Live => return,
+    };
+    let (lo, hi) = state.ops.dvr_range.unwrap_or((cursor, cursor));
+    let behind = hi.saturating_sub(cursor);
+    let prefix = format!(" {tag} -{}:{:02} ", behind / 60, behind % 60);
+    let suffix = " ,/. Scrub  Space Play  Esc Live ";
+    write(buf, top, &prefix, bold(BASE).bg(AMBER));
+    let bar_x = top.x + prefix.len() as u16;
+    let bar_w = top
+        .width
+        .saturating_sub(prefix.len() as u16 + suffix.len() as u16);
+    if bar_w >= 8 {
+        let span = hi.saturating_sub(lo).max(1);
+        let pos =
+            ((cursor.saturating_sub(lo) as u128 * u128::from(bar_w - 1)) / u128::from(span)) as u16;
+        let fill_ch = if state.ascii { '=' } else { '━' };
+        let knob_ch = if state.ascii { '|' } else { '◆' };
+        for i in 0..bar_w {
+            let ch = if i == pos { knob_ch } else { fill_ch };
+            let st = if i <= pos { fg(AMBER) } else { fg(MUTED) };
+            write(buf, Rect::new(bar_x + i, top.y, 1, 1), &ch.to_string(), st);
+        }
+    }
+    right(buf, top, suffix, fg(TEXT).bg(BASE));
 }
 
 fn footer_entries(
@@ -721,6 +768,7 @@ mod tests {
             audio: Default::default(),
             signals: Default::default(),
             ai_usage: Default::default(),
+            ops: Default::default(),
         }
     }
 

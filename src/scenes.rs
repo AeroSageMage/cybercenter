@@ -1633,6 +1633,17 @@ thread_local! {
 }
 
 fn live_files(buf: &mut Buffer, rect: Rect, state: &SceneState) {
+    if crate::dvr::in_replay() {
+        put(
+            buf,
+            rect,
+            1,
+            0,
+            "LIVE-ONLY  [BLACK BOX REPLAY ACTIVE — CWD NOT RECORDED]",
+            ink(state, Color::Yellow),
+        );
+        return;
+    }
     let entries = cached_cwd_entries();
     if entries.is_empty() {
         put(
@@ -2245,6 +2256,26 @@ mod tests {
         assert!(shown.contains("DIR"));
         assert!(!shown.contains(".git"));
         assert!(!shown.contains(".env"));
+    }
+
+    #[test]
+    fn kind_registry_arrays_match_panels_and_serde_keys() {
+        let mut seen = std::collections::BTreeSet::new();
+        for &kind in PANELS {
+            assert!(
+                seen.insert(kind as usize),
+                "duplicate Kind in PANELS: {kind:?}"
+            );
+            assert!(!kind.title().is_empty());
+            assert!(!kind.description().is_empty());
+            let serde_key = serde_json::to_string(&kind).unwrap();
+            assert_eq!(
+                serde_key,
+                format!("\"{}\"", kind.config_key()),
+                "Kind::{kind:?} config_key drift"
+            );
+        }
+        assert_eq!(seen.len(), PANELS.len());
     }
 
     #[test]

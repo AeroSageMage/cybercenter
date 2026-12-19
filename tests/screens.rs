@@ -52,6 +52,7 @@ fn view() -> ViewState {
         audio: Default::default(),
         signals,
         ai_usage: cybercenter::ai_usage::demo_ai_usage(42, 30),
+        ops: Default::default(),
     }
 }
 fn fixture(width: u16, height: u16, kind: &str) -> String {

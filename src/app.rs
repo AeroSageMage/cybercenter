@@ -33,6 +33,7 @@ type FlightLookupRx = std::sync::mpsc::Receiver<(String, Result<Vec<crate::model
 pub struct App {
     pub view: ViewState,
     pub snapshots: BTreeMap<String, Snapshot>,
+    pub dvr: crate::dvr::DvrStore,
     feeds: FeedManager,
     metrics: Metrics,
     audio: crate::audio::Capture,
@@ -138,11 +139,13 @@ impl App {
             audio: Default::default(),
             signals,
             ai_usage: Default::default(),
+            ops: Default::default(),
             notice,
         };
         let mut app = Self {
             view,
             snapshots: BTreeMap::new(),
+            dvr: crate::dvr::DvrStore::default(),
             feeds: FeedManager::new(&config, options.mode),
             metrics: Metrics::new(),
             audio: Default::default(),
@@ -198,7 +201,7 @@ impl App {
             _ => false,
         });
         for snapshot in self.feeds.poll() {
-            self.snapshots.insert(snapshot.id.clone(), snapshot);
+            self.record_snapshot(snapshot);
         }
     }
     pub fn update(&mut self, delta: Duration) {
@@ -224,6 +227,10 @@ impl App {
             self.step_signals(self.last_dt_ms);
         }
         changed |= self.step_orbit_cameras();
+        if self.dvr.advance_play(self.last_dt_ms) {
+            self.sync_dvr_view();
+            changed = true;
+        }
         if clock_changed || listen || changed {
             self.dirty = true;
         }
@@ -322,7 +329,20 @@ impl App {
             let clock = self.view.clock();
             self.view.signals.observe_provider_status(clock, readings);
         }
+        self.record_snapshot(snapshot);
+    }
+
+    fn record_snapshot(&mut self, snapshot: Snapshot) {
+        let clock = self.view.clock();
+        self.dvr.record(clock, &snapshot);
         self.snapshots.insert(snapshot.id.clone(), snapshot);
+        self.sync_dvr_view();
+    }
+
+    fn sync_dvr_view(&mut self) {
+        self.view.ops.dvr_mode = self.dvr.mode();
+        self.view.ops.dvr_range = self.dvr.range();
+        self.view.ops.dvr_frames = self.dvr.total_frames();
     }
 
     fn step_orbit_cameras(&mut self) -> bool {
@@ -562,7 +582,7 @@ impl App {
             .iter()
             .any(|&i| self.view.widgets()[i].kind == Kind::Moon)
         {
-            self.snapshots.insert("moon".into(), moon(timestamp));
+            self.record_snapshot(moon(timestamp));
         }
         // Demo scenes remain deterministic, including the host-telemetry panel.
         if self.view.mode != Mode::Demo
@@ -570,11 +590,10 @@ impl App {
                 .iter()
                 .any(|&i| needs_host(self.view.widgets()[i].kind))
         {
-            self.snapshots.insert(
-                "system".into(),
-                self.metrics
-                    .sample_with_tasks(self.view.task_table_visible()),
-            );
+            let host_snap = self
+                .metrics
+                .sample_with_tasks(self.view.task_table_visible());
+            self.record_snapshot(host_snap);
         }
     }
     pub fn key(&mut self, key: KeyEvent) -> bool {
@@ -700,6 +719,9 @@ impl App {
         }
     }
     fn handle_desk_key(&mut self, key: KeyEvent) -> bool {
+        if self.handle_ops_key(key) {
+            return false;
+        }
         let fullscreen = matches!(self.view.screen, Screen::Fullscreen);
         let focus = if self.view.capacity <= 1 {
             FocusMode::Widget
@@ -717,6 +739,86 @@ impl App {
             return false;
         }
         self.apply_desk_intent(intent)
+    }
+    fn handle_ops_key(&mut self, key: KeyEvent) -> bool {
+        use event::KeyModifiers;
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('r') {
+            self.toggle_dvr();
+            return true;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        match key.code {
+            KeyCode::Char('P') => self.toggle_afterglow(),
+            KeyCode::Char('L') => self.toggle_loupe(),
+            KeyCode::Char('Y') => self.copy_focus_command(),
+            _ => return self.handle_dvr_key(key.code),
+        }
+        true
+    }
+    fn handle_dvr_key(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Char(',') if self.dvr.is_replaying() || self.dvr.total_frames() > 0 => {
+                self.dvr.step(-30, self.view.clock());
+            }
+            KeyCode::Char('.') if self.dvr.is_replaying() => {
+                self.dvr.step(30, self.view.clock());
+            }
+            KeyCode::Char(' ') if self.dvr.is_replaying() => {
+                self.dvr.toggle_play(self.view.clock());
+            }
+            KeyCode::Esc if self.dvr.is_replaying() => self.dvr.return_live(),
+            _ => return false,
+        }
+        self.sync_dvr_view();
+        true
+    }
+    fn toggle_dvr(&mut self) {
+        if self.dvr.is_replaying() {
+            self.dvr.return_live();
+            self.view.notice = "BLACK BOX: LIVE".into();
+        } else {
+            self.dvr.enter_scrub(self.view.clock());
+            self.view.notice = "BLACK BOX: SCRUB (,/. scrub, Esc live)".into();
+        }
+        self.sync_dvr_view();
+    }
+    fn toggle_afterglow(&mut self) {
+        self.view.ops.afterglow = !self.view.ops.afterglow;
+        self.view.notice = if self.view.ops.afterglow {
+            "P31 PHOSPHOR AFTERGLOW: ON".into()
+        } else {
+            "P31 PHOSPHOR AFTERGLOW: OFF".into()
+        };
+    }
+    fn toggle_loupe(&mut self) {
+        self.view.ops.loupe = !self.view.ops.loupe;
+        if self.view.ops.loupe && self.view.ops.loupe_cell.is_none() {
+            let area = self.view.effective_area();
+            self.view.ops.loupe_cell = Some((area.x + area.width / 2, area.y + area.height / 2));
+        }
+        self.view.notice = if self.view.ops.loupe {
+            "OPTICAL FOCUS LOUPE: ON (move mouse)".into()
+        } else {
+            "OPTICAL FOCUS LOUPE: OFF".into()
+        };
+    }
+    fn copy_focus_command(&mut self) {
+        let Some(cmd) = self
+            .view
+            .ops
+            .focus
+            .as_ref()
+            .and_then(|ctx| ctx.entity.suggested_command())
+        else {
+            self.view.notice = "No focused Synapse Lens entity to copy".into();
+            return;
+        };
+        let seq = crate::focus::osc52_sequence(&cmd);
+        let _ = io::stdout().write_all(seq.as_bytes());
+        let _ = io::stdout().flush();
+        self.view.notice = format!("Copied (OSC-52): {cmd}");
     }
     fn apply_desk_intent(&mut self, intent: DeskIntent) -> bool {
         match intent {
@@ -1068,6 +1170,10 @@ impl App {
     }
     pub fn mouse_event(&mut self, event: MouseEvent) {
         self.disarm_quit();
+        if self.view.ops.loupe {
+            self.view.ops.loupe_cell = Some((event.column, event.row));
+            self.dirty = true;
+        }
         if self.view.flight_search.active || !self.screen_tracks() {
             return;
         }
@@ -1442,6 +1548,10 @@ impl App {
                 self.view.config.crt_scanlines = !self.view.config.crt_scanlines;
                 self.persist();
             }
+            Target::ToggleAfterglow => self.toggle_afterglow(),
+            Target::ToggleLoupe => self.toggle_loupe(),
+            Target::ToggleDvr => self.toggle_dvr(),
+            Target::CopyFocusCmd => self.copy_focus_command(),
             Target::ToggleReactive => {
                 self.view.config.audio_reactive = !self.view.config.audio_reactive;
                 self.persist();
@@ -1925,10 +2035,11 @@ fn event_loop(
                     app.fx.trigger_boot(area, app.view.palette(), seed);
                 }
                 let dt = app.last_dt_ms;
+                let active_snaps = app.dvr.active_sources().unwrap_or(&app.snapshots);
                 draw_with_fx(
                     frame,
                     &app.view,
-                    &app.snapshots,
+                    active_snaps,
                     &mut app.hits,
                     Some((&mut app.fx, dt)),
                 );

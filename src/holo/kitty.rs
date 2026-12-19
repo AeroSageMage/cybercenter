@@ -154,6 +154,8 @@ struct SlotState {
     moved: bool,
     idle_frames: u16,
     fb: PixelFb,
+    prev_rgba: Vec<u8>,
+    prev_bg: [u8; 3],
 }
 
 impl SlotState {
@@ -195,6 +197,7 @@ struct KittyState {
     caps: GpuCaps,
     active_for_frame: bool,
     crt_scanlines: bool,
+    postfx: super::postfx::PostFxConfig,
     compress_direct: bool,
     used_mask: u64,
     prev_mask: u64,
@@ -214,6 +217,7 @@ impl Default for KittyState {
             caps: GpuCaps::default(),
             active_for_frame: false,
             crt_scanlines: false,
+            postfx: super::postfx::PostFxConfig::default(),
             compress_direct: std::env::var("CYBERCENTER_KITTY_ZLIB").as_deref() == Ok("1"),
             used_mask: 0,
             prev_mask: 0,
@@ -250,6 +254,18 @@ pub fn update_runtime_size(cols: u16, rows: u16) {
     });
 }
 
+pub fn set_postfx(cfg: super::postfx::PostFxConfig) {
+    KITTY.with(|cell| {
+        let mut st = cell.borrow_mut();
+        if st.postfx.afterglow && !cfg.afterglow {
+            for slot in &mut st.slots {
+                slot.prev_rgba.clear();
+            }
+        }
+        st.postfx = cfg;
+    });
+}
+
 pub fn begin_frame(caps: GpuCaps, ascii: bool, reduced_color: bool, crt_scanlines: bool) {
     KITTY.with(|cell| {
         let mut st = cell.borrow_mut();
@@ -273,6 +289,17 @@ pub fn suppress_frame() {
 
 pub fn is_active() -> bool {
     KITTY.with(|cell| cell.borrow().active_for_frame)
+}
+
+fn postfx_is_dynamic(st: &KittyState) -> bool {
+    (st.postfx.afterglow && st.caps.mode == GpuMode::KittyShm) || st.postfx.loupe
+}
+
+fn sync_slot_afterglow(slot: &mut SlotState, area: Rect, pw: usize, ph: usize, bg: [u8; 3]) {
+    if slot.area != area || slot.w != pw || slot.h != ph || slot.prev_bg != bg {
+        slot.prev_rgba.clear();
+        slot.prev_bg = bg;
+    }
 }
 
 fn slot_matches(
@@ -335,11 +362,13 @@ fn acquire_slot(
     let bg = super::color_rgb(crate::theme::pal().panel);
     let scanlines = (default_scanlines || crt).then_some((crt, bg));
     let was_active = (st.prev_mask & (1u64 << slot_idx)) != 0;
+    let postfx_dynamic = postfx_is_dynamic(st);
     let slot = &mut st.slots[slot_idx];
     slot.idle_frames = 0;
-    if was_active && slot_matches(slot, area, pw, ph, sig, scanlines) {
+    if was_active && !postfx_dynamic && slot_matches(slot, area, pw, ph, sig, scanlines) {
         return Some((slot_idx, None));
     }
+    sync_slot_afterglow(slot, area, pw, ph, bg);
     slot.moved |= was_active && slot.area != area;
     slot.area = area;
     slot.w = pw;
@@ -387,7 +416,25 @@ fn render_panel_impl(
             fb.zbuf = Vec::new();
         }
         KITTY.with(|cell| {
-            cell.borrow_mut().slots[slot_idx].fb = fb;
+            let mut st = cell.borrow_mut();
+            let postfx = st.postfx;
+            let caps = st.caps;
+            let bg = super::color_rgb(crate::theme::pal().panel);
+            let slot = &mut st.slots[slot_idx];
+            if postfx.afterglow && caps.mode == GpuMode::KittyShm {
+                super::postfx::apply_afterglow(
+                    &mut fb.rgba,
+                    &mut slot.prev_rgba,
+                    bg,
+                    postfx.decay_q8,
+                );
+            }
+            if postfx.loupe
+                && let Some(cell_pos) = postfx.loupe_cell
+            {
+                super::postfx::apply_loupe(&mut fb, area, caps.cell_w, caps.cell_h, cell_pos);
+            }
+            slot.fb = fb;
         });
     }
     true

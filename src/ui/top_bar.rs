@@ -1948,6 +1948,7 @@ mod tests {
             audio: Default::default(),
             signals,
             ai_usage: demo_ai_usage(42, 90),
+            ops: Default::default(),
         }
     }
 

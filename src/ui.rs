@@ -190,6 +190,18 @@ pub struct DeskNav {
     pub screen_area: Rect,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct ViewOpsState {
+    pub dvr_mode: crate::dvr::DvrMode,
+    pub dvr_range: Option<(u64, u64)>,
+    pub dvr_frames: usize,
+    pub dvr_bookmarks: Vec<(u64, u8)>,
+    pub afterglow: bool,
+    pub loupe: bool,
+    pub loupe_cell: Option<(u16, u16)>,
+    pub focus: Option<crate::focus::FocusContext>,
+}
+
 pub struct ViewState {
     pub flight_search: FlightSearch,
     pub tick: u64,
@@ -226,6 +238,7 @@ pub struct ViewState {
     pub audio: crate::audio::AudioFrame,
     pub signals: crate::signals::SignalBus,
     pub ai_usage: crate::ai_usage::AiUsageState,
+    pub ops: ViewOpsState,
 }
 pub(crate) enum FlightAction {
     None,
@@ -1469,6 +1482,12 @@ pub fn draw_with_fx(
     let area = frame.area();
     let pal = state.palette();
     hits.clear();
+    crate::holo::kitty::set_postfx(crate::holo::postfx::PostFxConfig {
+        afterglow: state.ops.afterglow,
+        decay_q8: 196,
+        loupe: state.ops.loupe,
+        loupe_cell: state.ops.loupe_cell,
+    });
     crate::holo::begin_frame(
         crate::holo::kitty::runtime_caps(),
         state.ascii,
@@ -1483,64 +1502,73 @@ pub fn draw_with_fx(
     {
         crate::holo::kitty::suppress_frame();
     }
-    theme::with_palette(pal, || {
-        theme::fill(frame.buffer_mut(), area, theme::BASE);
-        match &state.screen {
-            Screen::Settings(settings) => {
-                desk::draw_into(frame, state, snapshots, hits);
-                remap_skip(frame.buffer_mut(), area, pal);
-                settings.draw_with_state(frame, state.mode, &state.ai_usage);
-                let rect = theme::dialog_rect(area, crate::commands::MENU_SIZE);
-                crate::palette::remap_buffer(frame.buffer_mut(), rect, settings.preview_palette());
-            }
-            Screen::Picker { query, cursor } => {
-                dialogs::picker(frame, state, snapshots, query, *cursor);
-                remap_skip(frame.buffer_mut(), area, pal);
-            }
-            Screen::Commands { query, cursor } => {
-                desk::draw_into(frame, state, snapshots, hits);
-                remap_skip(frame.buffer_mut(), area, pal);
-                let rect = dialogs::commands(frame, state, query, *cursor);
-                crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-            }
-            Screen::Inspector { scroll } => {
-                desk::draw_into(frame, state, snapshots, hits);
-                remap_skip(frame.buffer_mut(), area, pal);
-                let data = instance_snapshots(state, state.selected, snapshots);
-                let rect = dialogs::inspector(frame, state, &data, *scroll);
-                crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-            }
-            Screen::Help => {
-                desk::draw_into(frame, state, snapshots, hits);
-                remap_skip(frame.buffer_mut(), area, pal);
-                let rect = dialogs::help(frame, state);
-                crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
-            }
-            _ => {
-                desk::draw_into(frame, state, snapshots, hits);
-                remap_skip(frame.buffer_mut(), area, pal);
-            }
-        }
-        if let Some((engine, dt_ms)) = fx {
-            engine.process(
-                dt_ms,
-                frame.buffer_mut(),
-                area,
-                state.config.fx_transitions && !state.paused,
-                state.reduced_color,
-            );
-        }
-        crate::holo::skip_rects(|rects| {
-            crate::fx::apply_scanlines_skip(
-                frame.buffer_mut(),
-                area,
-                pal,
-                state.config.crt_scanlines,
-                state.reduced_color,
-                rects,
-            );
+    let replaying = !matches!(state.ops.dvr_mode, crate::dvr::DvrMode::Live);
+    crate::dvr::with_replay(replaying, || {
+        crate::focus::with_focus(state.ops.focus.as_ref(), || {
+            theme::with_palette(pal, || {
+                theme::fill(frame.buffer_mut(), area, theme::BASE);
+                match &state.screen {
+                    Screen::Settings(settings) => {
+                        desk::draw_into(frame, state, snapshots, hits);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                        settings.draw_with_state(frame, state.mode, &state.ai_usage);
+                        let rect = theme::dialog_rect(area, crate::commands::MENU_SIZE);
+                        crate::palette::remap_buffer(
+                            frame.buffer_mut(),
+                            rect,
+                            settings.preview_palette(),
+                        );
+                    }
+                    Screen::Picker { query, cursor } => {
+                        dialogs::picker(frame, state, snapshots, query, *cursor);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                    }
+                    Screen::Commands { query, cursor } => {
+                        desk::draw_into(frame, state, snapshots, hits);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                        let rect = dialogs::commands(frame, state, query, *cursor);
+                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                    }
+                    Screen::Inspector { scroll } => {
+                        desk::draw_into(frame, state, snapshots, hits);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                        let data = instance_snapshots(state, state.selected, snapshots);
+                        let rect = dialogs::inspector(frame, state, &data, *scroll);
+                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                    }
+                    Screen::Help => {
+                        desk::draw_into(frame, state, snapshots, hits);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                        let rect = dialogs::help(frame, state);
+                        crate::palette::remap_buffer(frame.buffer_mut(), rect, pal);
+                    }
+                    _ => {
+                        desk::draw_into(frame, state, snapshots, hits);
+                        remap_skip(frame.buffer_mut(), area, pal);
+                    }
+                }
+                if let Some((engine, dt_ms)) = fx {
+                    engine.process(
+                        dt_ms,
+                        frame.buffer_mut(),
+                        area,
+                        state.config.fx_transitions && !state.paused,
+                        state.reduced_color,
+                    );
+                }
+                crate::holo::skip_rects(|rects| {
+                    crate::fx::apply_scanlines_skip(
+                        frame.buffer_mut(),
+                        area,
+                        pal,
+                        state.config.crt_scanlines,
+                        state.reduced_color,
+                        rects,
+                    );
+                });
+                finish_display(frame, area, state, pal);
+            });
         });
-        finish_display(frame, area, state, pal);
     });
 }
 
@@ -2101,7 +2129,12 @@ fn scene<'a>(
 ) -> SceneState<'a> {
     SceneState {
         tick: widget_tick(state, widget),
-        clock: state.clock(),
+        clock: match state.ops.dvr_mode {
+            crate::dvr::DvrMode::Live => state.clock(),
+            crate::dvr::DvrMode::Scrub { cursor } | crate::dvr::DvrMode::Play { cursor, .. } => {
+                cursor
+            }
+        },
         seed: state.seed,
         rotation: 0,
         mesh: widget.mesh,
@@ -2609,6 +2642,7 @@ mod tests {
             audio: Default::default(),
             signals: Default::default(),
             ai_usage: Default::default(),
+            ops: Default::default(),
         }
     }
 
