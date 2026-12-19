@@ -2,9 +2,12 @@
 
 mod air;
 mod aurora;
+pub mod bgp;
+pub mod clock_orrery;
 mod close_approaches;
 mod coastal;
 pub mod containers;
+pub mod ct_logs;
 mod dart;
 mod drap;
 mod drifters;
@@ -14,13 +17,17 @@ mod exoplanets;
 mod fireballs;
 mod flights;
 mod grid;
+pub mod kev;
 pub mod lan;
 pub mod log_radar;
 mod magnetometer;
+pub mod mempool;
 pub mod net_recon;
+pub mod ooni;
 mod releases;
 mod service_status;
 pub mod sockets;
+pub mod tor_mesh;
 pub mod trace_lab;
 mod treasury;
 mod wave;
@@ -1087,10 +1094,7 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
 }
 
 pub(crate) fn is_ext_provider(id: &str) -> bool {
-    matches!(
-        id,
-        "sockets" | "net_recon" | "pod_forge" | "lan_reef" | "trace_lab" | "log_radar"
-    )
+    ext_interval(id).is_some()
 }
 
 fn ext_providers(kind: Kind) -> &'static [&'static str] {
@@ -1101,6 +1105,19 @@ fn ext_providers(kind: Kind) -> &'static [&'static str] {
         Kind::LanReef => &["lan_reef"],
         Kind::TraceLab => &["trace_lab"],
         Kind::LogRadar => &["log_radar"],
+        _ => ext_providers_w3(kind),
+    }
+}
+
+fn ext_providers_w3(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::BgpStorm => &["bgp_storm"],
+        Kind::PatchGravity => &["patch_gravity"],
+        Kind::TorMesh => &["tor_mesh"],
+        Kind::CtFrontier => &["ct_frontier"],
+        Kind::MempoolQuarry => &["mempool"],
+        Kind::OoniPressure => &["ooni_pressure"],
+        Kind::ClockOrrery => &["clock_orrery"],
         _ => &[],
     }
 }
@@ -1109,12 +1126,22 @@ fn ext_interval(id: &str) -> Option<u64> {
     Some(match id {
         "sockets" | "log_radar" => 3,
         "pod_forge" | "lan_reef" | "trace_lab" => 5,
-        "net_recon" => 45,
+        "net_recon" | "mempool" | "clock_orrery" => 45,
+        "bgp_storm" | "ct_frontier" => 120,
+        "tor_mesh" | "ooni_pressure" => 300,
+        "patch_gravity" => 1800,
         _ => return None,
     })
 }
 
-fn fetch_ext(_agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+fn fetch_ext(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+    if let Some(res) = fetch_ext_w2(provider) {
+        return Ok(res);
+    }
+    fetch_ext_w3(agent, provider)
+}
+
+fn fetch_ext_w2(provider: &str) -> Option<Acquired> {
     use crate::model::ExtPayload;
     let (source, payload) = match provider {
         "sockets" => (
@@ -1141,6 +1168,44 @@ fn fetch_ext(_agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError
             "MULTI-STREAM LOG BURST RADAR",
             ExtPayload::LogRadar(Arc::new(log_radar::collect_live())),
         ),
+        _ => return None,
+    };
+    let mut s = snapshot(provider, source, now());
+    s.ext = Some(Arc::new(payload));
+    Some(acquired(s))
+}
+
+fn fetch_ext_w3(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+    use crate::model::ExtPayload;
+    let (source, payload) = match provider {
+        "bgp_storm" => (
+            "RIPEstat BGP+RPKI + IODA v2",
+            ExtPayload::BgpStorm(Arc::new(bgp::fetch_live(agent))),
+        ),
+        "patch_gravity" => (
+            "CISA KEV + FIRST EPSS",
+            ExtPayload::PatchGravity(Arc::new(kev::fetch_live(agent))),
+        ),
+        "tor_mesh" => (
+            "TOR PROJECT ONIONOO",
+            ExtPayload::TorMesh(Arc::new(tor_mesh::fetch_live(agent))),
+        ),
+        "ct_frontier" => (
+            "RFC 6962 CT LOGS + DER WATCH",
+            ExtPayload::CtFrontier(Arc::new(ct_logs::fetch_live(agent))),
+        ),
+        "mempool" => (
+            "MEMPOOL.SPACE FEE STRATA",
+            ExtPayload::Mempool(Arc::new(mempool::fetch_live(agent))),
+        ),
+        "ooni_pressure" => (
+            "OONI EXPLORER AGGREGATION",
+            ExtPayload::Ooni(Arc::new(ooni::fetch_live(agent))),
+        ),
+        "clock_orrery" => (
+            "RFC 5905 UDP/123 SNTP + 13-ROOTS",
+            ExtPayload::ClockOrrery(Arc::new(clock_orrery::probe_live())),
+        ),
         _ => return Err(FeedError::new("unknown feed")),
     };
     let mut s = snapshot(provider, source, now());
@@ -1149,17 +1214,36 @@ fn fetch_ext(_agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError
 }
 
 pub(crate) fn demo_ext(key: &str, snap: &mut Snapshot) {
+    if let Some(p) = demo_ext_w2(key).or_else(|| demo_ext_w3(key)) {
+        snap.ext = Some(Arc::new(p));
+    }
+}
+
+fn demo_ext_w2(key: &str) -> Option<crate::model::ExtPayload> {
     use crate::model::ExtPayload;
-    let payload = match key {
+    Some(match key {
         "sockets" => ExtPayload::Sockets(Arc::new(sockets::demo_sockets())),
         "net_recon" => ExtPayload::NetRecon(Arc::new(net_recon::demo_net_recon())),
         "pod_forge" => ExtPayload::PodForge(Arc::new(containers::demo_pods())),
         "lan_reef" => ExtPayload::LanReef(Arc::new(lan::demo_lan())),
         "trace_lab" => ExtPayload::TraceLab(Arc::new(trace_lab::demo_trace_lab())),
         "log_radar" => ExtPayload::LogRadar(Arc::new(log_radar::demo_log_radar())),
-        _ => return,
-    };
-    snap.ext = Some(Arc::new(payload));
+        _ => return None,
+    })
+}
+
+fn demo_ext_w3(key: &str) -> Option<crate::model::ExtPayload> {
+    use crate::model::ExtPayload;
+    Some(match key {
+        "bgp_storm" => ExtPayload::BgpStorm(Arc::new(bgp::demo_bgp())),
+        "patch_gravity" => ExtPayload::PatchGravity(Arc::new(kev::demo_kev())),
+        "tor_mesh" => ExtPayload::TorMesh(Arc::new(tor_mesh::demo_tor_mesh())),
+        "ct_frontier" => ExtPayload::CtFrontier(Arc::new(ct_logs::demo_ct())),
+        "mempool" => ExtPayload::Mempool(Arc::new(mempool::demo_mempool())),
+        "ooni_pressure" => ExtPayload::Ooni(Arc::new(ooni::demo_ooni())),
+        "clock_orrery" => ExtPayload::ClockOrrery(Arc::new(clock_orrery::demo_clock_orrery())),
+        _ => return None,
+    })
 }
 
 fn interval(

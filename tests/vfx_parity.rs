@@ -890,6 +890,13 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::LanReef,
         Kind::TraceLab,
         Kind::LogRadar,
+        Kind::BgpStorm,
+        Kind::PatchGravity,
+        Kind::TorMesh,
+        Kind::CtFrontier,
+        Kind::MempoolQuarry,
+        Kind::OoniPressure,
+        Kind::ClockOrrery,
     ] {
         assert_rd_theme_and_ascii(kind);
     }

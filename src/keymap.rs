@@ -521,6 +521,90 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: None,
         },
     ),
+    (
+        Kind::BgpStorm,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Prefix"),
+            orbit: false,
+            view: Some("Hlb/Loom"),
+            tour: Some("Lock"),
+            verb: Some("Pfx/ASN"),
+            zoom: None,
+        },
+    ),
+    (
+        Kind::PatchGravity,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("CVE"),
+            orbit: false,
+            view: Some("3D/Rack"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::TorMesh,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Relay"),
+            orbit: false,
+            view: Some("3D/Chrd"),
+            tour: Some("Lock"),
+            verb: Some("IP/ASN"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::CtFrontier,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Cert"),
+            orbit: false,
+            view: Some("3D/Press"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::MempoolQuarry,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Block"),
+            orbit: false,
+            view: Some("3D/Str"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::OoniPressure,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Region"),
+            orbit: false,
+            view: Some("3D/Mtx"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::ClockOrrery,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Peer"),
+            orbit: false,
+            view: Some("Dial/Hex"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: None,
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

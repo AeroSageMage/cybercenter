@@ -782,6 +782,13 @@ pub enum ExtPayload {
     LanReef(Arc<crate::providers::lan::LanSnapshot>),
     TraceLab(Arc<crate::providers::trace_lab::TraceLabSnapshot>),
     LogRadar(Arc<crate::providers::log_radar::LogRadarSnapshot>),
+    BgpStorm(Arc<crate::providers::bgp::BgpStormSnapshot>),
+    PatchGravity(Arc<crate::providers::kev::PatchGravitySnapshot>),
+    TorMesh(Arc<crate::providers::tor_mesh::TorMeshSnapshot>),
+    CtFrontier(Arc<crate::providers::ct_logs::CtFrontierSnapshot>),
+    Mempool(Arc<crate::providers::mempool::MempoolSnapshot>),
+    Ooni(Arc<crate::providers::ooni::OoniSnapshot>),
+    ClockOrrery(Arc<crate::providers::clock_orrery::ClockOrrerySnapshot>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -72,6 +72,13 @@ pub enum Kind {
     LanReef,
     TraceLab,
     LogRadar,
+    BgpStorm,
+    PatchGravity,
+    TorMesh,
+    CtFrontier,
+    MempoolQuarry,
+    OoniPressure,
+    ClockOrrery,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -136,6 +143,13 @@ pub const PANELS: &[Kind] = &[
     Kind::LanReef,
     Kind::TraceLab,
     Kind::LogRadar,
+    Kind::BgpStorm,
+    Kind::PatchGravity,
+    Kind::TorMesh,
+    Kind::CtFrontier,
+    Kind::MempoolQuarry,
+    Kind::OoniPressure,
+    Kind::ClockOrrery,
 ];
 
 impl Kind {
@@ -202,6 +216,13 @@ impl Kind {
             "lan_reef",
             "trace_lab",
             "log_radar",
+            "bgp_storm",
+            "patch_gravity",
+            "tor_mesh",
+            "ct_frontier",
+            "mempool_quarry",
+            "ooni_pressure",
+            "clock_orrery",
         ];
         KEYS[self as usize]
     }
@@ -268,6 +289,13 @@ impl Kind {
             "LAN REEF",
             "TRACE LAB",
             "LOG RADAR",
+            "BGP STORM",
+            "PATCH GRAVITY",
+            "TOR MESH",
+            "CT FRONTIER",
+            "MEMPOOL QUARRY",
+            "OONI PRESSURE",
+            "CLOCK ORRERY",
         ];
         TITLES[self as usize]
     }
@@ -335,6 +363,13 @@ impl Kind {
             "Drag-orbit 3D hexagonal ARP/NDP subnet floor, OUI vendor ledger & new-MAC sonar",
             "OTLP critical-path span engine, interactive latency wind tunnel & kernel lockbreaker",
             "Split-horizon 4-lane log burst spectrogram, EWMA+MAD Z-score radar & redacted stream",
+            "RIPEstat BGP/RPKI & IODA v2: 16x16 /8 Hilbert churn matrix & Jacquard AS-path loom",
+            "CISA KEV + FIRST EPSS: 3D stepped exploitation gravity well & munitions cartridge rack",
+            "Tor Project Onionoo: 3D Guard/Middle/Exit torus, circuit chords & Nakamoto ASN gauge",
+            "Certificate Transparency RFC 6962: 3D binary Merkle pyramid, CA press & xn-- watch",
+            "Mempool.space: 3D isometric hydraulic fee-strata block press & confirmation quarry",
+            "OONI Explorer: 3D geological censorship fault-plane core samples & test matrix",
+            "RFC 5905 UDP/123 SNTP chronometer escapement dial, Allan stability & 13-root hex",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -527,7 +562,14 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         | Kind::PodForge
         | Kind::LanReef
         | Kind::TraceLab
-        | Kind::LogRadar => crate::ext_registry::render(buf, rect, kind, state),
+        | Kind::LogRadar
+        | Kind::BgpStorm
+        | Kind::PatchGravity
+        | Kind::TorMesh
+        | Kind::CtFrontier
+        | Kind::MempoolQuarry
+        | Kind::OoniPressure
+        | Kind::ClockOrrery => crate::ext_registry::render(buf, rect, kind, state),
     }
 }
 
