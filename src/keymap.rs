@@ -449,6 +449,78 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: None,
         },
     ),
+    (
+        Kind::SocketMatrix,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Flow"),
+            orbit: false,
+            view: Some("Bay/FD"),
+            tour: Some("Lock"),
+            verb: Some("Threats"),
+            zoom: None,
+        },
+    ),
+    (
+        Kind::PathPrism,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Hop"),
+            orbit: false,
+            view: Some("3D/DNS"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::PodForge,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Cell"),
+            orbit: false,
+            view: Some("Hex/PSI"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: None,
+        },
+    ),
+    (
+        Kind::LanReef,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Host"),
+            orbit: false,
+            view: Some("3D/Rad"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::TraceLab,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Span"),
+            orbit: false,
+            view: Some("Span/Tnl"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Delay"),
+        },
+    ),
+    (
+        Kind::LogRadar,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Event"),
+            orbit: false,
+            view: Some("Rdg/Z"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: None,
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

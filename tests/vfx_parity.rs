@@ -884,6 +884,12 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::SolarButterfly,
         Kind::SaturnOccultation,
         Kind::SubsurfaceLab,
+        Kind::SocketMatrix,
+        Kind::PathPrism,
+        Kind::PodForge,
+        Kind::LanReef,
+        Kind::TraceLab,
+        Kind::LogRadar,
     ] {
         assert_rd_theme_and_ascii(kind);
     }

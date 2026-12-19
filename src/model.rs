@@ -776,6 +776,12 @@ fn aurora_metrics(grid: &[u8]) -> AuroraMetrics {
 #[derive(Clone, Debug)]
 pub enum ExtPayload {
     Empty,
+    Sockets(Arc<crate::providers::sockets::SocketSnapshot>),
+    NetRecon(Arc<crate::providers::net_recon::NetReconReport>),
+    PodForge(Arc<crate::providers::containers::PodForgeSnapshot>),
+    LanReef(Arc<crate::providers::lan::LanSnapshot>),
+    TraceLab(Arc<crate::providers::trace_lab::TraceLabSnapshot>),
+    LogRadar(Arc<crate::providers::log_radar::LogRadarSnapshot>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

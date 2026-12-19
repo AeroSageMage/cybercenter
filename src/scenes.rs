@@ -66,6 +66,12 @@ pub enum Kind {
     SolarButterfly,
     SaturnOccultation,
     SubsurfaceLab,
+    SocketMatrix,
+    PathPrism,
+    PodForge,
+    LanReef,
+    TraceLab,
+    LogRadar,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -124,6 +130,12 @@ pub const PANELS: &[Kind] = &[
     Kind::SolarButterfly,
     Kind::SaturnOccultation,
     Kind::SubsurfaceLab,
+    Kind::SocketMatrix,
+    Kind::PathPrism,
+    Kind::PodForge,
+    Kind::LanReef,
+    Kind::TraceLab,
+    Kind::LogRadar,
 ];
 
 impl Kind {
@@ -184,6 +196,12 @@ impl Kind {
             "solar_butterfly",
             "saturn_occultation",
             "subsurface_lab",
+            "socket_matrix",
+            "path_prism",
+            "pod_forge",
+            "lan_reef",
+            "trace_lab",
+            "log_radar",
         ];
         KEYS[self as usize]
     }
@@ -244,6 +262,12 @@ impl Kind {
             "SOLAR BUTTERFLY",
             "SATURN RINGS",
             "SUBSURFACE LAB",
+            "SOCKET MATRIX",
+            "PATH PRISM",
+            "POD FORGE",
+            "LAN REEF",
+            "TRACE LAB",
+            "LOG RADAR",
         ];
         TITLES[self as usize]
     }
@@ -305,6 +329,12 @@ impl Kind {
             "NASA Marshall 140-year sunspot butterfly spectrogram, 3D solar magnetic dynamo & cycle lab",
             "Cassini UVIS 3D Saturn ring system optical depth, EUV occultation laser & gap optics",
             "Perseverance RIMFAX Jezero 3D GPR trench & Apollo 15/17 lunar borehole thermal lab",
+            "2.5D MDF socket patch-bay with NetAPI threat join, PID FD spine & radial port matrix",
+            "Drag-orbit 3D path-jitter optical tunnel, split-horizon DNS prism & TLS/RDAP chamber",
+            "Concentric hex-cell container honeycomb, Linux cgroup v2 PSI scope & port topology",
+            "Drag-orbit 3D hexagonal ARP/NDP subnet floor, OUI vendor ledger & new-MAC sonar",
+            "OTLP critical-path span engine, interactive latency wind tunnel & kernel lockbreaker",
+            "Split-horizon 4-lane log burst spectrogram, EWMA+MAD Z-score radar & redacted stream",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -341,7 +371,7 @@ impl Kind {
             Self::Moon => Some("moon"),
             Self::System => Some("system"),
             Self::Probe => Some("probe"),
-            _ => None,
+            other => crate::ext_registry::source_key(other),
         }
     }
 
@@ -489,6 +519,15 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::SolarButterfly => crate::butterfly_view::render(buf, rect, state),
         Kind::SaturnOccultation => crate::saturn_uvis_view::render(buf, rect, state),
         Kind::SubsurfaceLab => crate::subsurface_view::render(buf, rect, state),
+        other if crate::ext_registry::is_ext_kind(other) => {
+            crate::ext_registry::render(buf, rect, other, state)
+        }
+        Kind::SocketMatrix
+        | Kind::PathPrism
+        | Kind::PodForge
+        | Kind::LanReef
+        | Kind::TraceLab
+        | Kind::LogRadar => crate::ext_registry::render(buf, rect, kind, state),
     }
 }
 

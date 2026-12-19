@@ -567,6 +567,9 @@ impl ViewState {
             | Kind::SubsurfaceLab => {
                 self.track_feed(raw, op);
             }
+            other if crate::ext_registry::is_ext_kind(other) => {
+                self.track_ext(raw, op);
+            }
             _ => {}
         }
     }
@@ -816,6 +819,47 @@ impl ViewState {
                 apply_planetary_click(track, click);
                 true
             }
+            MapPick::Ext(click) => {
+                let len = crate::ext_registry::item_count(widget.kind, data);
+                let tick = widget_tick(self, widget);
+                let ctrl = {
+                    let t = self.tracking.entry(widget.id.clone()).or_default();
+                    t.ext.apply_click(click, len, tick);
+                    t.ext
+                };
+                if let Some(ent) = crate::ext_registry::focus_entity(widget.kind, data, ctrl, tick)
+                {
+                    let summary = ent.short_label();
+                    self.ops.focus = Some(crate::focus::FocusContext {
+                        entity: ent,
+                        source: widget.kind,
+                        set_at: self.clock(),
+                        summary,
+                    });
+                }
+                true
+            }
+        }
+    }
+
+    fn track_ext(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
+        let w = self.widget().clone();
+        let data = widget_snapshots(self, &w, raw);
+        let len = crate::ext_registry::item_count(w.kind, &data);
+        let tick = widget_tick(self, &w);
+        let ctrl = {
+            let t = self.tracking.entry(w.id).or_default();
+            t.ext.action(op, len, tick);
+            t.ext
+        };
+        if let Some(ent) = crate::ext_registry::focus_entity(w.kind, &data, ctrl, tick) {
+            let summary = ent.short_label();
+            self.ops.focus = Some(crate::focus::FocusContext {
+                entity: ent,
+                source: w.kind,
+                set_at: self.clock(),
+                summary,
+            });
         }
     }
 
@@ -1011,6 +1055,7 @@ enum MapPick {
     Mag(crate::magnetometer_view::MagClick),
     EarthRot(crate::earth_rotation_view::EarthRotClick),
     Planetary(PlanetaryClick),
+    Ext(crate::ext_ui::ExtClick),
 }
 
 enum PlanetaryClick {
@@ -1437,6 +1482,10 @@ fn find_map_pick(
         | Kind::SolarButterfly
         | Kind::SaturnOccultation
         | Kind::SubsurfaceLab => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        other if crate::ext_registry::is_ext_kind(other) => {
+            crate::ext_registry::pick_click(other, inner, col, row_y)
+                .map_or(MapPick::None, MapPick::Ext)
+        }
         _ => MapPick::None,
     }
 }
@@ -1808,7 +1857,7 @@ fn local_snapshot(key: &str, seed: u64, tick: u64) -> Snapshot {
             snap.values = vec![0.71];
         }
         "system" => return crate::metrics::demo::snapshot(seed, tick / 30),
-        _ => {}
+        other => crate::providers::demo_ext(other, &mut snap),
     }
     snap
 }
@@ -2088,6 +2137,8 @@ fn widget_source_keys(kind: Kind, mode: Mode) -> [Option<&'static str>; 3] {
         [Some("solar"), Some("aurora"), Some("drap")]
     } else if kind == Kind::AuroralOval {
         [Some("aurora"), Some("solar"), None]
+    } else if kind == Kind::SocketMatrix {
+        [Some("sockets"), Some("threats"), None]
     } else if operational_system_widget(kind, mode, "system") {
         [Some("system"), None, None]
     } else {
@@ -2438,7 +2489,7 @@ fn planetary_source_guide(kind: Kind) -> Option<(&'static str, &'static str)> {
             "https://pds-geosciences.wustl.edu/m2020/urn-nasa-pds-mars2020_rimfax/",
             "NASA Mars 2020 Perseverance RIMFAX Sol 909 Jezero Crater GPR browse radargram + NASA PDS Apollo 15 & 17 1973 Lunar Heat Flow borehole temperatures.",
         ),
-        _ => return None,
+        other => return crate::ext_registry::source_guide(other),
     })
 }
 

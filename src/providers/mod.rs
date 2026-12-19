@@ -4,6 +4,7 @@ mod air;
 mod aurora;
 mod close_approaches;
 mod coastal;
+pub mod containers;
 mod dart;
 mod drap;
 mod drifters;
@@ -13,9 +14,14 @@ mod exoplanets;
 mod fireballs;
 mod flights;
 mod grid;
+pub mod lan;
+pub mod log_radar;
 mod magnetometer;
+pub mod net_recon;
 mod releases;
 mod service_status;
+pub mod sockets;
+pub mod trace_lab;
 mod treasury;
 mod wave;
 pub(crate) use grid::PERIOD as GRID_PERIOD;
@@ -746,7 +752,9 @@ impl FeedManager {
         let (Some(dir), Some(entry)) = (&self.cache_dir, self.entries.get(key)) else {
             return;
         };
-        if matches!(entry.provider, "aurora" | "drap" | "earth-epic") {
+        if matches!(entry.provider, "aurora" | "drap" | "earth-epic")
+            || is_ext_provider(entry.provider)
+        {
             return;
         }
         let cached = DiskEntry {
@@ -919,7 +927,7 @@ fn bindings_for(widget: &Widget, credentials: &Credentials) -> Vec<Binding> {
         Kind::YieldCurve => &["treasury"],
         Kind::ReleaseRadar => &["releases"],
         Kind::Probe => &["probe"],
-        _ => &[],
+        other => ext_providers(other),
     };
     let config = widget.feed_config();
     providers
@@ -1074,8 +1082,84 @@ fn fetch(agent: &ureq::Agent, job: &Job) -> Result<Acquired, FeedError> {
                 .map(acquired)
                 .map_err(FeedError::new)
         }
-        _ => Err(FeedError::new("unknown feed")),
+        other => fetch_ext(agent, other),
     }
+}
+
+pub(crate) fn is_ext_provider(id: &str) -> bool {
+    matches!(
+        id,
+        "sockets" | "net_recon" | "pod_forge" | "lan_reef" | "trace_lab" | "log_radar"
+    )
+}
+
+fn ext_providers(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::SocketMatrix => &["sockets", "threats"],
+        Kind::PathPrism => &["net_recon"],
+        Kind::PodForge => &["pod_forge"],
+        Kind::LanReef => &["lan_reef"],
+        Kind::TraceLab => &["trace_lab"],
+        Kind::LogRadar => &["log_radar"],
+        _ => &[],
+    }
+}
+
+fn ext_interval(id: &str) -> Option<u64> {
+    Some(match id {
+        "sockets" | "log_radar" => 3,
+        "pod_forge" | "lan_reef" | "trace_lab" => 5,
+        "net_recon" => 45,
+        _ => return None,
+    })
+}
+
+fn fetch_ext(_agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+    use crate::model::ExtPayload;
+    let (source, payload) = match provider {
+        "sockets" => (
+            "KERNEL /proc/net + FD SPINE",
+            ExtPayload::Sockets(Arc::new(sockets::collect_live())),
+        ),
+        "net_recon" => (
+            "RFC 1035 UDP/53 + TCP PROBE",
+            ExtPayload::NetRecon(Arc::new(net_recon::probe_live("cloudflare.com"))),
+        ),
+        "pod_forge" => (
+            "DOCKER / PODMAN / CGROUP v2 PSI",
+            ExtPayload::PodForge(Arc::new(containers::collect_live())),
+        ),
+        "lan_reef" => (
+            "KERNEL ARP/NDP NEIGHBOR TABLE",
+            ExtPayload::LanReef(Arc::new(lan::collect_live())),
+        ),
+        "trace_lab" => (
+            "OTLP SPAN + /proc/locks ENGINE",
+            ExtPayload::TraceLab(Arc::new(trace_lab::collect_live())),
+        ),
+        "log_radar" => (
+            "MULTI-STREAM LOG BURST RADAR",
+            ExtPayload::LogRadar(Arc::new(log_radar::collect_live())),
+        ),
+        _ => return Err(FeedError::new("unknown feed")),
+    };
+    let mut s = snapshot(provider, source, now());
+    s.ext = Some(Arc::new(payload));
+    Ok(acquired(s))
+}
+
+pub(crate) fn demo_ext(key: &str, snap: &mut Snapshot) {
+    use crate::model::ExtPayload;
+    let payload = match key {
+        "sockets" => ExtPayload::Sockets(Arc::new(sockets::demo_sockets())),
+        "net_recon" => ExtPayload::NetRecon(Arc::new(net_recon::demo_net_recon())),
+        "pod_forge" => ExtPayload::PodForge(Arc::new(containers::demo_pods())),
+        "lan_reef" => ExtPayload::LanReef(Arc::new(lan::demo_lan())),
+        "trace_lab" => ExtPayload::TraceLab(Arc::new(trace_lab::demo_trace_lab())),
+        "log_radar" => ExtPayload::LogRadar(Arc::new(log_radar::demo_log_radar())),
+        _ => return,
+    };
+    snap.ext = Some(Arc::new(payload));
 }
 
 fn interval(
@@ -1112,7 +1196,7 @@ fn interval(
         "threats" => config.refresh.threats.max(900),
         "seismology" => config.refresh.seismology.max(300),
         "probe" => probe.map_or(60, crate::probe::ProbeSpec::effective_refresh),
-        _ => config.refresh.solar.max(300),
+        other => ext_interval(other).unwrap_or_else(|| config.refresh.solar.max(300)),
     }
 }
 

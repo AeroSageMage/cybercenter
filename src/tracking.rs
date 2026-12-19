@@ -1568,6 +1568,7 @@ pub struct Tracking {
     pub butterfly: ButterflyCtrl,
     pub saturn_uvis: SaturnUvisCtrl,
     pub subsurface: SubsurfaceCtrl,
+    pub ext: crate::ext_ui::ExtCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {

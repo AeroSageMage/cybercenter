@@ -1435,6 +1435,15 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.subsurface.view == crate::tracking::SubsurfaceView::Core3D),
+            other if crate::ext_registry::is_ext_kind(other) => {
+                let c = self
+                    .view
+                    .tracking
+                    .get(&w.id)
+                    .map(|t| t.ext)
+                    .unwrap_or_default();
+                crate::ext_registry::supports_3d_drag(other, c)
+            }
             Kind::Solar => {
                 self.view
                     .aurora_ctrls
