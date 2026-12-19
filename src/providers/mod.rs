@@ -2,6 +2,7 @@
 
 mod air;
 mod aurora;
+pub(crate) mod baltic_ais;
 pub mod bgp;
 pub mod clock_orrery;
 mod close_approaches;
@@ -28,6 +29,7 @@ pub mod log_radar;
 mod magnetometer;
 pub mod mempool;
 pub mod net_recon;
+pub mod ocean_ais;
 pub mod ooni;
 mod releases;
 pub mod rf_sdr;
@@ -1132,6 +1134,7 @@ fn ext_providers_w4(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::CosmicImpact => &["cosmic_impact"],
         Kind::HarborClockwork => &["harbor"],
+        Kind::OceanCargo => &["ocean_ais", "baltic_ais"],
         Kind::GammaLab => &["gamma_lab"],
         Kind::RfFoundry => &["rf_foundry"],
         Kind::DsnNow => &["dsn_now"],
@@ -1145,6 +1148,7 @@ fn ext_interval(id: &str) -> Option<u64> {
         "sockets" | "log_radar" | "rf_foundry" => 3,
         "pod_forge" | "lan_reef" | "trace_lab" | "fleet_rack" => 5,
         "dsn_now" => 10,
+        "ocean_ais" | "baltic_ais" => 90,
         "net_recon" | "mempool" | "clock_orrery" | "harbor" => 45,
         "bgp_storm" | "ct_frontier" => 120,
         "tor_mesh" | "ooni_pressure" | "cosmic_impact" | "gamma_lab" => 300,
@@ -1153,7 +1157,31 @@ fn ext_interval(id: &str) -> Option<u64> {
     })
 }
 
+fn fetch_ocean_ais(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+    let time = now();
+    let (live, source) = if provider == "baltic_ais" {
+        (baltic_ais::fetch(agent), baltic_ais::SOURCE)
+    } else {
+        (ocean_ais::fetch(agent, time as i64), ocean_ais::SOURCE)
+    };
+    let live = live.ok_or_else(|| {
+        FeedError::new(if provider == "baltic_ais" {
+            "Fintraffic AIS unavailable"
+        } else {
+            "Kystverket AIS unavailable"
+        })
+    })?;
+    let mut s = snapshot(provider, source, time);
+    s.ext = Some(Arc::new(crate::model::ExtPayload::OceanCargo(Arc::new(
+        live,
+    ))));
+    Ok(acquired(s))
+}
+
 fn fetch_ext(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+    if matches!(provider, "ocean_ais" | "baltic_ais") {
+        return fetch_ocean_ais(agent, provider);
+    }
     if let Some(res) = fetch_ext_w2(provider)
         .or_else(|| fetch_ext_w3(agent, provider))
         .or_else(|| fetch_ext_w4(agent, provider))

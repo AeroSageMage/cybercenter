@@ -1,0 +1,28 @@
+# Seafloor Canyon Atlas: cybercenter --demo --config examples/canyon-relief.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "canyon-relief"
+name = "Seafloor Canyon Atlas"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "seafloor-section"
+kind = "canyon_relief"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

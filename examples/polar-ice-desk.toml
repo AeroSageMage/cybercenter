@@ -1,0 +1,28 @@
+# NOAA/NSIDC pair replay: cybercenter --demo --config examples/polar-ice-desk.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "polar-ice-desk"
+name = "Polar Ice Observatory"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "polar-ice-archive"
+kind = "polar_ice"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

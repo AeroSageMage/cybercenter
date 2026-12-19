@@ -1180,6 +1180,7 @@ impl DrifterView {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct DrifterCtrl {
+    pub(crate) spurs: Option<crate::spurs_compare::Ctrl>,
     pub view: DrifterView,
     pub track_focus: usize,
     pub atlantic_ref: bool,
@@ -1568,6 +1569,11 @@ pub struct Tracking {
     pub butterfly: ButterflyCtrl,
     pub saturn_uvis: SaturnUvisCtrl,
     pub subsurface: SubsurfaceCtrl,
+    pub(crate) transit_lab: crate::transit_lab::Ctrl,
+    pub(crate) ridgecrest: crate::ridgecrest::Ctrl,
+    pub(crate) canyon_relief: crate::canyon_relief::Ctrl,
+    pub(crate) ocean_cargo: crate::ocean_cargo_ctrl::CargoCtrl,
+    pub(crate) polar_ice: crate::polar_ice_ctrl::IceCtrl,
     pub ext: crate::ext_ui::ExtCtrl,
 }
 impl Tracking {
@@ -1685,6 +1691,22 @@ impl Tracking {
             }
             Kind::OceanDrifters => {
                 let arr = crate::drifters_view::resolved_array(Some(s), self.drifter);
+                if let Some(ctrl) = &mut self.drifter.spurs {
+                    if matches!(op, WidgetOp::View) {
+                        self.drifter.spurs = None;
+                    } else {
+                        ctrl.action(op, tick);
+                    }
+                    return true;
+                }
+                if matches!(op, WidgetOp::View)
+                    && arr.as_ref().is_some_and(|a| {
+                        std::sync::Arc::ptr_eq(a, &crate::providers::drifters_reference_2012())
+                    })
+                {
+                    self.drifter.spurs = Some(crate::spurs_compare::Ctrl::default());
+                    return true;
+                }
                 let (times, n) = arr
                     .as_deref()
                     .map_or((Vec::new(), 0), |a| (a.time_grid(), a.tracks.len()));

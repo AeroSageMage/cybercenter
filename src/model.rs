@@ -791,6 +791,7 @@ pub enum ExtPayload {
     ClockOrrery(Arc<crate::providers::clock_orrery::ClockOrrerySnapshot>),
     Cosmic(Arc<crate::providers::cosmic::CosmicSnapshot>),
     Harbor(Arc<crate::providers::harbor::HarborSnapshot>),
+    OceanCargo(Arc<crate::providers::ocean_ais::OceanSnapshot>),
     Gamma(Arc<crate::providers::gamma::GammaSnapshot>),
     RfFoundry(Arc<crate::providers::rf_sdr::RfFoundrySnapshot>),
     Dsn(Arc<crate::providers::dsn::DsnSnapshot>),

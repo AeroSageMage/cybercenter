@@ -87,6 +87,11 @@ pub enum Kind {
     RfFoundry,
     DsnNow,
     FleetRack,
+    PolarIce,
+    OceanCargo,
+    CanyonRelief,
+    TransitLab,
+    Ridgecrest,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -166,6 +171,11 @@ pub const PANELS: &[Kind] = &[
     Kind::RfFoundry,
     Kind::DsnNow,
     Kind::FleetRack,
+    Kind::PolarIce,
+    Kind::OceanCargo,
+    Kind::CanyonRelief,
+    Kind::TransitLab,
+    Kind::Ridgecrest,
 ];
 
 impl Kind {
@@ -247,6 +257,11 @@ impl Kind {
             "rf_foundry",
             "dsn_now",
             "fleet_rack",
+            "polar_ice",
+            "ocean_cargo",
+            "canyon_relief",
+            "transit_lab",
+            "ridgecrest",
         ];
         KEYS[self as usize]
     }
@@ -328,6 +343,11 @@ impl Kind {
             "RF FOUNDRY",
             "NASA DSN NOW",
             "FLEET 42U RACK",
+            "POLAR ICE",
+            "OCEAN CARGO RADAR",
+            "SEAFLOOR CANYON ATLAS",
+            "KEPLER TRANSIT LAB",
+            "RIDGECREST RUPTURE REPLAY",
         ];
         TITLES[self as usize]
     }
@@ -410,12 +430,18 @@ impl Kind {
             "SDR rtl_tcp / wideband I/Q 3D resonant-cavity RF mesa, I/Q constellation & waterfall",
             "NASA JPL Deep Space Network 3D parabolic Cassegrain dish gantries & -170dBm rack",
             "Agentless 42U datacenter 3D chassis elevation, NDJSON fleet forge & ToR fabric",
+            "NOAA/NSIDC paired polar ice concentration, seasonal extent and historical comparison",
+            "Live Kystverket Norway & Fintraffic Gulf of Finland commercial AIS + US coastal lanes",
+            "NOAA ETOPO 2022 3D seafloor canyon relief & linked Monterey/Hudson transects",
+            "NASA Kepler Q2 photometry, per-passage waterfall and phase-folded transit light curves",
+            "USGS 2019 Ridgecrest 3D subsurface finite-fault slip replay & first-week aftershock catalog",
         ];
         DESCRIPTIONS[self as usize]
     }
 
     pub fn source_key(self) -> Option<&'static str> {
         match self {
+            Self::OceanCargo => Some("ocean_ais"),
             Self::Satellites => Some("satellites"),
             Self::Flights => Some("flights"),
             Self::Threats | Self::GlobalThreats => Some("threats"),
@@ -594,6 +620,11 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::SolarButterfly => crate::butterfly_view::render(buf, rect, state),
         Kind::SaturnOccultation => crate::saturn_uvis_view::render(buf, rect, state),
         Kind::SubsurfaceLab => crate::subsurface_view::render(buf, rect, state),
+        Kind::PolarIce => crate::polar_ice_view::render(buf, rect, state),
+        Kind::OceanCargo => crate::ocean_cargo_view::render(buf, rect, state),
+        Kind::CanyonRelief => crate::canyon_relief::render(buf, rect, state),
+        Kind::TransitLab => crate::transit_lab::render(buf, rect, state),
+        Kind::Ridgecrest => crate::ridgecrest::render(buf, rect, state),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::render(buf, rect, other, state)
         }

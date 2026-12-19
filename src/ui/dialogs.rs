@@ -437,7 +437,7 @@ pub(super) fn help(frame: &mut Frame, state: &ViewState) -> Rect {
     if inner.width < 24 || inner.height < 6 {
         return outer;
     }
-    let widget_rows = crate::keymap::widget_help_rows(state.widget().kind);
+    let widget_rows = crate::keymap::help_from_keys(crate::keymap::active_widget_keys(state));
     let widget_title = format!("THIS WIDGET: {}", state.widget().kind.title());
     let move_rows: &[(&str, &str)] = &[
         ("WASD / ↑↓←→", "Move highlight / widget"),

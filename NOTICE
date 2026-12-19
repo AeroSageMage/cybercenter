@@ -92,3 +92,16 @@ Embedded planetary and geophysical benchmark fixtures:
   (https://www.digitraffic.fi/en/marine/, CC BY 4.0).
 - German Federal Office for Radiation Protection (BfS) ODL / EURDEP ambient
   gamma open data (https://odlinfo.bfs.de/, dl-de/by-2-0).
+- Norwegian Coastal Administration (Kystverket / Kystdatahuset) public
+  commercial AIS network (https://kystdatahuset.kystverket.no/) and NOAA
+  Office for Coastal Management MarineCadastre historical AIS shipping lanes.
+- NOAA NCEI ETOPO 2022 15 Arc-Second Global Relief Model, surface elevation
+  (https://www.ncei.noaa.gov/products/etopo-global-relief-model).
+- NOAA / NSIDC Sea Ice Index Version 4 Arctic and Antarctic sea-ice
+  concentration and daily extent records (https://nsidc.org/data/g02135).
+- USGS 2019 M7.1 Ridgecrest finite-fault inversion and ComCat first-week
+  earthquake catalog (https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511).
+- NASA Kepler Mission Q2 Data Release 25 long-cadence photometry via MAST
+  (https://archive.stsci.edu/missions-and-data/kepler).
+- NOAA STAR Delayed-Time Satellite Altimetry / SPURS sea-level anomaly and
+  geostrophic currents (https://oceanwatch.pifsc.noaa.gov/erddap/griddap/noaa_sla_dt.html).

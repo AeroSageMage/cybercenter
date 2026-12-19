@@ -1,0 +1,28 @@
+# Ocean Cargo regional AIS: cybercenter --demo --config examples/ocean-cargo.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "ocean-cargo"
+name = "Ocean Cargo Radar"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "ocean-traffic"
+kind = "ocean_cargo"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

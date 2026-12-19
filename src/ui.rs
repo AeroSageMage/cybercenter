@@ -533,6 +533,11 @@ impl ViewState {
             Kind::WeatherRadar => self.track_radar(raw, op),
             Kind::Solar | Kind::AuroralOval => self.track_aurora(kind, op),
             Kind::System => self.track_system(op),
+            Kind::PolarIce
+            | Kind::OceanCargo
+            | Kind::CanyonRelief
+            | Kind::TransitLab
+            | Kind::Ridgecrest => self.track_rd_option_a(kind, raw, op),
             Kind::Scope => {
                 if let crate::keymap::WidgetOp::Tab(delta) = op {
                     let id = self.widget().id.clone();
@@ -569,6 +574,52 @@ impl ViewState {
             }
             other if crate::ext_registry::is_ext_kind(other) => {
                 self.track_ext(raw, op);
+            }
+            _ => {}
+        }
+    }
+
+    fn track_rd_option_a(&mut self, kind: Kind, raw: &Sources, op: crate::keymap::WidgetOp) {
+        let w = self.widget();
+        let id = w.id.clone();
+        let tick = widget_tick(self, w);
+        match kind {
+            Kind::PolarIce => self
+                .tracking
+                .entry(id)
+                .or_default()
+                .polar_ice
+                .action(tick, op),
+            Kind::CanyonRelief => self
+                .tracking
+                .entry(id)
+                .or_default()
+                .canyon_relief
+                .action(op),
+            Kind::TransitLab => self
+                .tracking
+                .entry(id)
+                .or_default()
+                .transit_lab
+                .action(op, tick),
+            Kind::Ridgecrest => self
+                .tracking
+                .entry(id)
+                .or_default()
+                .ridgecrest
+                .action(op, tick),
+            Kind::OceanCargo => {
+                let sc = scene(self, w, raw);
+                let c = sc.tracking.map(|t| t.ocean_cargo).unwrap_or_default();
+                let sc_tick = sc.tick;
+                let snap = raw_widget_snapshot(raw, w, c.provider());
+                let source = crate::ocean_cargo_ctrl::from_snapshot(snap, sc.demo, c, sc_tick);
+                let rows = crate::ocean_cargo_ctrl::visible(source, c, sc.clock);
+                self.tracking
+                    .entry(id)
+                    .or_default()
+                    .ocean_cargo
+                    .action(op, sc_tick, &rows);
             }
             _ => {}
         }
@@ -819,6 +870,11 @@ impl ViewState {
                 apply_planetary_click(track, click);
                 true
             }
+            MapPick::RdArchive(pick) => {
+                let tick = widget_tick(self, widget);
+                let track = self.tracking.entry(widget.id.clone()).or_default();
+                apply_rd_pick(track, pick, tick)
+            }
             MapPick::Ext(click) => {
                 let len = crate::ext_registry::item_count(widget.kind, data);
                 let tick = widget_tick(self, widget);
@@ -1055,7 +1111,17 @@ enum MapPick {
     Mag(crate::magnetometer_view::MagClick),
     EarthRot(crate::earth_rotation_view::EarthRotClick),
     Planetary(PlanetaryClick),
+    RdArchive(RdArchivePick),
     Ext(crate::ext_ui::ExtClick),
+}
+
+enum RdArchivePick {
+    PolarIce(crate::polar_ice_ctrl::Pick),
+    OceanCargo(crate::ocean_cargo_ctrl::Pick),
+    CanyonRelief(crate::canyon_relief::Pick),
+    TransitLab(crate::transit_lab::Pick),
+    Ridgecrest(crate::ridgecrest::Pick),
+    Spurs(crate::spurs_compare::Pick),
 }
 
 enum PlanetaryClick {
@@ -1210,6 +1276,23 @@ fn apply_planetary_click(track: &mut crate::tracking::Tracking, click: Planetary
         PlanetaryClick::Saturn(c) => apply_saturn_click(&mut track.saturn_uvis, c),
         PlanetaryClick::Subsurface(c) => apply_subsurface_click(&mut track.subsurface, c),
     }
+}
+
+fn apply_rd_pick(track: &mut crate::tracking::Tracking, pick: RdArchivePick, tick: u64) -> bool {
+    match pick {
+        RdArchivePick::PolarIce(p) => track.polar_ice.pick(p, tick),
+        RdArchivePick::OceanCargo(p) => track.ocean_cargo.pick(p, tick),
+        RdArchivePick::CanyonRelief(p) => track.canyon_relief.pick(p),
+        RdArchivePick::TransitLab(p) => track.transit_lab.set(p, tick),
+        RdArchivePick::Ridgecrest(p) => track.ridgecrest.set(p, tick),
+        RdArchivePick::Spurs(p) => {
+            let Some(c) = track.drifter.spurs.as_mut() else {
+                return false;
+            };
+            c.pick(p, tick);
+        }
+    }
+    true
 }
 
 fn apply_butterfly_click(
@@ -1481,7 +1564,12 @@ fn find_map_pick(
         | Kind::OceanDrifters
         | Kind::SolarButterfly
         | Kind::SaturnOccultation
-        | Kind::SubsurfaceLab => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        | Kind::SubsurfaceLab
+        | Kind::PolarIce
+        | Kind::OceanCargo
+        | Kind::CanyonRelief
+        | Kind::TransitLab
+        | Kind::Ridgecrest => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::pick_click(other, inner, col, row_y)
                 .map_or(MapPick::None, MapPick::Ext)
@@ -1547,15 +1635,20 @@ fn find_planetary_pick(
             .map_or(MapPick::None, |c| {
                 MapPick::Planetary(PlanetaryClick::Eclipse(c))
             }),
+        Kind::OceanDrifters if sc.tracking.is_some_and(|t| t.drifter.spurs.is_some()) => {
+            crate::spurs_compare::pick(inner, col, row_y, sc).map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::Spurs(p))
+            })
+        }
         Kind::OceanDrifters => crate::drifters_view::pick_click(col, row_y, inner)
             .map_or(MapPick::None, |c| {
                 MapPick::Planetary(PlanetaryClick::Drifter(c))
             }),
-        _ => find_rd_archive_pick(kind, inner, col, row_y),
+        _ => find_rd_archive_pick(kind, inner, col, row_y, sc),
     }
 }
 
-fn find_rd_archive_pick(kind: Kind, inner: Rect, col: u16, row_y: u16) -> MapPick {
+fn find_rd_archive_pick(kind: Kind, inner: Rect, col: u16, row_y: u16, sc: &SceneState) -> MapPick {
     match kind {
         Kind::SolarButterfly => crate::butterfly_view::pick_click(inner, col, row_y)
             .map_or(MapPick::None, |c| {
@@ -1568,6 +1661,38 @@ fn find_rd_archive_pick(kind: Kind, inner: Rect, col: u16, row_y: u16) -> MapPic
         Kind::SubsurfaceLab => crate::subsurface_view::pick_click(inner, col, row_y)
             .map_or(MapPick::None, |c| {
                 MapPick::Planetary(PlanetaryClick::Subsurface(c))
+            }),
+        _ => find_rd_option_a_pick(kind, inner, col, row_y, sc),
+    }
+}
+
+fn find_rd_option_a_pick(
+    kind: Kind,
+    inner: Rect,
+    col: u16,
+    row_y: u16,
+    sc: &SceneState,
+) -> MapPick {
+    match kind {
+        Kind::PolarIce => crate::polar_ice_view::pick(inner, col, row_y, sc)
+            .map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::PolarIce(p))
+            }),
+        Kind::OceanCargo => crate::ocean_cargo_view::pick(inner, col, row_y, sc)
+            .map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::OceanCargo(p))
+            }),
+        Kind::CanyonRelief => crate::canyon_relief::pick(inner, col, row_y, sc)
+            .map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::CanyonRelief(p))
+            }),
+        Kind::TransitLab => crate::transit_lab::pick(inner, col, row_y, sc)
+            .map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::TransitLab(p))
+            }),
+        Kind::Ridgecrest => crate::ridgecrest::pick(inner, col, row_y, sc)
+            .map_or(MapPick::None, |p| {
+                MapPick::RdArchive(RdArchivePick::Ridgecrest(p))
             }),
         _ => MapPick::None,
     }
@@ -1961,6 +2086,11 @@ fn instance_snapshots<'a>(
             | Kind::SolarButterfly
             | Kind::SaturnOccultation
             | Kind::SubsurfaceLab
+            | Kind::PolarIce
+            | Kind::OceanCargo
+            | Kind::CanyonRelief
+            | Kind::TransitLab
+            | Kind::Ridgecrest
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -2137,6 +2267,8 @@ fn widget_source_keys(kind: Kind, mode: Mode) -> [Option<&'static str>; 3] {
         [Some("solar"), Some("aurora"), Some("drap")]
     } else if kind == Kind::AuroralOval {
         [Some("aurora"), Some("solar"), None]
+    } else if kind == Kind::OceanCargo {
+        [Some("ocean_ais"), Some("baltic_ais"), None]
     } else if kind == Kind::SocketMatrix {
         [Some("sockets"), Some("threats"), None]
     } else if operational_system_widget(kind, mode, "system") {
@@ -2493,7 +2625,51 @@ fn planetary_source_guide(kind: Kind) -> Option<(&'static str, &'static str)> {
     })
 }
 
+fn rd_option_a_source_lines(kind: Kind) -> Option<Vec<String>> {
+    Some(match kind {
+        Kind::Ridgecrest => vec![
+            "USGS / 2019 RIDGECREST ARCHIVE".into(),
+            crate::ridgecrest::URL.into(),
+            "Single-plane inversion and separate first-week ComCat window. Modeled slip is not observed surface offset.".into(),
+        ],
+        Kind::TransitLab => vec![
+            "NASA KEPLER / MAST DR25 Q2 LONG CADENCE".into(),
+            crate::transit_lab::URL.into(),
+            "Quality-zero PDCSAP relative to the out-of-transit median; archive, not a prediction.".into(),
+        ],
+        Kind::CanyonRelief => vec![
+            "NOAA NCEI ETOPO 2022 / 15 ARC-SECOND SURFACE MODEL".into(),
+            crate::canyon_relief::URL.into(),
+            "Gridded elevations relative to EGM2008. Not for navigation.".into(),
+        ],
+        Kind::OceanDrifters => vec![
+            "NOAA AOML GLOBAL DRIFTER PROGRAM / NOAA STAR SATELLITE ALTIMETRY".into(),
+            "https://erddap.aoml.noaa.gov/gdp/erddap/".into(),
+            crate::spurs_compare::SOURCE.into(),
+            "2012 archive: V compares paired daily buoy and geostrophic velocities.".into(),
+        ],
+        Kind::OceanCargo => vec![
+            "KYSTVERKET REGIONAL AIS / NOAA SELECTED REPLAY".into(),
+            crate::providers::ocean_ais::URL.into(),
+            "FINTRAFFIC DIGITRAFFIC / GULF OF FINLAND".into(),
+            crate::providers::baltic_ais::URL.into(),
+            "Fintraffic data: CC BY 4.0 · filtered and joined; tracks use successive observed reports.".into(),
+            crate::ocean_cargo_view::NOAA.into(),
+            "Public commercial reports only; missing positions are not inferred.".into(),
+        ],
+        Kind::PolarIce => vec![
+            "NOAA/NSIDC SEA ICE INDEX v4 / ARCHIVE".into(),
+            crate::polar_ice_view::URL.into(),
+            "Observed maps and official daily extent. Below 15% is unreliable; masks are not zero ice.".into(),
+        ],
+        _ => return None,
+    })
+}
+
 fn source_lines(kind: Kind, snapshots: &dyn SnapshotLookup, clock: u64) -> Vec<String> {
+    if let Some(lines) = rd_option_a_source_lines(kind) {
+        return lines;
+    }
     if kind == Kind::Globe {
         return globe_sources(snapshots);
     }

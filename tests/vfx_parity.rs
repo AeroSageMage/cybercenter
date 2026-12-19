@@ -202,6 +202,20 @@ fn extra_cases(tick: u64) -> Vec<(&'static str, ViewState)> {
 fn parity_cases(tick: u64) -> Vec<(&'static str, ViewState)> {
     let mut cases = core_cases(tick);
     cases.extend(extra_cases(tick));
+    for &kind in cybercenter::scenes::PANELS {
+        let key = kind.config_key();
+        if !cases.iter().any(|(name, _)| *name == key) {
+            cases.push((
+                key,
+                build_state(
+                    Some(kind),
+                    ThemeId::PhosphorMint,
+                    DeskLayout::ControlDesk,
+                    tick,
+                ),
+            ));
+        }
+    }
     cases
 }
 
@@ -905,6 +919,11 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::RfFoundry,
         Kind::DsnNow,
         Kind::FleetRack,
+        Kind::PolarIce,
+        Kind::OceanCargo,
+        Kind::CanyonRelief,
+        Kind::TransitLab,
+        Kind::Ridgecrest,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -925,9 +944,35 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/solar-butterfly-desk.toml",
         "examples/saturn-occultation-desk.toml",
         "examples/subsurface-lab.toml",
+        "examples/polar-ice-desk.toml",
+        "examples/ocean-cargo.toml",
+        "examples/canyon-relief.toml",
+        "examples/transit-lab.toml",
+        "examples/ridgecrest.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert!(!cfg.dashboards.is_empty(), "{path} must define a dashboard");
     }
+}
+
+#[test]
+fn ridgecrest_compact_ascii_preserves_slip_readout() {
+    let mut s = build_state(
+        Some(Kind::Ridgecrest),
+        ThemeId::PhosphorMint,
+        DeskLayout::ControlDesk,
+        60,
+    );
+    s.ascii = true;
+    let mut term = Terminal::new(TestBackend::new(68, 15)).unwrap();
+    term.draw(|f| draw(f, &s, &BTreeMap::new())).unwrap();
+    let text: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(text.contains("FINAL SLIP  2.525 m"), "{text}");
 }

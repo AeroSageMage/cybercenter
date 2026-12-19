@@ -1,0 +1,28 @@
+# Kepler Transit Lab: cybercenter --demo --config examples/transit-lab.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "transit-lab"
+name = "Kepler Transit Lab"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "transit-scope"
+kind = "transit_lab"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

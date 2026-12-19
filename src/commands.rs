@@ -1,7 +1,6 @@
 //! The command line indexes actions and the active dashboard's own channels.
 use crate::{
     keymap::{self, WidgetOp},
-    scenes::Kind,
     ui::ViewState,
 };
 use crossterm::event::KeyCode;
@@ -114,7 +113,7 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
         .collect();
     let enabled = state.enabled_widget_indices();
     if enabled.contains(&state.selected) {
-        add_widget_commands(state.widget().kind, &mut list);
+        add_widget_commands(keymap::active_widget_keys(state), &mut list);
     }
     list.extend(enabled.into_iter().enumerate().map(|(number, i)| Command {
         label: format!("Channel {:02}  {}", number + 1, state.widgets()[i].label()),
@@ -131,8 +130,7 @@ pub(crate) fn items(state: &ViewState, query: &str) -> Vec<Command> {
     list
 }
 
-fn add_widget_commands(kind: Kind, list: &mut Vec<Command>) {
-    let spec = keymap::widget_keys(kind);
+fn add_widget_commands(spec: keymap::WidgetKeys, list: &mut Vec<Command>) {
     let mut add = |label: String, hint: &'static str, op: WidgetOp| {
         list.push(Command {
             label,

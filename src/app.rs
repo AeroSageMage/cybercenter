@@ -1201,7 +1201,11 @@ impl App {
         match action {
             MouseAction::FocusPane(index) => self.click_pane(index, col, row),
             MouseAction::FocusRail(index) => self.click_rail(index),
-            MouseAction::ToggleFullscreen(index) => self.double_click_pane(index),
+            MouseAction::ToggleFullscreen(index) => {
+                if !self.repeat_archive_pick(index, col, row) {
+                    self.double_click_pane(index);
+                }
+            }
             MouseAction::CycleLayout => self.cycle_layout(),
             MouseAction::CycleTheme => self.cycle_theme(),
             MouseAction::SelectScopeTab(tab) => {
@@ -1309,6 +1313,29 @@ impl App {
         self.view.nav.focus = FocusMode::Mainframe;
         self.view.nav.last_move = None;
     }
+    fn repeat_archive_pick(&mut self, index: usize, col: u16, row: u16) -> bool {
+        let kind = self.view.widget().kind;
+        let is_archive = matches!(
+            kind,
+            Kind::PolarIce
+                | Kind::OceanCargo
+                | Kind::CanyonRelief
+                | Kind::TransitLab
+                | Kind::Ridgecrest
+        ) || (kind == Kind::OceanDrifters
+            && self
+                .view
+                .tracking
+                .get(&self.view.widget().id)
+                .is_some_and(|t| t.drifter.spurs.is_some()));
+        index == self.view.selected
+            && self.view.is_widget_active()
+            && is_archive
+            && self
+                .hits
+                .focused_inner
+                .is_some_and(|inner| self.view.pick_map_item(&self.snapshots, inner, col, row))
+    }
     fn double_click_pane(&mut self, index: usize) {
         self.focus_pane(index);
         if matches!(self.view.screen, Screen::Fullscreen) {
@@ -1415,11 +1442,20 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.eclipse.view == crate::tracking::EclipseView::UmbraGlobe3D),
-            Kind::OceanDrifters => self
+            Kind::OceanDrifters => self.view.tracking.get(&w.id).is_some_and(|t| {
+                t.drifter.spurs.is_none()
+                    && t.drifter.view == crate::tracking::DrifterView::OceanGlobe3D
+            }),
+            Kind::CanyonRelief => self
                 .view
                 .tracking
                 .get(&w.id)
-                .is_some_and(|t| t.drifter.view == crate::tracking::DrifterView::OceanGlobe3D),
+                .is_none_or(|t| t.canyon_relief.is_3d()),
+            Kind::Ridgecrest => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.ridgecrest.is_3d()),
             Kind::SolarButterfly => self
                 .view
                 .tracking

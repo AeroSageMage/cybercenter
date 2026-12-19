@@ -1,0 +1,5 @@
+product_or_query_url,recorded_sha256
+https://earthquake.usgs.gov/product/finite-fault/us70004bn0/us/1562395252786/complete_inversion.fsp,aa9fb01405a2e5b93b620271a86bd1a6f3aeccd1f8ae1aca7b892d26f2e075e0
+https://earthquake.usgs.gov/product/finite-fault/us70004bn0/us/1562395252786/moment_rate.mr,da5a290160a6b740d1b39e730e0a576ba7b8f9e7002b3cd9e2b77392c422e356
+https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=2019-07-06T03%3A19%3A54&endtime=2019-07-13T03%3A19%3A54&minlatitude=35.1&maxlatitude=36.5&minlongitude=-118.45&maxlongitude=-117.05&minmagnitude=2.5&orderby=time-asc,c080f7f76d4d2ab8445ced967969c47937d89705f195e0b97c5373100e722971
+normalized catalog.csv,0280401378c8475880a0eda33a0f2a5d66c6a51a8916833e42a6ba12cf45e64a

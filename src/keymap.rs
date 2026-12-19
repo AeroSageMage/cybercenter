@@ -701,6 +701,66 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::Ridgecrest,
+        WidgetKeys {
+            tab: Some("Model/Catalog"),
+            item: Some("Time/Day"),
+            orbit: false,
+            view: Some("Color scale"),
+            tour: Some("Tour/Lock"),
+            verb: Some("Peak"),
+            zoom: Some("Patch/Event"),
+        },
+    ),
+    (
+        Kind::TransitLab,
+        WidgetKeys {
+            tab: Some("Target"),
+            item: Some("Bin"),
+            orbit: false,
+            view: Some("Folded/Single"),
+            tour: Some("Tour/Lock"),
+            verb: Some("Center"),
+            zoom: Some("Event"),
+        },
+    ),
+    (
+        Kind::CanyonRelief,
+        WidgetKeys {
+            tab: Some("Canyon"),
+            item: Some("Section"),
+            orbit: false,
+            view: Some("Plan/Relief"),
+            tour: None,
+            verb: Some("Section Axis"),
+            zoom: Some("Point"),
+        },
+    ),
+    (
+        Kind::OceanCargo,
+        WidgetKeys {
+            tab: Some("Sector"),
+            item: Some("Ship"),
+            orbit: false,
+            view: Some("Class"),
+            tour: Some("Replay Play/Pause"),
+            verb: Some("Clear Lock"),
+            zoom: Some("Replay Minute"),
+        },
+    ),
+    (
+        Kind::PolarIce,
+        WidgetKeys {
+            tab: Some("Map Date"),
+            item: Some("Day"),
+            orbit: false,
+            view: Some("Anomaly"),
+            tour: Some("Tour/Lock"),
+            verb: Some("Compare"),
+            zoom: Some("Two Weeks"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.
@@ -889,9 +949,67 @@ fn resolve_widget_dir(dir: Dir, spec: WidgetKeys) -> DeskIntent {
     }
 }
 
+pub(crate) fn active_widget_keys(state: &crate::ui::ViewState) -> WidgetKeys {
+    let kind = state.widget().kind;
+    let spec = widget_keys(kind);
+    if kind == Kind::OceanDrifters
+        && state
+            .tracking
+            .get(&state.widget().id)
+            .is_some_and(|t| t.drifter.spurs.is_some())
+    {
+        return WidgetKeys {
+            tab: Some("Buoy"),
+            item: Some("Day"),
+            orbit: false,
+            view: Some("Exit Comparison"),
+            tour: Some("Tour/Lock"),
+            verb: Some("Contrast Dates"),
+            zoom: Some("Week"),
+        };
+    }
+    if kind == Kind::OceanCargo {
+        return ocean_cargo_keys(state, spec);
+    }
+    spec
+}
+
+fn ocean_cargo_keys(state: &crate::ui::ViewState, mut spec: WidgetKeys) -> WidgetKeys {
+    let Some(c) = state
+        .tracking
+        .get(&state.widget().id)
+        .map(|t| t.ocean_cargo)
+    else {
+        return spec;
+    };
+    if c.archive() {
+        spec.verb = Some(if c.lanes {
+            "Replay"
+        } else if c.selected.is_none() {
+            "Annual Lanes"
+        } else {
+            "Clear Lock"
+        });
+        if c.lanes {
+            spec.tab = Some("Coast");
+            spec.item = Some("Cursor North/South");
+            spec.view = Some("Year");
+            spec.tour = None;
+            spec.zoom = Some("Cursor East/West");
+        }
+    }
+    spec
+}
+
 /// Builds ordered `(key, label)` footer items for Active Widget / Fullscreen mode.
 pub fn widget_footer_entries(kind: Kind, fullscreen: bool) -> Vec<(&'static str, &'static str)> {
-    let spec = widget_keys(kind);
+    footer_from_keys(widget_keys(kind), fullscreen)
+}
+
+pub(crate) fn footer_from_keys(
+    spec: WidgetKeys,
+    fullscreen: bool,
+) -> Vec<(&'static str, &'static str)> {
     let mut out = Vec::with_capacity(9);
     if spec.orbit {
         out.push(("WASD", "Orbit"));
@@ -923,7 +1041,10 @@ pub fn widget_footer_entries(kind: Kind, fullscreen: bool) -> Vec<(&'static str,
 
 /// Builds `(key, description)` lines for the "This Widget" column of the Help overlay.
 pub fn widget_help_rows(kind: Kind) -> Vec<(&'static str, String)> {
-    let spec = widget_keys(kind);
+    help_from_keys(widget_keys(kind))
+}
+
+pub(crate) fn help_from_keys(spec: WidgetKeys) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
     if spec.orbit {
         rows.push(("WASD / ↑↓←→", "Orbit 3D camera yaw & pitch".into()));

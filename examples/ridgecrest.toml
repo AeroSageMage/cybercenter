@@ -1,0 +1,28 @@
+# Ridgecrest Rupture Replay: cybercenter --demo --config examples/ridgecrest.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "ridgecrest"
+name = "Ridgecrest Rupture Replay"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "rupture-deck"
+kind = "ridgecrest"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

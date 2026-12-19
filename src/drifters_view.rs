@@ -92,6 +92,9 @@ fn geo_vec(lat_deg: f64, lon_deg: f64) -> Vec3 {
 pub(crate) fn render(buf: &mut Buffer, r: Rect, st: &SceneState) {
     let snap = st.snapshots.get("drifters");
     let ctrl = drifter_ctrl(st);
+    if let Some(c) = ctrl.spurs {
+        return crate::spurs_compare::render(buf, r, st, c);
+    }
     let arr = resolved_array(snap, ctrl);
     draw_header(buf, r, st, snap, arr.as_deref(), ctrl);
     let Some(arr) = arr else {
