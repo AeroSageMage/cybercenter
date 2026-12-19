@@ -75,3 +75,10 @@ Embedded planetary and geophysical benchmark fixtures:
 - NOAA Global Drifter Program v2.01 (Elipot et al. 2022,
   doi:10.25921/x46c-3620, CC BY 4.0) & NOAA AOML ERDDAP Real-Time SBD
   drifters (https://erddap.aoml.noaa.gov/gdp/erddap/).
+- NASA Marshall Sunspot Database / Royal Greenwich Observatory / USAF SOON /
+  NOAA numeric butterfly archive (https://solarscience.msfc.nasa.gov/greenwch.shtml).
+- Cassini UVIS Saturn Ring System Solar Occultations (Jarmak, Becker &
+  Colwell 2023, doi:10.17189/1523014, NASA PDS Ring-Moon Systems Node).
+- NASA PDS Apollo 15 & 17 Lunar Heat Flow Experiment (1973 Probe 1 daily
+  temperatures) and NASA Mars 2020 Perseverance RIMFAX Sol 909 Jezero Crater
+  GPR browse radargram (NASA PDS Geosciences Node).

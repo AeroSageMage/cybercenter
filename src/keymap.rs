@@ -413,6 +413,42 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: Some("Zoom"),
         },
     ),
+    (
+        Kind::SolarButterfly,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("CR"),
+            orbit: false,
+            view: Some("Wing/3D"),
+            tour: Some("Lock"),
+            verb: Some("Cycle"),
+            zoom: None,
+        },
+    ),
+    (
+        Kind::SaturnOccultation,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Radius"),
+            orbit: false,
+            view: Some("3D/Tr/Op"),
+            tour: Some("Lock"),
+            verb: Some("Gap"),
+            zoom: None,
+        },
+    ),
+    (
+        Kind::SubsurfaceLab,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Scrub"),
+            orbit: false,
+            view: Some("Layer"),
+            tour: Some("Lock"),
+            verb: Some("World"),
+            zoom: None,
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

@@ -1420,6 +1420,21 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_some_and(|t| t.drifter.view == crate::tracking::DrifterView::OceanGlobe3D),
+            Kind::SolarButterfly => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_some_and(|t| t.butterfly.view == crate::tracking::ButterflyView::Dynamo3D),
+            Kind::SaturnOccultation => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.saturn_uvis.view == crate::tracking::SaturnUvisView::Rings3D),
+            Kind::SubsurfaceLab => self
+                .view
+                .tracking
+                .get(&w.id)
+                .is_none_or(|t| t.subsurface.view == crate::tracking::SubsurfaceView::Core3D),
             Kind::Solar => {
                 self.view
                     .aurora_ctrls

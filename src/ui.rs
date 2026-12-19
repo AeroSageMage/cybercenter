@@ -561,7 +561,10 @@ impl ViewState {
             | Kind::SoundingDesk
             | Kind::MarsRelief
             | Kind::EclipseShadow
-            | Kind::OceanDrifters => {
+            | Kind::OceanDrifters
+            | Kind::SolarButterfly
+            | Kind::SaturnOccultation
+            | Kind::SubsurfaceLab => {
                 self.track_feed(raw, op);
             }
             _ => {}
@@ -843,6 +846,9 @@ impl ViewState {
                 | Kind::MarsRelief
                 | Kind::EclipseShadow
                 | Kind::OceanDrifters
+                | Kind::SolarButterfly
+                | Kind::SaturnOccultation
+                | Kind::SubsurfaceLab
         ) {
             self.tracking
                 .entry(id)
@@ -1013,6 +1019,9 @@ enum PlanetaryClick {
     Mars(crate::mars_view::MarsClick),
     Eclipse(crate::eclipse_view::EclipseClick),
     Drifter(crate::drifters_view::DrifterClick),
+    Butterfly(crate::butterfly_view::ButterflyClick),
+    Saturn(crate::saturn_uvis_view::SaturnClick),
+    Subsurface(crate::subsurface_view::SubsurfaceClick),
 }
 
 fn apply_earth_click(
@@ -1152,6 +1161,71 @@ fn apply_planetary_click(track: &mut crate::tracking::Tracking, click: Planetary
         PlanetaryClick::Mars(c) => apply_mars_click(&mut track.mars, c),
         PlanetaryClick::Eclipse(c) => apply_eclipse_click(&mut track.eclipse, c),
         PlanetaryClick::Drifter(c) => apply_drifter_click(&mut track.drifter, c),
+        PlanetaryClick::Butterfly(c) => apply_butterfly_click(&mut track.butterfly, c),
+        PlanetaryClick::Saturn(c) => apply_saturn_click(&mut track.saturn_uvis, c),
+        PlanetaryClick::Subsurface(c) => apply_subsurface_click(&mut track.subsurface, c),
+    }
+}
+
+fn apply_butterfly_click(
+    b: &mut crate::tracking::ButterflyCtrl,
+    click: crate::butterfly_view::ButterflyClick,
+) {
+    match click {
+        crate::butterfly_view::ButterflyClick::View(v) => b.view = v,
+        crate::butterfly_view::ButterflyClick::Cycle(i) => {
+            b.cycle_idx = i;
+            b.pinned_cr = Some(crate::butterfly_view::cycle_start_cr(i));
+            b.tour_disabled = true;
+        }
+        crate::butterfly_view::ButterflyClick::ToggleTour => {
+            b.tour_disabled = !b.tour_disabled;
+            if !b.tour_disabled {
+                b.pinned_cr = None;
+            }
+        }
+    }
+}
+
+fn apply_saturn_click(
+    s: &mut crate::tracking::SaturnUvisCtrl,
+    click: crate::saturn_uvis_view::SaturnClick,
+) {
+    match click {
+        crate::saturn_uvis_view::SaturnClick::View(v) => s.view = v,
+        crate::saturn_uvis_view::SaturnClick::Zone(i) => {
+            s.zone_idx = i;
+            s.pinned_idx = crate::saturn_uvis_data::nearest(crate::saturn_uvis_view::zone_mid_m(i));
+            s.tour_disabled = true;
+        }
+        crate::saturn_uvis_view::SaturnClick::ToggleTour => {
+            s.tour_disabled = !s.tour_disabled;
+            if !s.tour_disabled {
+                s.pinned_idx = None;
+            }
+        }
+    }
+}
+
+fn apply_subsurface_click(
+    sub: &mut crate::tracking::SubsurfaceCtrl,
+    click: crate::subsurface_view::SubsurfaceClick,
+) {
+    match click {
+        crate::subsurface_view::SubsurfaceClick::View(v) => sub.view = v,
+        crate::subsurface_view::SubsurfaceClick::ToggleMission => {
+            sub.mission = sub.mission.toggle();
+            sub.pinned_step = None;
+        }
+        crate::subsurface_view::SubsurfaceClick::ToggleLayer => {
+            sub.texture_layer = !sub.texture_layer;
+        }
+        crate::subsurface_view::SubsurfaceClick::ToggleTour => {
+            sub.tour_disabled = !sub.tour_disabled;
+            if !sub.tour_disabled {
+                sub.pinned_step = None;
+            }
+        }
     }
 }
 
@@ -1359,7 +1433,10 @@ fn find_map_pick(
         | Kind::SoundingDesk
         | Kind::MarsRelief
         | Kind::EclipseShadow
-        | Kind::OceanDrifters => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        | Kind::OceanDrifters
+        | Kind::SolarButterfly
+        | Kind::SaturnOccultation
+        | Kind::SubsurfaceLab => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         _ => MapPick::None,
     }
 }
@@ -1424,6 +1501,24 @@ fn find_planetary_pick(
         Kind::OceanDrifters => crate::drifters_view::pick_click(col, row_y, inner)
             .map_or(MapPick::None, |c| {
                 MapPick::Planetary(PlanetaryClick::Drifter(c))
+            }),
+        _ => find_rd_archive_pick(kind, inner, col, row_y),
+    }
+}
+
+fn find_rd_archive_pick(kind: Kind, inner: Rect, col: u16, row_y: u16) -> MapPick {
+    match kind {
+        Kind::SolarButterfly => crate::butterfly_view::pick_click(inner, col, row_y)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Butterfly(c))
+            }),
+        Kind::SaturnOccultation => crate::saturn_uvis_view::pick_click(inner, col, row_y)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Saturn(c))
+            }),
+        Kind::SubsurfaceLab => crate::subsurface_view::pick_click(inner, col, row_y)
+            .map_or(MapPick::None, |c| {
+                MapPick::Planetary(PlanetaryClick::Subsurface(c))
             }),
         _ => MapPick::None,
     }
@@ -1814,6 +1909,9 @@ fn instance_snapshots<'a>(
             | Kind::MarsRelief
             | Kind::EclipseShadow
             | Kind::OceanDrifters
+            | Kind::SolarButterfly
+            | Kind::SaturnOccultation
+            | Kind::SubsurfaceLab
             | Kind::Coastal
             | Kind::GridPulse
             | Kind::RiverGauge
@@ -2327,6 +2425,18 @@ fn planetary_source_guide(kind: Kind) -> Option<(&'static str, &'static str)> {
         Kind::OceanDrifters => (
             "https://erddap.aoml.noaa.gov/gdp/erddap/",
             "NOAA AOML Global Drifter Program live hourly Iridium SBD buoys (SBD_RealTime) + 2012 North Atlantic eddy archive (doi:10.25921/x46c-3620, CC BY 4.0).",
+        ),
+        Kind::SolarButterfly => (
+            "https://solarscience.msfc.nasa.gov/greenwch.shtml",
+            "NASA Marshall / Royal Greenwich Observatory / USAF SOON / NOAA 140-year sunspot area butterfly archive (CR 275-2181, 1874-2016).",
+        ),
+        Kind::SaturnOccultation => (
+            "https://doi.org/10.17189/1523014",
+            "Cassini UVIS 2008 day 111 solar ring occultation ingress (Jarmak, Becker & Colwell 2023, NASA PDS Ring-Moon Systems Node, 1,811 rows).",
+        ),
+        Kind::SubsurfaceLab => (
+            "https://pds-geosciences.wustl.edu/m2020/urn-nasa-pds-mars2020_rimfax/",
+            "NASA Mars 2020 Perseverance RIMFAX Sol 909 Jezero Crater GPR browse radargram + NASA PDS Apollo 15 & 17 1973 Lunar Heat Flow borehole temperatures.",
         ),
         _ => return None,
     })

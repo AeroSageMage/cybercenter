@@ -63,6 +63,9 @@ pub enum Kind {
     MarsRelief,
     EclipseShadow,
     OceanDrifters,
+    SolarButterfly,
+    SaturnOccultation,
+    SubsurfaceLab,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -118,6 +121,9 @@ pub const PANELS: &[Kind] = &[
     Kind::MarsRelief,
     Kind::EclipseShadow,
     Kind::OceanDrifters,
+    Kind::SolarButterfly,
+    Kind::SaturnOccultation,
+    Kind::SubsurfaceLab,
 ];
 
 impl Kind {
@@ -175,6 +181,9 @@ impl Kind {
             "mars_relief",
             "eclipse_shadow",
             "ocean_drifters",
+            "solar_butterfly",
+            "saturn_occultation",
+            "subsurface_lab",
         ];
         KEYS[self as usize]
     }
@@ -232,6 +241,9 @@ impl Kind {
             "MARS MOLA 3D",
             "SOLAR ECLIPSE",
             "OCEAN DRIFTERS",
+            "SOLAR BUTTERFLY",
+            "SATURN RINGS",
+            "SUBSURFACE LAB",
         ];
         TITLES[self as usize]
     }
@@ -290,6 +302,9 @@ impl Kind {
             "NASA MGS MOLA 16-ppd Mars 3D terrain relief (Olympus Mons & Hebes Chasma) + transects",
             "NASA/GSFC 3D solar eclipse umbra globe, corona/ring optics & 2027/2024 ground tracks",
             "NOAA AOML Global Drifter Program live Iridium buoys, 3D ocean globe & eddy current roses",
+            "NASA Marshall 140-year sunspot butterfly spectrogram, 3D solar magnetic dynamo & cycle lab",
+            "Cassini UVIS 3D Saturn ring system optical depth, EUV occultation laser & gap optics",
+            "Perseverance RIMFAX Jezero 3D GPR trench & Apollo 15/17 lunar borehole thermal lab",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -471,6 +486,9 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::MarsRelief => crate::mars_view::render(buf, rect, state),
         Kind::EclipseShadow => crate::eclipse_view::render(buf, rect, state),
         Kind::OceanDrifters => crate::drifters_view::render(buf, rect, state),
+        Kind::SolarButterfly => crate::butterfly_view::render(buf, rect, state),
+        Kind::SaturnOccultation => crate::saturn_uvis_view::render(buf, rect, state),
+        Kind::SubsurfaceLab => crate::subsurface_view::render(buf, rect, state),
     }
 }
 

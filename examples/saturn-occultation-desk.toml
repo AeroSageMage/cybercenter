@@ -1,0 +1,28 @@
+# Preview (Cassini UVIS 2008-111 EUV Ingress): cybercenter --demo --config examples/saturn-occultation-desk.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "saturn-occultation-desk"
+name = "Cassini UVIS Saturn Rings"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "saturn-rings"
+kind = "saturn_occultation"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

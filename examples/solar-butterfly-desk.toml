@@ -1,0 +1,28 @@
+# Preview (NASA Marshall 1874-2016 CR 275-2181): cybercenter --demo --config examples/solar-butterfly-desk.toml
+version = 2
+theme = "amber_crt"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "solar-butterfly-desk"
+name = "NASA Marshall Solar Butterfly"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "solar-butterfly"
+kind = "solar_butterfly"
+title = ""
+accent = "yellow"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

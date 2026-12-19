@@ -1259,6 +1259,292 @@ impl DrifterCtrl {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ButterflyView {
+    #[default]
+    Wing,
+    Dynamo3D,
+    CycleLab,
+}
+
+impl ButterflyView {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Wing => Self::Dynamo3D,
+            Self::Dynamo3D => Self::CycleLab,
+            Self::CycleLab => Self::Wing,
+        }
+    }
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Wing => Self::CycleLab,
+            Self::Dynamo3D => Self::Wing,
+            Self::CycleLab => Self::Dynamo3D,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ButterflyCtrl {
+    pub view: ButterflyView,
+    pub pinned_cr: Option<u16>,
+    pub cycle_idx: usize,
+    pub tour_disabled: bool,
+}
+
+impl ButterflyCtrl {
+    pub fn resolved_cr(self, tick: u64) -> u16 {
+        if let Some(cr) = self.pinned_cr {
+            return cr.clamp(crate::butterfly_data::FIRST, crate::butterfly_data::LAST);
+        }
+        if self.tour_disabled {
+            return 1390;
+        }
+        let span = u64::from(crate::butterfly_data::LAST - crate::butterfly_data::FIRST + 1);
+        crate::butterfly_data::FIRST + ((tick * 2 + 1115) % span) as u16
+    }
+
+    pub(crate) fn action(&mut self, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) => {
+                let cur = self.resolved_cr(tick);
+                let next = if d >= 0 {
+                    cur.saturating_add(12).min(crate::butterfly_data::LAST)
+                } else {
+                    cur.saturating_sub(12).max(crate::butterfly_data::FIRST)
+                };
+                self.pinned_cr = Some(next);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Verb => {
+                self.cycle_idx = (self.cycle_idx + 1) % crate::butterfly_view::cycle_count();
+                self.pinned_cr = Some(crate::butterfly_view::cycle_start_cr(self.cycle_idx));
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(tick),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, tick: u64) {
+        if self.tour_disabled || self.pinned_cr.is_some() {
+            self.tour_disabled = false;
+            self.pinned_cr = None;
+        } else {
+            self.pinned_cr = Some(self.resolved_cr(tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SaturnUvisView {
+    #[default]
+    Rings3D,
+    Trace,
+    Optics,
+}
+
+impl SaturnUvisView {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Rings3D => Self::Trace,
+            Self::Trace => Self::Optics,
+            Self::Optics => Self::Rings3D,
+        }
+    }
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Rings3D => Self::Optics,
+            Self::Trace => Self::Rings3D,
+            Self::Optics => Self::Trace,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SaturnUvisCtrl {
+    pub view: SaturnUvisView,
+    pub pinned_idx: Option<usize>,
+    pub zone_idx: usize,
+    pub tour_disabled: bool,
+}
+
+impl SaturnUvisCtrl {
+    pub fn resolved_index(self, len: usize, tick: u64) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        if let Some(i) = self.pinned_idx {
+            return i.min(len - 1);
+        }
+        if self.tour_disabled {
+            return crate::saturn_uvis_data::nearest(crate::saturn_uvis_data::REFERENCE_M)
+                .unwrap_or(len / 2);
+        }
+        ((tick * 3 + len as u64 / 2) as usize) % len
+    }
+
+    pub(crate) fn action(&mut self, len: usize, tick: u64, op: WidgetOp) {
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.view = self.view.next(),
+            WidgetOp::Item(d) if len > 0 => {
+                let cur = self.resolved_index(len, tick);
+                let next = if d >= 0 {
+                    (cur + 18) % len
+                } else {
+                    (cur + len - 18 % len) % len
+                };
+                self.pinned_idx = Some(next);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Verb => {
+                self.zone_idx = (self.zone_idx + 1) % crate::saturn_uvis_view::zone_count();
+                let target_m = crate::saturn_uvis_view::zone_mid_m(self.zone_idx);
+                self.pinned_idx = crate::saturn_uvis_data::nearest(target_m);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(len, tick),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, len: usize, tick: u64) {
+        if self.tour_disabled || self.pinned_idx.is_some() {
+            self.tour_disabled = false;
+            self.pinned_idx = None;
+        } else {
+            self.pinned_idx = Some(self.resolved_index(len, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SubsurfaceMode {
+    #[default]
+    MarsRimfax,
+    ApolloHfe,
+}
+
+impl SubsurfaceMode {
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::MarsRimfax => Self::ApolloHfe,
+            Self::ApolloHfe => Self::MarsRimfax,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SubsurfaceView {
+    #[default]
+    Core3D,
+    Curtain,
+    ProfileLab,
+}
+
+impl SubsurfaceView {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Core3D => Self::Curtain,
+            Self::Curtain => Self::ProfileLab,
+            Self::ProfileLab => Self::Core3D,
+        }
+    }
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Core3D => Self::ProfileLab,
+            Self::Curtain => Self::Core3D,
+            Self::ProfileLab => Self::Curtain,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SubsurfaceCtrl {
+    pub mission: SubsurfaceMode,
+    pub view: SubsurfaceView,
+    pub texture_layer: bool,
+    pub pinned_step: Option<usize>,
+    pub tour_disabled: bool,
+}
+
+impl SubsurfaceCtrl {
+    pub fn resolved_step(self, len: usize, tick: u64) -> usize {
+        if len == 0 {
+            return 0;
+        }
+        if let Some(i) = self.pinned_step {
+            return i.min(len - 1);
+        }
+        if self.tour_disabled {
+            return len / 2;
+        }
+        let step = if len > 100 { tick * 2 } else { tick / 4 };
+        (step as usize + len / 3) % len
+    }
+
+    pub(crate) fn action(&mut self, tick: u64, op: WidgetOp) {
+        let len = match self.mission {
+            SubsurfaceMode::MarsRimfax => crate::rimfax_browse_data::W,
+            SubsurfaceMode::ApolloHfe => crate::apollo_hfe_data::DAYS,
+        };
+        match op {
+            WidgetOp::Tab(d) => {
+                self.view = if d < 0 {
+                    self.view.prev()
+                } else {
+                    self.view.next()
+                }
+            }
+            WidgetOp::View => self.texture_layer = !self.texture_layer,
+            WidgetOp::Verb => {
+                self.mission = self.mission.toggle();
+                self.pinned_step = None;
+            }
+            WidgetOp::Item(d) if len > 0 => {
+                let cur = self.resolved_step(len, tick);
+                let delta = if len > 100 { 8 } else { 2 };
+                let next = if d >= 0 {
+                    (cur + delta) % len
+                } else {
+                    (cur + len - delta % len) % len
+                };
+                self.pinned_step = Some(next);
+                self.tour_disabled = true;
+            }
+            WidgetOp::Tour => self.toggle_tour(len, tick),
+            _ => {}
+        }
+    }
+
+    fn toggle_tour(&mut self, len: usize, tick: u64) {
+        if self.tour_disabled || self.pinned_step.is_some() {
+            self.tour_disabled = false;
+            self.pinned_step = None;
+        } else {
+            self.pinned_step = Some(self.resolved_step(len, tick));
+            self.tour_disabled = true;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Tracking {
     pinned: Option<Target>,
@@ -1279,6 +1565,9 @@ pub struct Tracking {
     pub mars: MarsCtrl,
     pub eclipse: EclipseCtrl,
     pub drifter: DrifterCtrl,
+    pub butterfly: ButterflyCtrl,
+    pub saturn_uvis: SaturnUvisCtrl,
+    pub subsurface: SubsurfaceCtrl,
 }
 impl Tracking {
     pub(crate) fn stock_index(&self, len: usize) -> Option<usize> {
@@ -1400,6 +1689,18 @@ impl Tracking {
                     .map_or((Vec::new(), 0), |a| (a.time_grid(), a.tracks.len()));
                 self.drifter.action(&times, n, tick, op);
             }
+            _ => return self.rd_archive_action(kind, tick, op),
+        }
+        true
+    }
+    fn rd_archive_action(&mut self, kind: Kind, tick: u64, op: WidgetOp) -> bool {
+        match kind {
+            Kind::SolarButterfly => self.butterfly.action(tick, op),
+            Kind::SaturnOccultation => {
+                self.saturn_uvis
+                    .action(crate::saturn_uvis_data::ROWS, tick, op);
+            }
+            Kind::SubsurfaceLab => self.subsurface.action(tick, op),
             _ => return false,
         }
         true

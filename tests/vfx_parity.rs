@@ -881,6 +881,9 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::MarsRelief,
         Kind::EclipseShadow,
         Kind::OceanDrifters,
+        Kind::SolarButterfly,
+        Kind::SaturnOccultation,
+        Kind::SubsurfaceLab,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -898,6 +901,9 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/mars-relief-desk.toml",
         "examples/eclipse-desk.toml",
         "examples/drifter-desk.toml",
+        "examples/solar-butterfly-desk.toml",
+        "examples/saturn-occultation-desk.toml",
+        "examples/subsurface-lab.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));
