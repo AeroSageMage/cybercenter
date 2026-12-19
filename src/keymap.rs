@@ -605,6 +605,102 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             zoom: None,
         },
     ),
+    (
+        Kind::EhtArray,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Dish"),
+            orbit: false,
+            view: Some("UV/PSF"),
+            tour: Some("Lock"),
+            verb: Some("Toggle"),
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::CosmicImpact,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Stn"),
+            orbit: false,
+            view: Some("3D/Ggr"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::HarborClockwork,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Vessel"),
+            orbit: false,
+            view: Some("Bsn/Quay"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: None,
+        },
+    ),
+    (
+        Kind::GridHum,
+        WidgetKeys {
+            tab: Some("View"),
+            item: None,
+            orbit: false,
+            view: Some("Phs/Spc"),
+            tour: None,
+            verb: Some("50/60Hz"),
+            zoom: None,
+        },
+    ),
+    (
+        Kind::GammaLab,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Site"),
+            orbit: false,
+            view: Some("3D/Film"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::RfFoundry,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Band"),
+            orbit: false,
+            view: Some("3D/IQ"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::DsnNow,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Dish"),
+            orbit: false,
+            view: Some("3D/Rack"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
+    (
+        Kind::FleetRack,
+        WidgetKeys {
+            tab: Some("View"),
+            item: Some("Blade"),
+            orbit: false,
+            view: Some("3D/Grid"),
+            tour: Some("Lock"),
+            verb: None,
+            zoom: Some("Zoom"),
+        },
+    ),
 ];
 
 /// Returns the declarative key metadata for `kind`.

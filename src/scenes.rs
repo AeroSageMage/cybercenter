@@ -79,6 +79,14 @@ pub enum Kind {
     MempoolQuarry,
     OoniPressure,
     ClockOrrery,
+    EhtArray,
+    CosmicImpact,
+    HarborClockwork,
+    GridHum,
+    GammaLab,
+    RfFoundry,
+    DsnNow,
+    FleetRack,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -150,6 +158,14 @@ pub const PANELS: &[Kind] = &[
     Kind::MempoolQuarry,
     Kind::OoniPressure,
     Kind::ClockOrrery,
+    Kind::EhtArray,
+    Kind::CosmicImpact,
+    Kind::HarborClockwork,
+    Kind::GridHum,
+    Kind::GammaLab,
+    Kind::RfFoundry,
+    Kind::DsnNow,
+    Kind::FleetRack,
 ];
 
 impl Kind {
@@ -223,6 +239,14 @@ impl Kind {
             "mempool_quarry",
             "ooni_pressure",
             "clock_orrery",
+            "eht_array",
+            "cosmic_impact",
+            "harbor_clockwork",
+            "grid_hum",
+            "gamma_lab",
+            "rf_foundry",
+            "dsn_now",
+            "fleet_rack",
         ];
         KEYS[self as usize]
     }
@@ -296,6 +320,14 @@ impl Kind {
             "MEMPOOL QUARRY",
             "OONI PRESSURE",
             "CLOCK ORRERY",
+            "EHT VLBI ARRAY",
+            "COSMIC IMPACT",
+            "HARBOR BASIN",
+            "GRID HUM ENF",
+            "GAMMA LAB",
+            "RF FOUNDRY",
+            "NASA DSN NOW",
+            "FLEET 42U RACK",
         ];
         TITLES[self as usize]
     }
@@ -370,6 +402,14 @@ impl Kind {
             "Mempool.space: 3D isometric hydraulic fee-strata block press & confirmation quarry",
             "OONI Explorer: 3D geological censorship fault-plane core samples & test matrix",
             "RFC 5905 UDP/123 SNTP chronometer escapement dial, Allan stability & 13-root hex",
+            "Event Horizon Telescope 2017 M87* (u,v) aperture, live PSF synthesis & 3D baselines",
+            "NMDB neutron monitors & 3D Pierre Auger 25ns Cherenkov air-shower tank cascade",
+            "Fintraffic Baltic/Finland AIS Admiralty basin with 19.47° Kelvin wakes & quay berth",
+            "Zero-network pure-Rust Goertzel 50/60 Hz ENF phasor synchroscope & deviation spiral",
+            "BfS ODL / EURDEP ambient gamma 3D NaI(Tl) scintillation crystal & autoradiograph",
+            "SDR rtl_tcp / wideband I/Q 3D resonant-cavity RF mesa, I/Q constellation & waterfall",
+            "NASA JPL Deep Space Network 3D parabolic Cassegrain dish gantries & -170dBm rack",
+            "Agentless 42U datacenter 3D chassis elevation, NDJSON fleet forge & ToR fabric",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -569,7 +609,15 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         | Kind::CtFrontier
         | Kind::MempoolQuarry
         | Kind::OoniPressure
-        | Kind::ClockOrrery => crate::ext_registry::render(buf, rect, kind, state),
+        | Kind::ClockOrrery
+        | Kind::EhtArray
+        | Kind::CosmicImpact
+        | Kind::HarborClockwork
+        | Kind::GridHum
+        | Kind::GammaLab
+        | Kind::RfFoundry
+        | Kind::DsnNow
+        | Kind::FleetRack => crate::ext_registry::render(buf, rect, kind, state),
     }
 }
 

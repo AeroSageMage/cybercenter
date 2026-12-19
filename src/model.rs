@@ -789,6 +789,12 @@ pub enum ExtPayload {
     Mempool(Arc<crate::providers::mempool::MempoolSnapshot>),
     Ooni(Arc<crate::providers::ooni::OoniSnapshot>),
     ClockOrrery(Arc<crate::providers::clock_orrery::ClockOrrerySnapshot>),
+    Cosmic(Arc<crate::providers::cosmic::CosmicSnapshot>),
+    Harbor(Arc<crate::providers::harbor::HarborSnapshot>),
+    Gamma(Arc<crate::providers::gamma::GammaSnapshot>),
+    RfFoundry(Arc<crate::providers::rf_sdr::RfFoundrySnapshot>),
+    Dsn(Arc<crate::providers::dsn::DsnSnapshot>),
+    Fleet(Arc<crate::providers::fleet::FleetSnapshot>),
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

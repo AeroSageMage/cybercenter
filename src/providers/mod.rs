@@ -7,16 +7,21 @@ pub mod clock_orrery;
 mod close_approaches;
 mod coastal;
 pub mod containers;
+pub mod cosmic;
 pub mod ct_logs;
 mod dart;
 mod drap;
 mod drifters;
+pub mod dsn;
 mod earth_epic;
 mod earth_rotation;
 mod exoplanets;
 mod fireballs;
+pub mod fleet;
 mod flights;
+pub mod gamma;
 mod grid;
+pub mod harbor;
 pub mod kev;
 pub mod lan;
 pub mod log_radar;
@@ -25,6 +30,7 @@ pub mod mempool;
 pub mod net_recon;
 pub mod ooni;
 mod releases;
+pub mod rf_sdr;
 mod service_status;
 pub mod sockets;
 pub mod tor_mesh;
@@ -1118,27 +1124,43 @@ fn ext_providers_w3(kind: Kind) -> &'static [&'static str] {
         Kind::MempoolQuarry => &["mempool"],
         Kind::OoniPressure => &["ooni_pressure"],
         Kind::ClockOrrery => &["clock_orrery"],
+        _ => ext_providers_w4(kind),
+    }
+}
+
+fn ext_providers_w4(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::CosmicImpact => &["cosmic_impact"],
+        Kind::HarborClockwork => &["harbor"],
+        Kind::GammaLab => &["gamma_lab"],
+        Kind::RfFoundry => &["rf_foundry"],
+        Kind::DsnNow => &["dsn_now"],
+        Kind::FleetRack => &["fleet_rack"],
         _ => &[],
     }
 }
 
 fn ext_interval(id: &str) -> Option<u64> {
     Some(match id {
-        "sockets" | "log_radar" => 3,
-        "pod_forge" | "lan_reef" | "trace_lab" => 5,
-        "net_recon" | "mempool" | "clock_orrery" => 45,
+        "sockets" | "log_radar" | "rf_foundry" => 3,
+        "pod_forge" | "lan_reef" | "trace_lab" | "fleet_rack" => 5,
+        "dsn_now" => 10,
+        "net_recon" | "mempool" | "clock_orrery" | "harbor" => 45,
         "bgp_storm" | "ct_frontier" => 120,
-        "tor_mesh" | "ooni_pressure" => 300,
+        "tor_mesh" | "ooni_pressure" | "cosmic_impact" | "gamma_lab" => 300,
         "patch_gravity" => 1800,
         _ => return None,
     })
 }
 
 fn fetch_ext(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
-    if let Some(res) = fetch_ext_w2(provider) {
+    if let Some(res) = fetch_ext_w2(provider)
+        .or_else(|| fetch_ext_w3(agent, provider))
+        .or_else(|| fetch_ext_w4(agent, provider))
+    {
         return Ok(res);
     }
-    fetch_ext_w3(agent, provider)
+    Err(FeedError::new("unknown feed"))
 }
 
 fn fetch_ext_w2(provider: &str) -> Option<Acquired> {
@@ -1175,7 +1197,7 @@ fn fetch_ext_w2(provider: &str) -> Option<Acquired> {
     Some(acquired(s))
 }
 
-fn fetch_ext_w3(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedError> {
+fn fetch_ext_w3(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
     use crate::model::ExtPayload;
     let (source, payload) = match provider {
         "bgp_storm" => (
@@ -1206,17 +1228,67 @@ fn fetch_ext_w3(agent: &ureq::Agent, provider: &str) -> Result<Acquired, FeedErr
             "RFC 5905 UDP/123 SNTP + 13-ROOTS",
             ExtPayload::ClockOrrery(Arc::new(clock_orrery::probe_live())),
         ),
-        _ => return Err(FeedError::new("unknown feed")),
+        _ => return None,
     };
     let mut s = snapshot(provider, source, now());
     s.ext = Some(Arc::new(payload));
-    Ok(acquired(s))
+    Some(acquired(s))
+}
+
+fn fetch_ext_w4(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
+    use crate::model::ExtPayload;
+    let (source, payload) = match provider {
+        "cosmic_impact" => (
+            "NMDB OULU + PIERRE AUGER",
+            ExtPayload::Cosmic(Arc::new(cosmic::fetch_live(agent))),
+        ),
+        "harbor" => (
+            "FINTRAFFIC BALTIC AIS + QUAY v2",
+            ExtPayload::Harbor(Arc::new(harbor::fetch_live(agent))),
+        ),
+        "gamma_lab" => (
+            "BfS ODL / EURDEP GAMMA",
+            ExtPayload::Gamma(Arc::new(gamma::fetch_live(agent))),
+        ),
+        "rf_foundry" => (
+            "SDR rtl_tcp / WIDEBAND I/Q",
+            ExtPayload::RfFoundry(Arc::new(rf_sdr::collect_live())),
+        ),
+        "dsn_now" => (
+            "NASA JPL DEEP SPACE NETWORK",
+            ExtPayload::Dsn(Arc::new(dsn::fetch_live(agent))),
+        ),
+        "fleet_rack" => (
+            "AGENTLESS FLEET NDJSON RACK",
+            ExtPayload::Fleet(Arc::new(fleet::collect_live())),
+        ),
+        _ => return None,
+    };
+    let mut s = snapshot(provider, source, now());
+    s.ext = Some(Arc::new(payload));
+    Some(acquired(s))
 }
 
 pub(crate) fn demo_ext(key: &str, snap: &mut Snapshot) {
-    if let Some(p) = demo_ext_w2(key).or_else(|| demo_ext_w3(key)) {
+    if let Some(p) = demo_ext_w2(key)
+        .or_else(|| demo_ext_w3(key))
+        .or_else(|| demo_ext_w4(key))
+    {
         snap.ext = Some(Arc::new(p));
     }
+}
+
+fn demo_ext_w4(key: &str) -> Option<crate::model::ExtPayload> {
+    use crate::model::ExtPayload;
+    Some(match key {
+        "cosmic_impact" => ExtPayload::Cosmic(Arc::new(cosmic::demo_cosmic())),
+        "harbor" => ExtPayload::Harbor(Arc::new(harbor::demo_harbor())),
+        "gamma_lab" => ExtPayload::Gamma(Arc::new(gamma::demo_gamma())),
+        "rf_foundry" => ExtPayload::RfFoundry(Arc::new(rf_sdr::demo_rf_foundry())),
+        "dsn_now" => ExtPayload::Dsn(Arc::new(dsn::demo_dsn())),
+        "fleet_rack" => ExtPayload::Fleet(Arc::new(fleet::demo_fleet())),
+        _ => return None,
+    })
 }
 
 fn demo_ext_w2(key: &str) -> Option<crate::model::ExtPayload> {

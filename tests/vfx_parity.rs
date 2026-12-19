@@ -897,6 +897,14 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::MempoolQuarry,
         Kind::OoniPressure,
         Kind::ClockOrrery,
+        Kind::EhtArray,
+        Kind::CosmicImpact,
+        Kind::HarborClockwork,
+        Kind::GridHum,
+        Kind::GammaLab,
+        Kind::RfFoundry,
+        Kind::DsnNow,
+        Kind::FleetRack,
     ] {
         assert_rd_theme_and_ascii(kind);
     }

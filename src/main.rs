@@ -18,6 +18,10 @@ fn main() -> std::process::ExitCode {
 }
 fn start() -> Result<(), String> {
     let options = Options::parse(std::env::args().skip(1))?;
+    if options.emit_host_json {
+        println!("{}", cybercenter::providers::fleet::emit_local_host_json());
+        return Ok(());
+    }
     if options.help {
         let config_hint = if cfg!(windows) {
             "%APPDATA%\\cybercenter\\config.toml (or $XDG_CONFIG_HOME)"
