@@ -3,7 +3,7 @@
 <h1>C Y B E R C E N T E R</h1>
 
 <p><strong>A native HiDPI Linux, macOS &amp; Windows terminal control wall.</strong><br>
-76 live &amp; procedural channels powered by the SIMD/multi-threaded <strong>HOLOCORE v3</strong> Kitty GPU + Braille pixel engine, keyless live planetary/space/earth/cyber/RF feeds, local operator &amp; SRE diagnostics, <strong>BLACK BOX Chrono-DVR</strong> time-travel scrubbing, <strong>SYNAPSE LENS</strong> cross-channel brushing, beyond-<code>btop</code> 6-page hardware telemetry, real-time PipeWire/PulseAudio/Core Audio/WASAPI DSP, and a 6-view holographic OPSEC mainframe — packed into one zero-dependency native Rust binary.<br>
+75+ live &amp; procedural channels powered by the SIMD/multi-threaded <strong>HOLOCORE v3</strong> Kitty GPU + Braille pixel engine — combining beyond-<code>btop</code> 6-page hardware telemetry, live multi-city weather &amp; Doppler storm radar, real-time PipeWire/PulseAudio/Core Audio/WASAPI DSP, local operator &amp; SRE diagnostics, keyless planetary/space/earth/cyber/RF feeds, <strong>BLACK BOX Chrono-DVR</strong> time-travel scrubbing, <strong>SYNAPSE LENS</strong> cross-channel brushing, and volumetric GPU visualizers in one zero-dependency native Rust binary.<br>
 By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com"><strong>CYBERFRACTURE.COM</strong></a>.</p>
 
 <p>
@@ -23,7 +23,7 @@ By <strong>ALEKSANDR ORESKIN</strong> &amp; <a href="https://cyberfracture.com">
 </p>
 
 <a href="docs/cybercenter-showcase.mp4">
-  <img src="docs/cybercenter-showcase.gif" width="100%" alt="Cybercenter v1.10.0 animated showcase — 24-Channel Control Wall, All 5 Phosphor Theme Wipes, Saturn Rings 3D, BGP Storm, Weather Radar, Fleet 42U Rack, Mars MOLA 3D, System GPU Telemetry, Harbor Kelvin Wakes, NASA JPL DSN, Mempool Quarry, Tor Mesh, Solar Eclipse, Mars RIMFAX GPR, CT Merkle Pyramid, Solar Dynamo, Patch Gravity, DART Tsunami, Clock Orrery, Cosmic Impact, Pod Forge, Ocean Drifters, RF Foundry, EHT M87*, Audio 3D Wave Terrain, and HDR Warp Tunnel">
+  <img src="docs/cybercenter-showcase.gif" width="100%" alt="Cybercenter v1.10.0 animated showcase — 24-Channel Control Wall, System Telemetry (CPU, Cores, RAM, GPU, Net & Disk I/O), Live Multi-City Weather & 7-Day Forecast, Doppler Weather Radar, GPU Radial Gauges, Orbital Objects 3D SGP4, Saturn Rings 3D, and Volumetric Plasma">
 </a>
 
 <p>
@@ -123,15 +123,15 @@ Launch any dedicated single-observatory or research desk directly (swap `--demo`
 
 ## High-Resolution Gallery (1920×1050 HOLOCORE v3 GPU)
 
-| 24-Channel Control Wall & Slim Top Bar | `MARS MOLA 3D` — Hebes Chasma Cutaway & Transect |
+| 24-Channel Control Wall & Slim Top Bar | `SYSTEM TELEMETRY` — Beyond-`btop` Hardware Overview |
 | :---: | :---: |
-| [<img src="docs/shot-control-wall.png" alt="Cybercenter 24-Channel Control Wall with Slim Flush Top Bar, Weather Radar, System Telemetry, Fleet 42U Rack, Saturn Rings 3D, Audio DSP, and BGP Storm">](docs/shot-control-wall.png) | [<img src="docs/shot-mars-mola.png" alt="Cybercenter NASA MOLA 3D Mars Relief cutaway geological block of Hebes Chasma with glowing laser transect and synchronized cross-section">](docs/shot-mars-mola.png) |
-| **`SOLAR ECLIPSE` — 2027 Total Corona & 3D Umbra Globe** | **`DART TSUNAMI` — 3D Abyssal BPR Mooring & Wavefront** |
-| [<img src="docs/shot-solar-eclipse.png" alt="Cybercenter NASA GSFC Solar Eclipse 2027-08-02 Total 3D Fresnel Umbra Globe, volumetric dipole Solar Corona and Diamond Ring optics">](docs/shot-solar-eclipse.png) | [<img src="docs/shot-dart-tsunami.png" alt="Cybercenter NOAA DART Tsunami Array 3D abyssal water column with seabed BPR mooring risers, acoustic telemetry pings, and 2011 Tohoku M9.1 crests">](docs/shot-dart-tsunami.png) |
-| **`RADIOSONDE` — Skew-T/Log-P, Wind Barbs & Hodograph** | **`OCEAN DRIFTERS` — 3D Atlantic Gyre & Eddy Volume** |
-| [<img src="docs/shot-radiosonde.png" alt="Cybercenter Atmospheric Radiosonde Skew-T/Log-P with dry adiabats, anti-aliased meteorological wind barbs, machined polar wind hodograph, and 2021 PNW Heat Dome dossier">](docs/shot-radiosonde.png) | [<img src="docs/shot-ocean-drifters.png" alt="Cybercenter NOAA Global Drifter Program 3D Fresnel Ocean Globe linked by holographic zoom beam to 3D Lagrangian Eddy Currents Volume">](docs/shot-ocean-drifters.png) |
-| **`WEATHER RADAR` — 2D Mercator Hurricane & Orbital PIP** | **`OPSEC MAINFRAME` — Gibson Breach Core EMP Purge** |
-| [<img src="docs/shot-weather-radar.png" alt="Cybercenter Weather Radar 2D Mercator Doppler hurricane tracking with forecast cone, coastal landmarks, and Orbital Hurricane PIP">](docs/shot-weather-radar.png) | [<img src="docs/shot-opsec.png" alt="Cybercenter OPSEC Mainframe Gibson Breach Core firing vertical hyper-luminance EMP Purge countermeasures">](docs/shot-opsec.png) |
+| [<img src="docs/shot-control-wall.png" alt="Cybercenter 24-Channel Control Wall with System Telemetry, Live Weather Forecast, Doppler Weather Radar, Orbital Objects, Audio DSP, and Market Tape">](docs/shot-control-wall.png) | [<img src="docs/shot-system-telemetry.png" alt="Cybercenter System Telemetry Overview showing CPU utilization, 12-core blade matrix, segmented memory, PSI stall time, GPU load/VRAM/power, thermals, and mirrored Network and Disk I/O streams">](docs/shot-system-telemetry.png) |
+| **`WEATHER` — Live Multi-City Conditions & 7-Day Forecast** | **`WEATHER RADAR` — 2D Mercator Doppler & Hurricane PIP** |
+| [<img src="docs/shot-weather.png" alt="Cybercenter Weather showing multi-city live conditions, wind, humidity, pixel-art sky icons, and 7-day high/low temperature forecast graph">](docs/shot-weather.png) | [<img src="docs/shot-weather-radar.png" alt="Cybercenter Weather Radar 2D Mercator Doppler hurricane tracking with forecast cone, coastal landmarks, and Orbital Hurricane PIP">](docs/shot-weather-radar.png) |
+| **`ORBITAL OBJECTS` — Live SGP4 3D Earth & SAT RECON** | **`PLASMA` — Volumetric HDR GPU Shader Field** |
+| [<img src="docs/shot-orbital.png" alt="Cybercenter Orbital Objects tracking live SGP4 satellite ground tracks over a 3D Earth with wireframe SAT RECON spacecraft dossier">](docs/shot-orbital.png) | [<img src="docs/shot-plasma.png" alt="Cybercenter Plasma volumetric HDR Aurora GPU interference shader field">](docs/shot-plasma.png) |
+| **`MARS MOLA 3D` — Hebes Chasma Cutaway & Transect** | **`SATURN RINGS 3D` — Cassini UVIS & EUV Laser** |
+| [<img src="docs/shot-mars-mola.png" alt="Cybercenter NASA MOLA 3D Mars Relief cutaway geological block of Hebes Chasma with glowing laser transect and synchronized cross-section">](docs/shot-mars-mola.png) | [<img src="docs/shot-saturn-rings.png" alt="Cybercenter Cassini UVIS 3D banded Saturn with translucent optical-depth ring system and glowing EUV occultation laser">](docs/shot-saturn-rings.png) |
 
 ---
 
@@ -234,11 +234,10 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | **World Pulse** | Cross-channel signal bus aggregating audio peaks, host vitality, space weather, threats, markets, probes, and provider status with hysteresis alarm rules. |
 | **Process Tree · Event Stream · File Index · Transfers · Manual** | Live OS process hierarchy, local event stream, filesystem index, active host transfer meters, and built-in interactive keyboard reference. |
 
-### OPSEC Mainframe & Holographic Visualizers *(11)*
+### Holographic Visualizers & Classic Terminal Streams *(10)*
 
 | Channel | Key Features |
 | --- | --- |
-| **OPSEC Mainframe** | 6 interactive holographic cyber-defense views (`A`/`D`, `[F] STRIKE` countermeasures, `T` new wave, `+/-` threat intensity `1–5`): **Breach** (Gibson translucent data-monoliths, 4 firewall cages, EMP Purge), **Maze3D** (first-person DDA raycast worm hunt + minimap), **Pipes4D** (4D `(x,y,z,w)` hyper-pipes immune system), **Term** (procedural breach log with CRT glitch shearing & live cursor patching), **0-Day** (3D kernel memory manifold, ROP cascade & Ring-0 torus), and **Onion** (morphing 4-topology darknet multi-hop counter-trace). |
 | **Starfield** | 6 volumetric HDR cosmic engines: `Deep Space`, `Spiral Galaxy`, ISS-orbit **`Meteor Shower`** (Milky Way + curved glowing Earth limb + city lights + bolide airbursts), `Nebula Cluster`, Doppler-beamed **`Pulsar Array`** (accretion torus, Einstein ring, synchrotron jets & 3D dipole cage), and curving logarithmic-depth **`Warp Tunnel`**. |
 | **Wireframe · Plasma · Matrix** | **12 3D/4D Wireframes** (`Trefoil`, `Torus`, `Möbius`, `Klein`, `Lorenz`, `Harmonic Sphere`, `4D Tesseract`, `Double Helix`, `Dyson Core`, `Kerr Black Hole`, `Hyperboloid`, `Hopf Fibration`, mouse-orbitable), **8 HD Plasma Shaders** (`Lava`, `TieDye`, `Vortex`, `Aurora`, `Chrome`, `Mandala`, `Caustics`, `Nebula`), and **6 Matrix Styles** (`Classic` Katakana, `Binary`, `Glitch`, `Reactor`, `BioCode`, `Ghost`). |
 | **Code Rain · Hex Dump · Cipher Stream · Randomart · Banners · ASCII Art** | Procedural hacker-terminal classic streams, SSH randomart fingerprints, kinetic block banners, and animated ASCII spacecraft. |
@@ -265,7 +264,7 @@ The default Control Wall displays **24 live channels** (`01–24`) on a condense
 | --- | --- | --- |
 | **Two-Stage Focus** | `E` / `Enter` · `Esc` | Engage highlighted widget (`Mainframe → Widget → Fullscreen`; passive channels jump straight to Fullscreen) · `Esc` steps back one level |
 | **Mainframe Navigation** | `WASD` / `↑↓←→` · `Shift+Arrows` | Traverse visible panes & Channels rail spatially · Reorder widget slots |
-| **Active Widget / Fullscreen** | `A`/`D` (`←`/`→`) · `W`/`S` (`↑`/`↓`) · `V` · `T` · `F` · `+`/`-` | Tabs/views/projections · Items/rows/time/targets (`WASD` orbits 3D Wireframe) · Alt view/mesh/sort · Lock/Tour toggle (`[TOUR]`/`[LOCK]`) · Search/strike/ref-toggle/site · Zoom/window |
+| **Active Widget / Fullscreen** | `A`/`D` (`←`/`→`) · `W`/`S` (`↑`/`↓`) · `V` · `T` · `F` · `+`/`-` | Tabs/views/projections · Items/rows/time/targets (`WASD` orbits 3D Wireframe) · Alt view/mesh/sort · Lock/Tour toggle (`[TOUR]`/`[LOCK]`) · Search/ref-toggle/site · Zoom/window |
 | **Desk & Channels** | `R` · `G` · `V` · `T` · `Tab`/`Shift+Tab` · `PgUp`/`PgDn` · `1`–`0` | Replace widget (searchable 76-channel picker) · Widget config · Cycle layout · Toggle auto-rotate · Next/prev channel · Flip page · Jump to channel 1–10 |
 | **DVR · Lens · Post-FX** | `Ctrl+R` · `,`/`.` · `Shift+P` · `Shift+L` · `Shift+Y` | Toggle BLACK BOX Chrono-DVR replay bar · Scrub DVR cursor · Toggle P31 CRT Phosphor Afterglow · Toggle 2.5× Optical Focus Loupe · OSC-52 copy focused Synapse Lens command |
 | **Commands & Config** | `~` / `` ` `` / `Ctrl+K` · `C` · `X` · `Z` / `?` · `Space` · `[`/`]` · `F1`–`F12` | Unified Commands & 2-Pane Configurations deck (`Tab` switches tabs; arrow/`WASD` traversal, `Add`/`Delete`/`Replace` slots, enable/disable channels, `Ctrl+S` save) · Cycle theme · Scrollable Source Inspector · Context Help · Pause · Switch dashboards |
