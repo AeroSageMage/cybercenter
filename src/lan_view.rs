@@ -463,7 +463,7 @@ fn draw_rail(buf: &mut Buffer, r: Rect, snap: &LanSnapshot, sel: usize) {
         let l1 = format!("{mark}{:<15} {:<6} {}", d.ip, d.iface, flag);
         let l2 = format!(
             "  {:<13} {}",
-            &d.vendor[..d.vendor.len().min(13)],
+            d.vendor.chars().take(13).collect::<String>(),
             d.service
         );
         let sty = if d.newly_seen {
