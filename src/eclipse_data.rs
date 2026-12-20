@@ -4,7 +4,7 @@ use serde::Deserialize;
 use sgp4::chrono::NaiveDate;
 use std::sync::{Arc, OnceLock};
 
-const RAW_JSON: &str = include_str!("providers/fixtures/eclipse/paths.json");
+const RAW_JSON_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paths.json.zlib"));
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
@@ -188,7 +188,8 @@ fn convert_eclipse(
 }
 
 fn load_eclipses() -> Arc<Vec<Eclipse>> {
-    let arch: RawArchive = serde_json::from_str(RAW_JSON).expect("valid NASA eclipse JSON");
+    let raw_json = crate::asset_codec::inflate_zlib_str(RAW_JSON_ZLIB);
+    let arch: RawArchive = serde_json::from_str(&raw_json).expect("valid NASA eclipse JSON");
     Arc::new(vec![
         convert_eclipse(
             arch.aug27,

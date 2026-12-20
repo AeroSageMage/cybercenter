@@ -2,7 +2,7 @@
 //! and Port Call v2 (`/api/ais/v1/locations` & `/api/port-call/v2/visits`),
 //! explicitly badged `BALTIC / FINLAND AIS` (zero AISStream.io dependency!).
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct VesselFix {
@@ -36,15 +36,13 @@ pub struct HarborSnapshot {
 pub fn fetch_live(agent: &ureq::Agent) -> HarborSnapshot {
     let mut base = demo_harbor();
     let url = "https://meri.digitraffic.fi/api/ais/v1/locations?from=0";
-    if let Ok(mut resp) = agent
-        .get(url)
-        .header("Digitraffic-User", "Cybercenter/1.10")
-        .config()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .build()
-        .call()
-        && let Ok(val) = resp.body_mut().read_json::<serde_json::Value>()
-        && let Some(vessels) = parse_digitraffic_ais(&val)
+    let headers = [("Digitraffic-User", "Cybercenter/1.10")];
+    if let Ok(val) = http::get_json_bounded_with_headers::<serde_json::Value>(
+        agent,
+        url,
+        4 * 1024 * 1024,
+        &headers,
+    ) && let Some(vessels) = parse_digitraffic_ais(&val)
     {
         base.live = true;
         base.vessels = vessels;
@@ -64,28 +62,33 @@ fn vessel_class_from_sog(sog: f32) -> &'static str {
     }
 }
 
+fn parse_digitraffic_feature(f: &serde_json::Value) -> Option<VesselFix> {
+    let coords = f["geometry"]["coordinates"].as_array()?;
+    let lon = coords.first()?.as_f64()? as f32;
+    let lat = coords.get(1)?.as_f64()? as f32;
+    let p = &f["properties"];
+    let mmsi = p["mmsi"].as_u64().unwrap_or(0) as u32;
+    let sog = p["sog"].as_f64().unwrap_or(0.0) as f32;
+    let cog = p["cog"].as_f64().unwrap_or(0.0) as f32;
+    Some(VesselFix {
+        mmsi,
+        name: format!("MMSI-{mmsi}"),
+        class: vessel_class_from_sog(sog),
+        lat,
+        lon,
+        sog_kt: sog,
+        cog_deg: cog,
+        port_dest: "FI-HEL".into(),
+    })
+}
+
 pub fn parse_digitraffic_ais(val: &serde_json::Value) -> Option<Vec<VesselFix>> {
     let feats = val["features"].as_array()?;
-    let mut out = Vec::new();
-    for f in feats.iter().take(24) {
-        let coords = f["geometry"]["coordinates"].as_array()?;
-        let lon = coords.first()?.as_f64()? as f32;
-        let lat = coords.get(1)?.as_f64()? as f32;
-        let p = &f["properties"];
-        let mmsi = p["mmsi"].as_u64().unwrap_or(0) as u32;
-        let sog = p["sog"].as_f64().unwrap_or(0.0) as f32;
-        let cog = p["cog"].as_f64().unwrap_or(0.0) as f32;
-        out.push(VesselFix {
-            mmsi,
-            name: format!("MMSI-{mmsi}"),
-            class: vessel_class_from_sog(sog),
-            lat,
-            lon,
-            sog_kt: sog,
-            cog_deg: cog,
-            port_dest: "FI-HEL".into(),
-        });
-    }
+    let out: Vec<VesselFix> = feats
+        .iter()
+        .take(24)
+        .filter_map(parse_digitraffic_feature)
+        .collect();
     (!out.is_empty()).then_some(out)
 }
 

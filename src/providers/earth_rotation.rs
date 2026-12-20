@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 const URL: &str = "https://maia.usno.navy.mil/ser7/finals2000A.daily";
-const DEMO: &str = include_str!("fixtures/earth_rotation/finals2000A.daily");
+const DEMO_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/finals2000A.daily.zlib"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Status {
@@ -114,7 +114,12 @@ pub(super) fn fetch_rows(agent: &ureq::Agent) -> Result<Vec<Day>, super::FeedErr
 pub(crate) fn demo_snapshot(snap: &mut crate::model::Snapshot) {
     static DATA: OnceLock<Arc<[Day]>> = OnceLock::new();
     let days = DATA
-        .get_or_init(|| parse(DEMO).expect("bundled USNO Bulletin A fixture").into())
+        .get_or_init(|| {
+            let demo = crate::asset_codec::inflate_zlib_str(DEMO_ZLIB);
+            parse(&demo)
+                .expect("bundled USNO Bulletin A fixture")
+                .into()
+        })
         .clone();
     snap.lines
         .push(format!("USNO / IERS BULLETIN A ({} DAYS)", days.len()));
@@ -142,7 +147,8 @@ mod tests {
 
     #[test]
     fn preserves_iers_vs_prediction_flags_and_missing_lod() {
-        let data = parse(DEMO).unwrap();
+        let demo = crate::asset_codec::inflate_zlib_str(DEMO_ZLIB);
+        let data = parse(&demo).unwrap();
         let first = &data[0];
         assert_eq!(first.mjd, 61302);
         assert_eq!(first.polar.unwrap().status, Status::Iers);

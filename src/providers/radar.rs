@@ -579,23 +579,52 @@ fn enrich_pressure(agent: &ureq::Agent, cyclones: &mut [Cyclone]) {
         .take(4)
         .map(|(index, _)| index)
         .collect();
-    for index in targets {
-        if let Some(storm) = cyclones.get_mut(index) {
-            enrich_one(agent, storm);
-        }
+    if targets.is_empty() {
+        return;
+    }
+    let url = pressure_url(cyclones, &targets);
+    if let Ok(json) =
+        super::http::get_json_bounded_with_timeout::<Value>(agent, &url, JSON_LIMIT as u64, 20)
+    {
+        apply_pressure(cyclones, &targets, json);
     }
 }
 
-fn enrich_one(agent: &ureq::Agent, storm: &mut Cyclone) {
-    let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.2}&longitude={:.2}&current=pressure_msl,wind_gusts_10m,precipitation&wind_speed_unit=kn",
-        storm.lat, storm.lon
-    );
-    let Ok(raw) = fetch_json(agent, &url) else {
+fn pressure_url(cyclones: &[Cyclone], targets: &[usize]) -> String {
+    use std::fmt::Write;
+    let mut lat = String::new();
+    let mut lon = String::new();
+    for &index in targets {
+        let storm = &cyclones[index];
+        let sep = if lat.is_empty() { "" } else { "," };
+        let _ = write!(lat, "{sep}{:.2}", storm.lat);
+        let _ = write!(lon, "{sep}{:.2}", storm.lon);
+    }
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=pressure_msl,wind_gusts_10m,precipitation&wind_speed_unit=kn"
+    )
+}
+
+fn pressure_location(row: &Value) -> Option<usize> {
+    match row.as_object()?.get("location_id") {
+        None => Some(0),
+        Some(id) => usize::try_from(id.as_u64()?).ok(),
+    }
+}
+
+fn apply_pressure(cyclones: &mut [Cyclone], targets: &[usize], json: Value) {
+    let rows = match json {
+        Value::Array(rows) => rows,
+        Value::Object(_) if targets.len() == 1 => vec![json],
+        _ => return,
+    };
+    let Ok(reports) = super::indexed_locations(rows, targets.len(), pressure_location) else {
         return;
     };
-    if let Ok(json) = serde_json::from_str::<Value>(&raw) {
-        apply_meteo(storm, &json);
+    for (location, report) in reports.into_iter().enumerate() {
+        if let Some(report) = report {
+            apply_meteo(&mut cyclones[targets[location]], &report);
+        }
     }
 }
 
@@ -613,13 +642,10 @@ fn apply_meteo(storm: &mut Cyclone, json: &Value) {
 fn load_rainviewer(agent: &ureq::Agent, storm: Option<&Cyclone>) -> Result<RadarData, FeedError> {
     let raw = fetch_json(agent, RAINVIEWER_URL)?;
     let (host, path, stamp) = parse_rainviewer_index(&raw)?;
-    let tiles = collect_global_tiles(agent, &host, &path);
-    if tiles.iter().all(Option::is_none) {
-        return Err(FeedError::new("RainViewer tiles unavailable"));
-    }
+    let global_grid = collect_global_tiles(agent, &host, &path)?;
     let storm_grid = storm.and_then(|storm| load_storm_grid(agent, &host, &path, storm).ok());
     Ok(RadarData {
-        global_grid: build_global_grid(&tiles),
+        global_grid,
         stamp,
         storm_grid,
     })
@@ -665,54 +691,53 @@ fn tile_url(host: &str, path: &str, z: u8, x: u32, y: u32) -> String {
     format!("{host}{path}/256/{z}/{x}/{y}/2/1_1.png")
 }
 
-fn collect_global_tiles(agent: &ureq::Agent, host: &str, path: &str) -> Vec<Option<PngImage>> {
-    let mut out = vec![None; 16];
+fn collect_global_tiles(agent: &ureq::Agent, host: &str, path: &str) -> Result<Vec<u8>, FeedError> {
+    let mut grid = vec![0; GLOBAL_W * GLOBAL_H];
+    let mut loaded = false;
     let mut streak = 0u8;
-    for (index, slot) in out.iter_mut().enumerate() {
+    for index in 0..16 {
         if streak >= 3 {
             break;
         }
         let url = tile_url(host, path, 2, (index % 4) as u32, (index / 4) as u32);
         match load_tile(agent, &url) {
             Ok(img) => {
-                *slot = Some(img);
+                sample_global_tile(&mut grid, index, &img);
+                loaded = true;
                 streak = 0;
             }
             Err(_) => streak += 1,
         }
     }
-    out
+    loaded
+        .then_some(grid)
+        .ok_or_else(|| FeedError::new("RainViewer tiles unavailable"))
 }
 
 fn load_tile(agent: &ureq::Agent, url: &str) -> Result<PngImage, FeedError> {
     decode_png(&fetch_bytes(agent, url)?)
 }
 
-fn build_global_grid(tiles: &[Option<PngImage>]) -> Vec<u8> {
-    let mut grid = vec![0; GLOBAL_W * GLOBAL_H];
-    for y in 0..GLOBAL_H {
-        for x in 0..GLOBAL_W {
-            grid[y * GLOBAL_W + x] = global_lookup(tiles, x, y);
+fn sample_global_tile(grid: &mut [u8], index: usize, tile: &PngImage) {
+    const COLS: usize = GLOBAL_W / 4;
+    let start = (index % 4) * COLS;
+    // The output has uniform latitude spacing. Mercator tile rows therefore
+    // cover unequal numbers of grid rows, especially near the polar cutoff.
+    for (gy, row) in grid.as_chunks_mut::<GLOBAL_W>().0.iter_mut().enumerate() {
+        let lat = 90.0 - 180.0 * (gy as f64 + 0.5) / GLOBAL_H as f64;
+        if lat.abs() > 85.051_128_78 {
+            continue;
+        }
+        let (_, y) = tile_coordinate(lat, 0., 2);
+        if y.floor() as usize != index / 4 {
+            continue;
+        }
+        let py = scaled_coord(y.fract(), tile.height);
+        for (x, cell) in row[start..start + COLS].iter_mut().enumerate() {
+            let px = scaled_coord((x as f64 + 0.5) / COLS as f64, tile.width);
+            *cell = reflectivity(pixel_rgba(tile, px, py));
         }
     }
-    grid
-}
-
-fn global_lookup(tiles: &[Option<PngImage>], gx: usize, gy: usize) -> u8 {
-    let lon = -180.0 + 360.0 * (gx as f64 + 0.5) / GLOBAL_W as f64;
-    let lat = 90.0 - 180.0 * (gy as f64 + 0.5) / GLOBAL_H as f64;
-    if lat.abs() > 85.051_128_78 {
-        return 0;
-    }
-    let (x, y) = tile_coordinate(lat, lon, 2);
-    let tx = x.floor() as usize;
-    let ty = y.floor() as usize;
-    let Some(Some(tile)) = tiles.get(ty * 4 + tx) else {
-        return 0;
-    };
-    let px = scaled_coord(x - x.floor(), tile.width);
-    let py = scaled_coord(y - y.floor(), tile.height);
-    reflectivity(pixel_rgba(tile, px, py))
 }
 
 fn load_storm_grid(
@@ -872,11 +897,8 @@ fn png_chunk(bytes: &[u8], offset: usize) -> Result<Option<Chunk<'_>>, FeedError
         .get(offset + 4..offset + 8)
         .ok_or_else(|| FeedError::new("truncated PNG type"))?;
     let (data_start, data_end, crc_end) = chunk_bounds(bytes.len(), offset, length)?;
-    let mut crc_input = Vec::with_capacity(length + 4);
-    crc_input.extend_from_slice(kind_bytes);
-    crc_input.extend_from_slice(&bytes[data_start..data_end]);
     let expected = be_u32(bytes, data_end).unwrap_or(0);
-    if crc32(&crc_input) != expected {
+    if crc32(&bytes[offset + 4..data_end]) != expected {
         return Err(FeedError::new("PNG CRC mismatch"));
     }
     let kind: [u8; 4] = kind_bytes
@@ -1517,6 +1539,51 @@ mod tests {
     }
 
     #[test]
+    fn batch_pressure_maps_reordered_locations_and_skips_unselected_storms() {
+        let mut storms = vec![
+            base_cyclone("x", "First", 10., 20., 45., "test"),
+            base_cyclone("y", "Second", 11., 21., 45., "test"),
+            base_cyclone("z", "Third", -12., 22., 45., "test"),
+        ];
+        let targets = [0, 2];
+        assert!(
+            pressure_url(&storms, &targets).contains("latitude=10.00,-12.00&longitude=20.00,22.00")
+        );
+        let json = serde_json::json!([
+            {"location_id":1,"current":{"pressure_msl":997}},
+            {"current":{"pressure_msl":990}}
+        ]);
+        apply_pressure(&mut storms, &targets, json);
+        assert_eq!(storms[0].pressure_mb, Some(990.));
+        assert_eq!(storms[1].pressure_mb, None);
+        assert_eq!(storms[2].pressure_mb, Some(997.));
+    }
+
+    #[test]
+    fn single_storm_accepts_an_object_without_location_id() {
+        let mut storms = [base_cyclone("x", "First", 10., 20., 45., "test")];
+        let json = serde_json::json!({"current":{"pressure_msl":987}});
+        apply_pressure(&mut storms, &[0], json);
+        assert_eq!(storms[0].pressure_mb, Some(987.));
+    }
+
+    #[test]
+    fn duplicate_or_out_of_range_pressure_locations_reject_the_whole_batch() {
+        let mut storms = [
+            base_cyclone("x", "First", 10., 20., 45., "test"),
+            base_cyclone("y", "Second", 11., 21., 45., "test"),
+        ];
+        for id in [0, 2, -1] {
+            let rows = serde_json::json!([
+                {"location_id":0,"current":{"pressure_msl":990}},
+                {"location_id":id,"current":{"pressure_msl":997}}
+            ]);
+            apply_pressure(&mut storms, &[0, 1], rows);
+            assert!(storms.iter().all(|s| s.pressure_mb.is_none()));
+        }
+    }
+
+    #[test]
     fn png_decodes_rgb_grayscale_alpha_and_indexed_pixels() {
         let rgb_pixels = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255];
         let rgb = decode_png(&make_png(
@@ -1673,6 +1740,11 @@ mod tests {
             height: 1,
             rgba: vec![255, 0, 0, 255],
         };
+        let mut grid = vec![0; GLOBAL_W * GLOBAL_H];
+        sample_global_tile(&mut grid, 5, &image);
+        assert_eq!(grid[15 * GLOBAL_W + 16], reflectivity([255, 0, 0, 255]));
+        assert_eq!(grid[15 * GLOBAL_W + 15], 0);
+        assert_eq!(grid[16 * GLOBAL_W + 16], 0);
         let crop = crop_storm_tile(&image, 0.5, 0.5);
         assert_eq!(crop.len(), STORM_GRID * STORM_GRID);
         assert!(crop.iter().all(|value| *value == crop[0]));
@@ -1768,10 +1840,8 @@ mod tests {
         png.extend_from_slice(&(data.len() as u32).to_be_bytes());
         png.extend_from_slice(kind);
         png.extend_from_slice(data);
-        let mut crc_input = Vec::with_capacity(data.len() + 4);
-        crc_input.extend_from_slice(kind);
-        crc_input.extend_from_slice(data);
-        png.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+        let checksum = crc32(&png[png.len() - data.len() - 4..]);
+        png.extend_from_slice(&checksum.to_be_bytes());
     }
 
     fn zlib_compress(bytes: &[u8]) -> Vec<u8> {

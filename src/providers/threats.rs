@@ -1,7 +1,7 @@
 use super::{Acquired, FeedError, acquired, get, post, snapshot};
 use crate::model::{Indicators, Point, ReportedSource, Snapshot, ThreatIp, ThreatReport, sanitize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 const NETAPI_CSV_URL: &str =
     "https://netapi.com/api2/?method=compromised&dataset_type=ip&format=csv";
@@ -183,19 +183,19 @@ fn parse_netapi(raw: &str) -> Result<NetApiBatch, FeedError> {
         categories: BTreeMap::new(),
         records: Vec::new(),
     };
-    let mut buckets: BTreeMap<String, Vec<(u64, ThreatIp)>> = BTreeMap::new();
+    let mut buckets = Buckets::new();
     let mut fields = Vec::with_capacity(12);
     for (row_idx, line) in lines.enumerate() {
         split_csv_row(line, &mut fields);
-        let Some(rec) = parse_netapi_row(&fields, &cols) else {
+        let Some(rec) = scan_row(&fields, &cols) else {
             continue;
         };
-        accumulate_netapi_row(&mut batch, &mut buckets, rec, row_idx as u64);
+        accumulate_netapi_row(&mut batch, &mut buckets, &rec, row_idx as u64, line);
     }
     if batch.total == 0 {
         return Err(FeedError::new("NetAPI CSV contained no valid IP rows"));
     }
-    batch.records = select_stratified_records(&batch.countries, buckets);
+    batch.records = select_stratified_records(&batch.countries, buckets, &cols);
     Ok(batch)
 }
 
@@ -221,13 +221,13 @@ fn parse_csv_header(header: &str) -> Result<CsvCols, FeedError> {
     })
 }
 
-fn split_csv_row(line: &str, out: &mut Vec<String>) {
+fn split_csv_row<'a>(line: &'a str, out: &mut Vec<Cow<'a, str>>) {
     out.clear();
     let bytes = line.as_bytes();
     let mut i = 0;
     while i <= bytes.len() {
         if i == bytes.len() {
-            out.push(String::new());
+            out.push(Cow::Borrowed(""));
             break;
         }
         let (field, next) = if bytes[i] == b'"' {
@@ -243,87 +243,114 @@ fn split_csv_row(line: &str, out: &mut Vec<String>) {
     }
 }
 
-fn read_plain_field(line: &str, start: usize) -> (String, usize) {
-    let rest = &line[start..];
-    match rest.find(',') {
-        Some(rel) => (rest[..rel].trim().to_string(), start + rel),
-        None => (rest.trim().to_string(), line.len()),
-    }
+fn read_plain_field(line: &str, start: usize) -> (Cow<'_, str>, usize) {
+    let end = line[start..]
+        .find(',')
+        .map_or(line.len(), |pos| start + pos);
+    (Cow::Borrowed(&line[start..end]), end)
 }
 
-fn read_quoted_field(line: &str, mut i: usize) -> (String, usize) {
-    let bytes = line.as_bytes();
-    let mut val = String::new();
-    while i < bytes.len() {
-        if bytes[i] == b'"' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'"' {
-                val.push('"');
-                i += 2;
-                continue;
-            }
-            i += 1;
+fn read_quoted_field(line: &str, start: usize) -> (Cow<'_, str>, usize) {
+    let mut cursor = start;
+    let mut end = line.len();
+    while let Some(pos) = line[cursor..].find('"') {
+        let quote = cursor + pos;
+        if line.as_bytes().get(quote + 1) != Some(&b'"') {
+            end = quote;
             break;
         }
-        let ch = line[i..].chars().next().unwrap_or(' ');
-        val.push(ch);
-        i += ch.len_utf8();
+        cursor = quote + 2;
     }
-    let next = line[i..].find(',').map_or(line.len(), |rel| i + rel);
-    (val, next)
+    let raw = &line[start..end];
+    let field = if cursor == start {
+        Cow::Borrowed(raw)
+    } else {
+        Cow::Owned(raw.replace("\"\"", "\""))
+    };
+    let next = line[end..].find(',').map_or(line.len(), |rel| end + rel);
+    (field, next)
 }
 
-fn field_str(fields: &[String], idx: Option<usize>) -> &str {
-    idx.and_then(|i| fields.get(i))
-        .map_or("", String::as_str)
-        .trim()
+// Keep the same control filtering and length cap as model::sanitize.
+fn clean(raw: &str) -> Cow<'_, str> {
+    if raw.len() <= 240 && !raw.chars().any(char::is_control) {
+        Cow::Borrowed(raw)
+    } else {
+        Cow::Owned(sanitize(raw))
+    }
 }
 
-fn parse_netapi_row(fields: &[String], cols: &CsvCols) -> Option<ThreatIp> {
-    let ip = sanitize(fields.get(cols.ip)?.trim());
-    if ip.is_empty() || !ip.contains('.') {
+struct NetRow<'a> {
+    ip: Cow<'a, str>,
+    country: [u8; 2],
+    category: Cow<'a, str>,
+    top_threat: Cow<'a, str>,
+    threats: &'a str,
+    asn: u64,
+    sensors: u32,
+    as_name: &'a str,
+    first_seen: &'a str,
+    last_seen: &'a str,
+}
+
+fn scan_row<'a>(fields: &'a [Cow<'_, str>], cols: &CsvCols) -> Option<NetRow<'a>> {
+    let field = |idx: Option<usize>| idx.and_then(|i| fields.get(i)).map_or("", |s| s.trim());
+    let ip = clean(field(Some(cols.ip)));
+    if !ip.contains('.') {
         return None;
     }
-    let country = clean_country(field_str(fields, cols.country));
-    let category = clean_category(field_str(fields, cols.category));
-    let top_threat = clean_threat(field_str(fields, cols.top_threat));
-    let threats = parse_threat_list(field_str(fields, cols.threats), &top_threat);
-    let asn = field_str(fields, cols.asn).parse::<u64>().unwrap_or(0);
-    let as_name = sanitize(field_str(fields, cols.as_name));
-    let sensors = field_str(fields, cols.sensors).parse::<u32>().unwrap_or(1);
-    Some(ThreatIp {
+    let mut category = clean(field(cols.category));
+    if category.is_empty() {
+        category = Cow::Borrowed("B");
+    } else if category.bytes().any(|b| b.is_ascii_lowercase()) {
+        category.to_mut().make_ascii_uppercase();
+    }
+    let mut top_threat = clean(field(cols.top_threat));
+    if top_threat.is_empty() {
+        top_threat = Cow::Borrowed("probe");
+    }
+    Some(NetRow {
         ip,
-        country,
+        country: country_code(field(cols.country)),
         category,
         top_threat,
-        threats,
-        asn,
-        as_name,
-        sensors: sensors.max(1),
-        first_seen: sanitize(field_str(fields, cols.first_seen)),
-        last_seen: sanitize(field_str(fields, cols.last_seen)),
+        threats: field(cols.threats),
+        asn: field(cols.asn).parse().unwrap_or(0),
+        sensors: field(cols.sensors).parse::<u32>().unwrap_or(1).max(1),
+        as_name: field(cols.as_name),
+        first_seen: field(cols.first_seen),
+        last_seen: field(cols.last_seen),
     })
 }
 
-fn clean_country(raw: &str) -> String {
-    if raw.len() == 2 && raw.bytes().all(|b| b.is_ascii_alphabetic()) {
-        raw.to_ascii_uppercase()
-    } else {
-        "??".into()
+fn country_code(raw: &str) -> [u8; 2] {
+    match raw.as_bytes() {
+        [a, b] if a.is_ascii_alphabetic() && b.is_ascii_alphabetic() => {
+            [a.to_ascii_uppercase(), b.to_ascii_uppercase()]
+        }
+        _ => *b"??",
     }
 }
 
-fn clean_category(raw: &str) -> String {
-    let s = sanitize(raw);
-    if s.is_empty() {
-        "B".into()
-    } else {
-        s.to_ascii_uppercase()
+impl NetRow<'_> {
+    fn country(&self) -> &str {
+        std::str::from_utf8(&self.country).expect("ASCII country code")
     }
-}
 
-fn clean_threat(raw: &str) -> String {
-    let s = sanitize(raw);
-    if s.is_empty() { "probe".into() } else { s }
+    fn into_record(self) -> ThreatIp {
+        ThreatIp {
+            country: self.country().into(),
+            ip: self.ip.into_owned(),
+            category: self.category.into_owned(),
+            threats: parse_threat_list(self.threats, &self.top_threat),
+            top_threat: self.top_threat.into_owned(),
+            asn: self.asn,
+            sensors: self.sensors,
+            as_name: sanitize(self.as_name),
+            first_seen: sanitize(self.first_seen),
+            last_seen: sanitize(self.last_seen),
+        }
+    }
 }
 
 fn parse_threat_list(raw: &str, fallback: &str) -> Vec<String> {
@@ -339,40 +366,55 @@ fn parse_threat_list(raw: &str, fallback: &str) -> Vec<String> {
     list
 }
 
-fn accumulate_netapi_row(
-    batch: &mut NetApiBatch,
-    buckets: &mut BTreeMap<String, Vec<(u64, ThreatIp)>>,
-    rec: ThreatIp,
-    row_idx: u64,
-) {
-    batch.total += 1;
-    *batch.families.entry(rec.top_threat.clone()).or_default() += 1;
-    if rec.country != "??" {
-        *batch.countries.entry(rec.country.clone()).or_default() += 1;
+// Store only the score and a slice of the source CSV until both caps apply.
+type Buckets<'a> = BTreeMap<[u8; 2], Vec<(u64, &'a str)>>;
+
+fn tally(counts: &mut BTreeMap<String, usize>, key: &str) {
+    if let Some(count) = counts.get_mut(key) {
+        *count += 1;
+    } else {
+        counts.insert(key.into(), 1);
     }
-    *batch.categories.entry(rec.category.clone()).or_default() += 1;
-    if rec.country == "??" {
-        return;
-    }
-    let score = record_priority(&rec, row_idx);
-    let slot = buckets.entry(rec.country.clone()).or_default();
-    insert_top_record(slot, score, rec);
 }
 
-fn record_priority(rec: &ThreatIp, row_idx: u64) -> u64 {
-    let cat_w: u64 = match rec.category.as_str() {
+fn accumulate_netapi_row<'a>(
+    batch: &mut NetApiBatch,
+    buckets: &mut Buckets<'a>,
+    rec: &NetRow<'_>,
+    row_idx: u64,
+    line: &'a str,
+) {
+    batch.total += 1;
+    tally(&mut batch.families, &rec.top_threat);
+    tally(&mut batch.categories, &rec.category);
+    if rec.country == *b"??" {
+        return;
+    }
+    tally(&mut batch.countries, rec.country());
+    let slot = buckets.entry(rec.country).or_default();
+    insert_top_record(slot, record_priority(rec, row_idx), line);
+}
+
+fn record_priority(rec: &NetRow<'_>, row_idx: u64) -> u64 {
+    let cat_w: u64 = match rec.category.as_ref() {
         "A" => 5,
         "C" => 4,
         "B" => 2,
         _ => 1,
     };
-    let multi = (rec.threats.len().min(6) as u64) * 3;
+    let count = rec
+        .threats
+        .split('|')
+        .filter(|part| part.trim().chars().any(|c| !c.is_control()))
+        .take(6)
+        .count();
+    let multi = count.max(1) as u64 * 3;
     let sensor_w = u64::from(rec.sensors.min(64)) * 2;
     let mix = crate::opsec::sim::mix64(row_idx ^ rec.asn.wrapping_mul(0x9e37_79b9));
     ((cat_w + multi + sensor_w) << 40) | (mix & 0x00ff_ffff_ffff)
 }
 
-fn insert_top_record(slot: &mut Vec<(u64, ThreatIp)>, score: u64, rec: ThreatIp) {
+fn insert_top_record<'a>(slot: &mut Vec<(u64, &'a str)>, score: u64, rec: &'a str) {
     if slot.len() < PER_COUNTRY_CAP {
         slot.push((score, rec));
         return;
@@ -387,21 +429,26 @@ fn insert_top_record(slot: &mut Vec<(u64, ThreatIp)>, score: u64, rec: ThreatIp)
 
 fn select_stratified_records(
     countries: &BTreeMap<String, usize>,
-    mut buckets: BTreeMap<String, Vec<(u64, ThreatIp)>>,
+    mut buckets: Buckets<'_>,
+    cols: &CsvCols,
 ) -> Vec<ThreatIp> {
     let mut ranked: Vec<_> = countries.iter().collect();
     ranked.sort_by_key(|(code, count)| (std::cmp::Reverse(**count), *code));
     let mut out = Vec::with_capacity(TOTAL_RECORD_CAP);
+    let mut fields = Vec::with_capacity(12);
     for (code, _) in ranked {
-        let Some(mut entries) = buckets.remove(code) else {
+        let Some(mut entries) = buckets.remove(code.as_bytes()) else {
             continue;
         };
         entries.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        for (_, rec) in entries {
+        for (_, line) in entries {
             if out.len() >= TOTAL_RECORD_CAP {
                 return out;
             }
-            out.push(rec);
+            split_csv_row(line, &mut fields);
+            if let Some(row) = scan_row(&fields, cols) {
+                out.push(row.into_record());
+            }
         }
     }
     out
@@ -590,6 +637,20 @@ mod tests {
         assert_eq!(cn.country, "CN");
         assert_eq!(cn.as_name, "TENCENT \"CLOUD\" AP");
         assert_eq!(cn.threats, vec!["ssh-bruteforce", "shell-recon"]);
+    }
+
+    #[test]
+    fn counts_all_rows_and_materializes_only_highest_scores() {
+        let mut csv = String::from("ip,country,category,sensors,threats\n");
+        csv.push_str(&"1.1.1.1,us,b,1,\n".repeat(PER_COUNTRY_CAP));
+        csv.push_str("2.2.2.2,US,A,64,a|b|c\n3.3.3.3,?,,,\n");
+        let batch = parse_netapi(&csv).unwrap();
+        assert_eq!(batch.total, PER_COUNTRY_CAP + 2);
+        assert_eq!(batch.categories["B"], PER_COUNTRY_CAP + 1);
+        assert_eq!(batch.countries["US"], PER_COUNTRY_CAP + 1);
+        assert_eq!(batch.records.len(), PER_COUNTRY_CAP);
+        assert_eq!(batch.records[0].ip, "2.2.2.2");
+        assert_eq!(batch.records[1].threats, ["probe"]);
     }
 
     #[test]

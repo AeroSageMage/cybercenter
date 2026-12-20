@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::{
     holo::{
         self,
@@ -14,6 +16,14 @@ type Point = (f32, f32);
 type Rgb = [u8; 3];
 pub(crate) const MAP: [f32; 4] = [0.035, 0.10, 0.702, 0.794];
 pub(crate) const RULER: [f32; 4] = [0.075, 0.875, 0.693, 0.948];
+const COASTS_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/coasts.txt.zlib"));
+
+fn coasts() -> &'static str {
+    static COASTS: OnceLock<String> = OnceLock::new();
+    COASTS
+        .get_or_init(|| crate::asset_codec::inflate_zlib_str(COASTS_ZLIB))
+        .as_str()
+}
 
 pub(crate) fn project(p: Fix, s: Sector) -> Point {
     let [l, t, r, b] = MAP;
@@ -33,7 +43,7 @@ fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 fn coast_rings(f: &PixelFb, s: Sector, zone: usize) -> Vec<Vec<Point>> {
-    let src = include_str!("providers/fixtures/ocean_ais/coasts.txt");
+    let src = coasts();
     src.split("#\n")
         .nth(zone + 1)
         .unwrap_or("")
@@ -269,5 +279,23 @@ pub(crate) fn draw(f: &mut PixelFb, p: &Palette, c: CargoCtrl, rows: &[&Vessel],
     }
     if c.archive() {
         ruler(f, p, c.minute(tick));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compressed_coasts_decode_all_sectors() {
+        let mut fb = PixelFb::default();
+        fb.resize_clear(120, 80);
+        for (zone, sector) in SECTORS.iter().enumerate() {
+            let rings = coast_rings(&fb, *sector, zone);
+            assert!(
+                rings.iter().any(|r| r.len() >= 2),
+                "sector {zone} missing coast polyline"
+            );
+        }
     }
 }

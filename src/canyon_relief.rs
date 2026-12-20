@@ -13,11 +13,17 @@ use crate::{
     theme::{self, BAR, MINT, MUTED, TEAL, bold, fg, row, write},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use std::sync::OnceLock;
 
 pub(crate) const URL: &str = "https://www.ncei.noaa.gov/products/etopo-global-relief-model";
 const W: usize = 144;
 const H: usize = 112;
-const GRID: &[u8] = include_bytes!("providers/fixtures/canyon_relief/etopo.bin");
+const GRID_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/etopo.bin.zlib"));
+
+fn grid_bytes() -> &'static [u8] {
+    static GRID: OnceLock<Vec<u8>> = OnceLock::new();
+    GRID.get_or_init(|| crate::asset_codec::inflate_zlib(GRID_ZLIB))
+}
 const MAP: [f32; 4] = [0.054, 0.124, 0.671, 0.652];
 const SECTION: [f32; 4] = [0.086, 0.759, 0.931, 0.922];
 const ZMIN: f32 = -4500.;
@@ -114,8 +120,9 @@ impl Ctrl {
     }
 }
 fn elevation(region: usize, Pick(x, y): Pick) -> f32 {
+    let raw = grid_bytes();
     let i = 8 + 2 * ((region * H + y) * W + x);
-    f32::from(i16::from_le_bytes([GRID[i], GRID[i + 1]]))
+    f32::from(i16::from_le_bytes([raw[i], raw[i + 1]]))
 }
 fn geo(region: usize, Pick(x, y): Pick) -> Pt {
     let [l, b, r, t] = REGIONS[region].bounds;
@@ -627,8 +634,8 @@ mod tests {
     use super::*;
     #[test]
     fn two_real_relief_domains_have_signed_vertical_samples() {
-        assert_eq!(&GRID[..8], b"ET01\x90\x00\x70\x00");
-        assert_eq!(GRID.len(), 8 + W * H * 4);
+        assert_eq!(&grid_bytes()[..8], b"ET01\x90\x00\x70\x00");
+        assert_eq!(grid_bytes().len(), 8 + W * H * 4);
         for r in 0..2 {
             assert!((0..W).any(|x| (0..H).any(|y| elevation(r, Pick(x, y)) < -1000.)));
         }

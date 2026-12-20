@@ -177,6 +177,8 @@ impl DvrStore {
     pub fn return_live(&mut self) {
         self.mode = DvrMode::Live;
         self.play_accum_ms = 0;
+        self.cursor_map.clear();
+        self.materialized_cursor = None;
     }
 
     pub fn step(&mut self, delta_secs: i64, fallback_ts: u64) {
@@ -257,9 +259,7 @@ impl DvrStore {
         self.tracks.clear();
         self.bookmarks.clear();
         self.bytes_used = 0;
-        self.mode = DvrMode::Live;
-        self.materialized_cursor = None;
-        self.cursor_map.clear();
+        self.return_live();
     }
 
     fn materialize(&mut self, cursor: u64) {
@@ -474,6 +474,8 @@ mod tests {
         assert_eq!(dvr.get("solar").unwrap().lines[0], "Kp 3");
         dvr.return_live();
         assert!(!dvr.is_replaying());
+        assert!(dvr.get("solar").is_none());
+        assert_eq!(dvr.materialized_cursor, None);
     }
 
     #[test]

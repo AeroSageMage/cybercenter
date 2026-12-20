@@ -310,6 +310,7 @@ pub(crate) fn fill_rect_f(
 
 /// Shared zero-allocation Kitty/HOLOCORE v3 panel renderer with cached chamber backdrop.
 #[allow(clippy::too_many_arguments)]
+#[inline]
 pub(crate) fn render_holo_pane(
     area: Rect,
     tag: u16,
@@ -318,6 +319,34 @@ pub(crate) fn render_holo_pane(
     backdrop_params: u64,
     bg_extra: impl FnOnce(&mut PixelFb, Palette),
     draw: impl FnOnce(&mut PixelFb, Palette),
+) -> bool {
+    let mut bg_extra = Some(bg_extra);
+    let mut draw = Some(draw);
+    render_holo_pane_in(
+        area,
+        tag,
+        sig,
+        pal,
+        backdrop_params,
+        &mut |fb, pal| {
+            bg_extra.take().expect("pane backdrop closure consumed")(fb, pal);
+        },
+        &mut |fb, pal| {
+            draw.take().expect("pane draw closure consumed")(fb, pal);
+        },
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_holo_pane_in(
+    area: Rect,
+    tag: u16,
+    sig: u64,
+    pal: Palette,
+    backdrop_params: u64,
+    bg_extra: &mut dyn FnMut(&mut PixelFb, Palette),
+    draw: &mut dyn FnMut(&mut PixelFb, Palette),
 ) -> bool {
     let key_base = (tag, crate::holo::palette_hash(pal), backdrop_params);
     if crate::holo::kitty::render_panel(area, sig, |fb| {

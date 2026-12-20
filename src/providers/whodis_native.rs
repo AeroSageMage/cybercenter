@@ -4,12 +4,14 @@
 
 use super::cli::days_since_iso;
 use super::*;
+use crate::providers::http;
 use serde_json::Value;
 use std::io::Read;
 use std::net::{Ipv6Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
 const DNS_RESOLVER: &str = "1.1.1.1:53";
+const RDAP_LIMIT: u64 = 2 * 1024 * 1024;
 
 pub(super) fn investigate_native(target: &str, kind: TargetKind) -> WhodisDossier {
     let mut d = WhodisDossier {
@@ -19,12 +21,12 @@ pub(super) fn investigate_native(target: &str, kind: TargetKind) -> WhodisDossie
         observed_unix: now_unix(),
         ..Default::default()
     };
-    let agent = build_agent();
-    fetch_rdap(&agent, target, kind, &mut d);
+    let agent = http::shared_agent();
+    fetch_rdap(agent, target, kind, &mut d);
     if kind == TargetKind::Domain {
         probe_dns_inventory(target, &mut d);
-        probe_https(&agent, target, &mut d);
-        enrich_primary_ip(&agent, &mut d);
+        probe_https(agent, target, &mut d);
+        enrich_primary_ip(agent, &mut d);
         synthesize_domain_findings(&mut d);
     } else {
         synthesize_net_findings(&mut d);
@@ -32,12 +34,17 @@ pub(super) fn investigate_native(target: &str, kind: TargetKind) -> WhodisDossie
     d
 }
 
-fn build_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+fn request(
+    agent: &ureq::Agent,
+    url: &str,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    agent
+        .get(url)
+        .header("User-Agent", "cybercenter-whodis/1.10")
+        .config()
         .timeout_global(Some(Duration::from_secs(6)))
-        .user_agent("cybercenter-whodis/1.10")
         .build()
-        .into()
+        .call()
 }
 
 fn fetch_rdap(agent: &ureq::Agent, target: &str, kind: TargetKind, d: &mut WhodisDossier) {
@@ -54,14 +61,11 @@ fn fetch_rdap(agent: &ureq::Agent, target: &str, kind: TargetKind, d: &mut Whodi
     };
     d.registration.protocol = "RDAP".into();
     d.registration.authority = "rdap.org".into();
-    let Ok(mut resp) = agent.get(&url).call() else {
+    let Ok(resp) = request(agent, &url) else {
         d.errors.push("RDAP lookup unreachable".into());
         return;
     };
-    let Ok(body) = resp.body_mut().read_to_string() else {
-        return;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&body) else {
+    let Ok(v) = http::bounded_json::<Value>(resp, RDAP_LIMIT) else {
         return;
     };
     parse_rdap_json(&v, &mut d.registration);
@@ -426,7 +430,7 @@ fn read_name(pkt: &[u8], mut pos: usize) -> Option<(String, usize)> {
 fn probe_https(agent: &ureq::Agent, domain: &str, d: &mut WhodisDossier) {
     let url = format!("https://{domain}/");
     let t0 = Instant::now();
-    let Ok(mut resp) = agent.get(&url).call() else {
+    let Ok(mut resp) = request(agent, &url) else {
         return;
     };
     d.web.rtt_ms = t0.elapsed().as_secs_f32() * 1000.0;
@@ -530,17 +534,14 @@ fn fingerprint_stack(server: &str, html: &str, d: &mut WhodisDossier) {
 }
 
 fn enrich_primary_ip(agent: &ureq::Agent, d: &mut WhodisDossier) {
-    let Some(first) = d.networks.first().cloned() else {
+    let Some(first) = d.networks.first() else {
         return;
     };
     let url = format!("https://rdap.org/ip/{}", first.address);
-    let Ok(mut resp) = agent.get(&url).call() else {
+    let Ok(resp) = request(agent, &url) else {
         return;
     };
-    let Ok(body) = resp.body_mut().read_to_string() else {
-        return;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&body) else {
+    let Ok(v) = http::bounded_json::<Value>(resp, RDAP_LIMIT) else {
         return;
     };
     if let Some(node) = d.networks.first_mut() {

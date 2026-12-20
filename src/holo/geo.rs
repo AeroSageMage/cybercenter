@@ -3,7 +3,7 @@
 //! volumetric HDR Solar disc with arched magnetic coronal loops.
 //! Tier 2 (Unicode): lossless `▀` half-block spheres (zero fuzzy 2x2 blocks).
 use super::{
-    Signature, braille,
+    Signature, SphereLutCache, SphereTexel, braille,
     cache::{self, BackdropKey},
     color_rgb,
     fb::{PixelFb, bayer4, blend_block_rows},
@@ -156,8 +156,8 @@ pub fn render_globe(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     if rect.is_empty() {
         return;
     }
-    let phase_deg = (((state.tick / 3 + state.rotation * 120) % 2400) as f64 * 360.0 / 2400.0)
-        .rem_euclid(360.0);
+    let phase_step = (state.tick / 3 + state.rotation * 120) % 2400;
+    let phase_deg = phase_step as f64 * 360.0 / 2400.0;
     let sweep_rad = ((state.tick % 120) as f64 * TAU) / 120.0;
     let gpu_drawn = kitty::is_active() && {
         let sig = sig_hash(&[
@@ -168,7 +168,7 @@ pub fn render_globe(buf: &mut Buffer, rect: Rect, state: &SceneState) {
             palette_hash(theme::pal()) as u64,
         ]);
         kitty::render_panel_raw(rect, sig, |fb| {
-            render_globe_gpu(fb, state, phase_deg, sweep_rad);
+            render_globe_gpu(fb, state, phase_step, sweep_rad);
         })
     };
     if gpu_drawn {
@@ -179,49 +179,130 @@ pub fn render_globe(buf: &mut Buffer, rect: Rect, state: &SceneState) {
     draw_globe_legend(buf, rect, state);
 }
 
-fn render_globe_gpu(fb: &mut PixelFb, state: &SceneState, phase_deg: f64, sweep_rad: f64) {
+fn render_globe_gpu(fb: &mut PixelFb, state: &SceneState, phase_step: u64, sweep_rad: f64) {
     let (w, h) = (fb.w as f32, fb.h as f32);
     let (cx, cy) = (w * 0.5, h * 0.5);
     let rad = (w.min(h) * 0.43).max(8.0);
     let pal = theme::pal();
-    let ocean = color_rgb(pal.night_bg);
     let rim = color_rgb(pal.primary);
-    let sec = color_rgb(pal.secondary);
-    let grid = color_rgb(pal.grid);
-    shade_globe_sphere_gpu(fb, (cx, cy), rad, ocean, rim, sweep_rad as f32);
-    let phase_rad = phase_deg.to_radians();
-    draw_globe_graticule_gpu(fb, (cx, cy), rad, phase_rad, grid);
-    draw_globe_coasts_gpu(fb, (cx, cy), rad, phase_rad, sec);
+    let phase_rad = (phase_step as f64 * 360.0 / 2400.0).to_radians();
+    globe_backdrop(fb, (cx, cy), rad, phase_step, phase_rad, sweep_rad as f32);
     fb.ring_aa(cx, cy, rad, rim, 0.9, 2.8, 0.92, true);
     draw_globe_contacts_gpu(fb, state, (cx, cy), rad, phase_rad);
     fb.draw_hud_ticks(color_rgb(pal.edge));
 }
 
-fn shade_globe_sphere_gpu(
+// The sweep is behind the map lines. Bake the rows outside all three
+// sweep positions and replay only the projected segments in the swept rows.
+fn globe_backdrop(
     fb: &mut PixelFb,
     center: (f32, f32),
     rad: f32,
-    ocean: [u8; 3],
-    rim: [u8; 3],
+    phase_step: u64,
+    phase_rad: f64,
     sweep_rad: f32,
 ) {
     let pal = theme::pal();
+    let rim = color_rgb(pal.primary);
+    let grid = color_rgb(pal.grid);
+    let coast = color_rgb(pal.secondary);
     let key = BackdropKey {
         tag: 201,
         w: fb.w as u16,
         h: fb.h as u16,
         pal_hash: palette_hash(pal),
-        params: sig_hash(&[
-            u64::from(center.0.to_bits()),
-            u64::from(center.1.to_bits()),
-            u64::from(rad.to_bits()),
-        ]),
+        params: phase_step,
     };
-    cache::get_or_render(fb, key, false, |fb| {
-        fb.fill_bg(color_rgb(pal.panel));
-        bake_globe_sphere(fb, center, rad, ocean, rim);
+    let lines = cache::get_or_render_with_segs(fb, key, false, |fb, lines| {
+        let sphere = BackdropKey {
+            tag: 204,
+            params: 0,
+            ..key
+        };
+        cache::get_or_render(fb, sphere, false, |fb| {
+            fb.fill_bg(color_rgb(pal.panel));
+            bake_globe_sphere(fb, center, rad, color_rgb(pal.night_bg), rim);
+        });
+        let rows = sweep_rows(fb, center, rad, phase_step);
+        // Header holds the replay range and the split between the two inks.
+        lines.push([rows.0 as f32, rows.1 as f32, 0.0, 0.0]);
+        globe_graticule(center, rad, phase_rad, |line| {
+            cache_globe_line(fb, rows, line, grid, false, lines);
+        });
+        lines[0][2] = lines.len() as f32;
+        globe_coasts(center, rad, phase_rad, |line| {
+            cache_globe_line(fb, rows, line, coast, true, lines);
+        });
     });
     paint_globe_sweep_gpu(fb, center, rad, rim, sweep_rad);
+    let [start, end, split, _] = lines[0];
+    let rows = (start as usize, end as usize);
+    for &line in &lines[1..split as usize] {
+        globe_line(fb, rows, line, grid, false);
+    }
+    for &line in &lines[split as usize..] {
+        globe_line(fb, rows, line, coast, true);
+    }
+}
+
+fn sweep_rows(fb: &PixelFb, center: (f32, f32), rad: f32, phase_step: u64) -> (usize, usize) {
+    let mut rows = (fb.h, 0);
+    // Rotation adds multiples of 120 steps, leaving the sweep unchanged.
+    for offset in 0..3 {
+        let angle = ((phase_step * 3 + offset) % 120) as f64 * TAU / 120.0;
+        let (_, _, lo, hi) = wedge_bounds(center, rad, angle as f32, fb.w, fb.h);
+        // Include the leading line's extrapolated AA band and 2x2 blocks.
+        rows.0 = rows.0.min(lo.saturating_sub(8));
+        rows.1 = rows.1.max((hi + 8).min(fb.h));
+    }
+    rows
+}
+
+fn cache_globe_line(
+    fb: &mut PixelFb,
+    rows: (usize, usize),
+    line: [f32; 4],
+    rgb: [u8; 3],
+    coast: bool,
+    lines: &mut Vec<[f32; 4]>,
+) {
+    let [_, y, _, v] = line;
+    let lo = y.min(v) - 3.0;
+    let hi = y.max(v) + 3.0;
+    if lo < rows.0 as f32 && rows.0 > 0 {
+        globe_line(fb, (0, rows.0), line, rgb, coast);
+    }
+    if hi >= rows.1 as f32 && rows.1 < fb.h {
+        globe_line(fb, (rows.1, fb.h), line, rgb, coast);
+    }
+    if hi >= rows.0 as f32 && lo < rows.1 as f32 {
+        lines.push(line);
+    }
+}
+
+#[inline]
+fn globe_line(
+    fb: &mut PixelFb,
+    rows: (usize, usize),
+    [x, y, u, v]: [f32; 4],
+    rgb: [u8; 3],
+    coast: bool,
+) {
+    let stride = fb.w * 4;
+    let (width, alpha) = if coast { (0.62, 0.94) } else { (0.45, 0.42) };
+    super::fb::line_aa_stripe(
+        &mut fb.rgba[rows.0 * stride..rows.1 * stride],
+        fb.w,
+        fb.h,
+        rows.0,
+        (x, y),
+        (u, v),
+        rgb,
+        width,
+        0.0,
+        alpha,
+        coast,
+    );
 }
 
 fn write_block_rows(
@@ -402,13 +483,7 @@ fn paint_globe_sweep_gpu(
     );
 }
 
-fn draw_globe_graticule_gpu(
-    fb: &mut PixelFb,
-    center: (f32, f32),
-    rad: f32,
-    phase_rad: f64,
-    grid: [u8; 3],
-) {
+fn globe_graticule(center: (f32, f32), rad: f32, phase_rad: f64, mut emit: impl FnMut([f32; 4])) {
     let front = direction(0.0, phase_rad.to_degrees());
     let east = direction(0.0, phase_rad.to_degrees() + 90.0);
     let north = [0.0, 0.0, 1.0];
@@ -424,20 +499,14 @@ fn draw_globe_graticule_gpu(
                 center.1 - (dot(v, north) as f32) * rad,
             );
             if let Some(a) = prev {
-                fb.line_aa(a, p, grid, 0.45, 0.0, 0.42, false);
+                emit([a.0, a.1, p.0, p.1]);
             }
             prev = Some(p);
         }
     }
 }
 
-fn draw_globe_coasts_gpu(
-    fb: &mut PixelFb,
-    center: (f32, f32),
-    rad: f32,
-    phase_rad: f64,
-    rgb: [u8; 3],
-) {
+fn globe_coasts(center: (f32, f32), rad: f32, phase_rad: f64, mut emit: impl FnMut([f32; 4])) {
     let front = direction(0.0, phase_rad.to_degrees());
     let east = direction(0.0, phase_rad.to_degrees() + 90.0);
     let north = [0.0, 0.0, 1.0];
@@ -464,7 +533,7 @@ fn draw_globe_coasts_gpu(
                     prev = Some(p);
                     continue;
                 }
-                fb.line_aa(a, p, rgb, 0.62, 0.0, 0.94, true);
+                emit([a.0, a.1, p.0, p.1]);
             }
             prev = Some(p);
         }
@@ -572,6 +641,41 @@ fn draw_globe_arc_gpu(
     }
 }
 
+impl SphereLutCache {
+    fn ensure_globe(&mut self, w: usize, h: usize) {
+        if (self.sub_w, self.sub_h) == (w, h) {
+            return;
+        }
+        let (cx, cy) = ((w as f64 - 1.0) * 0.5, (h as f64 - 1.0) * 0.5);
+        let rad = (cx * 0.90).min(cy * 0.90).max(2.0);
+        self.cells.clear();
+        self.cells.reserve(w * h);
+        for y in 0..h {
+            let ny = (cy - y as f64) / rad;
+            let lat_idx = (90.0 - ny.clamp(-1.0, 1.0).asin().to_degrees()).clamp(0.0, 179.0) as u16;
+            for x in 0..w {
+                let nx = (x as f64 - cx) / rad;
+                let r2 = nx * nx + ny * ny;
+                if r2 > 1.0 {
+                    self.cells.push(SphereTexel::default());
+                    continue;
+                }
+                let nz = (1.0 - r2).sqrt();
+                self.cells.push(SphereTexel {
+                    nz,
+                    lat_idx,
+                    lon_idx: (nx.atan2(nz).to_degrees() + 180.0).rem_euclid(360.0) as u16,
+                    rim: (1.0 - nz).powf(2.4) * 0.65,
+                    angle: ny.atan2(nx).rem_euclid(TAU),
+                    inside: true,
+                });
+            }
+        }
+        self.sub_w = w;
+        self.sub_h = h;
+    }
+}
+
 fn render_globe_halfblock(
     buf: &mut Buffer,
     rect: Rect,
@@ -586,49 +690,49 @@ fn render_globe_halfblock(
     let rim = color_rgb(pal.primary);
     let bg = color_rgb(pal.panel);
     let (w, h) = (usize::from(rect.width), usize::from(rect.height) * 2);
-    let (cx, cy) = ((w as f64 - 1.0) * 0.5, (h as f64 - 1.0) * 0.5);
-    let rad = (cx * 0.90).min(cy * 0.90).max(2.0);
     let shift = phase_deg as usize;
-    braille::paint_half_blocks(
-        buf,
-        rect,
-        |x, y| {
-            let nx = (x as f64 - cx) / rad;
-            let ny = (cy - y as f64) / rad;
-            let r2 = nx * nx + ny * ny;
-            if r2 > 1.0 {
-                return None;
-            }
-            let nz = (1.0 - r2).sqrt();
-            let lat = ((90.0 - ny.clamp(-1.0, 1.0).asin().to_degrees()).clamp(0.0, 179.0)) as usize;
-            let lon =
-                (((nx.atan2(nz).to_degrees() + 180.0).rem_euclid(360.0)) as usize + shift) % MASK_W;
-            let is_land = mask_is_land(mask, lat, lon);
-            let fres = (1.0 - nz).powf(2.4) * 0.65;
-            let ang = ny.atan2(nx).rem_euclid(TAU);
-            let diff = (sweep_rad - ang).rem_euclid(TAU);
-            let sw = if diff < 0.7 {
-                (1.0 - diff / 0.7).powi(3) * 0.45
-            } else {
-                0.0
-            };
-            let base = if is_land { land } else { ocean };
-            let k = if is_land {
-                0.32 + 0.68 * nz
-            } else {
-                0.75 + 0.25 * nz
-            };
-            let glow = fres + sw;
-            Some([
-                (f64::from(base[0]) * k + f64::from(rim[0]) * glow).min(255.0) as u8,
-                (f64::from(base[1]) * k + f64::from(rim[1]) * glow).min(255.0) as u8,
-                (f64::from(base[2]) * k + f64::from(rim[2]) * glow).min(255.0) as u8,
-            ])
-        },
-        bg,
-        state.ascii,
-        state.reduced_color,
-    );
+    super::with_context(|ctx| {
+        let lut = &mut ctx.sphere_lut;
+        lut.ensure_globe(w, h);
+        braille::paint_half_blocks(
+            buf,
+            rect,
+            |x, y| {
+                let texel = &lut.cells[y * w + x];
+                if !texel.inside {
+                    return None;
+                }
+                let is_land = mask_is_land(
+                    mask,
+                    usize::from(texel.lat_idx),
+                    usize::from(texel.lon_idx) + shift,
+                );
+                let nz = texel.nz;
+                let fres = texel.rim;
+                let diff = (sweep_rad - texel.angle).rem_euclid(TAU);
+                let sw = if diff < 0.7 {
+                    (1.0 - diff / 0.7).powi(3) * 0.45
+                } else {
+                    0.0
+                };
+                let base = if is_land { land } else { ocean };
+                let k = if is_land {
+                    0.32 + 0.68 * nz
+                } else {
+                    0.75 + 0.25 * nz
+                };
+                let glow = fres + sw;
+                Some([
+                    (f64::from(base[0]) * k + f64::from(rim[0]) * glow).min(255.0) as u8,
+                    (f64::from(base[1]) * k + f64::from(rim[1]) * glow).min(255.0) as u8,
+                    (f64::from(base[2]) * k + f64::from(rim[2]) * glow).min(255.0) as u8,
+                ])
+            },
+            bg,
+            state.ascii,
+            state.reduced_color,
+        );
+    });
 }
 
 fn draw_globe_legend(buf: &mut Buffer, rect: Rect, state: &SceneState) {
@@ -1580,6 +1684,56 @@ fn render_solar_halfblock(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_globe_preserves_sweep_under_map_across_themes() {
+        for id in crate::palette::ThemeId::ALL {
+            theme::with_palette(id.palette(), || {
+                for step in [0, 10, 23, 39, 123] {
+                    for offset in 0..3 {
+                        check_globe_backdrop(step, offset);
+                    }
+                }
+            });
+        }
+    }
+
+    fn check_globe_backdrop(step: u64, offset: u64) {
+        let (w, h) = (171, 137);
+        let center = (w as f32 * 0.5, h as f32 * 0.5);
+        let rad = h as f32 * 0.43;
+        let phase = (step as f64 * 360.0 / 2400.0).to_radians();
+        let sweep = (((step * 3 + offset) % 120) as f64 * TAU / 120.0) as f32;
+        let pal = theme::pal();
+        let rim = color_rgb(pal.primary);
+        let mut actual = PixelFb::default();
+        let mut expected = PixelFb::default();
+        actual.resize_no_clear(w, h);
+        globe_backdrop(&mut actual, center, rad, step, phase, sweep);
+        expected.resize_fill_bg(w, h, color_rgb(pal.panel));
+        bake_globe_reference(&mut expected, center, rad, color_rgb(pal.night_bg), rim);
+        paint_globe_sweep_gpu(&mut expected, center, rad, rim, sweep);
+        globe_graticule(center, rad, phase, |[x, y, u, v]| {
+            expected.line_aa((x, y), (u, v), color_rgb(pal.grid), 0.45, 0.0, 0.42, false);
+        });
+        globe_coasts(center, rad, phase, |[x, y, u, v]| {
+            expected.line_aa(
+                (x, y),
+                (u, v),
+                color_rgb(pal.secondary),
+                0.62,
+                0.0,
+                0.94,
+                true,
+            );
+        });
+        let mismatch = actual
+            .rgba
+            .iter()
+            .zip(&expected.rgba)
+            .position(|(a, b)| a != b);
+        assert_eq!(mismatch, None, "step {step}, offset {offset}");
+    }
 
     fn bake_globe_reference(
         fb: &mut PixelFb,

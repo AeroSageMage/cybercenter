@@ -2,6 +2,7 @@ pub mod ai_usage;
 mod air_view;
 pub mod apollo_hfe_data;
 pub mod app;
+pub(crate) mod asset_codec;
 pub mod astro;
 pub mod aurora_view;
 pub mod bgp_view;

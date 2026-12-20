@@ -23,6 +23,7 @@ mod flights;
 pub mod gamma;
 mod grid;
 pub mod harbor;
+mod http;
 pub mod kev;
 pub mod lan;
 pub mod log_radar;
@@ -82,13 +83,14 @@ use crate::scenes::Kind;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
+const CACHE_ENTRY_LIMIT: u64 = 8 * 1024 * 1024;
 const CACHE_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_ENTRIES: usize = 256;
 
@@ -198,8 +200,53 @@ struct DiskEntry {
     next_request: u64,
     #[serde(default)]
     timing: RefreshTiming,
-    satellite_json: Option<String>,
+    satellite_json: Option<Arc<str>>,
     signature: String,
+}
+
+#[derive(Serialize)]
+struct DiskEntryRef<'a> {
+    snapshot: &'a Option<Snapshot>,
+    next_request: u64,
+    timing: RefreshTiming,
+    satellite_json: &'a Option<Arc<str>>,
+    signature: &'a str,
+}
+
+struct BoundedWriter<W> {
+    inner: W,
+    remaining: u64,
+}
+
+impl<W: Write> Write for BoundedWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(io::Error::other("cache entry exceeds size limit"));
+        }
+        let written = self.inner.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn write_cache(file: impl Write, entry: &FeedEntry) -> io::Result<()> {
+    let cached = DiskEntryRef {
+        snapshot: &entry.snapshot,
+        next_request: entry.next_request,
+        timing: entry.timing,
+        satellite_json: &entry.satellite_json,
+        signature: &entry.signature,
+    };
+    let mut writer = BufWriter::new(BoundedWriter {
+        inner: file,
+        remaining: CACHE_ENTRY_LIMIT,
+    });
+    serde_json::to_writer(&mut writer, &cached).map_err(io::Error::other)?;
+    writer.flush()
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -228,7 +275,7 @@ struct FeedEntry {
     pending: bool,
     pending_ticket: u64,
     failures: u32,
-    satellite_json: Option<String>,
+    satellite_json: Option<Arc<str>>,
     satellite_orbits: Vec<satellites::PreparedOrbit>,
     satellite_window: SatelliteWindow,
     touched: u64,
@@ -297,6 +344,7 @@ pub struct FeedManager {
     publish_all: bool,
     dirty_entries: HashSet<String>,
     cache_dir: Option<PathBuf>,
+    cache_writes: u8,
 }
 
 impl FeedManager {
@@ -331,6 +379,7 @@ impl FeedManager {
             publish_all: true,
             dirty_entries: HashSet::new(),
             cache_dir,
+            cache_writes: 0,
         }
     }
 
@@ -651,41 +700,41 @@ impl FeedManager {
                 .map_or(u64::MAX, |entry| entry.next_request)
         });
         for key in keys {
-            let Some(entry) = self.entries.get_mut(&key) else {
-                continue;
-            };
-            if entry.pending
-                || entry.next_request > now
-                || self
-                    .provider_next
-                    .get(entry.provider)
-                    .is_some_and(|next| *next > now)
+            if self
+                .entries
+                .get(&key)
+                .is_some_and(|entry| self.is_due(entry, now))
             {
-                continue;
+                self.queue_fetch(&key, now);
             }
-            let Some(tx) = &self.tx else {
-                break;
-            };
-            let job = Job {
-                key: key.clone(),
-                provider: entry.provider,
-                config: entry.config.clone(),
-                probe: entry.probe.clone(),
-                credentials: self.credentials.clone(),
-                credential_epoch: self.credential_epoch.load(Ordering::Acquire),
-                epoch_guard: Arc::clone(&self.credential_epoch),
-                ticket: self.next_ticket.wrapping_add(1),
-            };
-            if tx.try_send(job).is_ok() {
-                self.next_ticket = self.next_ticket.wrapping_add(1);
-                entry.pending = true;
-                entry.pending_ticket = self.next_ticket;
-                entry.set_timing(now, 0);
-                self.provider_next.insert(
-                    entry.provider,
-                    now.saturating_add(provider_cooldown(entry.provider, &self.credentials)),
-                );
-                self.save_cache(&key);
+        }
+    }
+
+    fn queue_fetch(&mut self, key: &str, now: u64) {
+        let (Some(tx), Some(entry)) = (&self.tx, self.entries.get_mut(key)) else {
+            return;
+        };
+        let job = Job {
+            key: key.to_owned(),
+            provider: entry.provider,
+            config: entry.config.clone(),
+            probe: entry.probe.clone(),
+            credentials: self.credentials.clone(),
+            credential_epoch: self.credential_epoch.load(Ordering::Acquire),
+            epoch_guard: Arc::clone(&self.credential_epoch),
+            ticket: self.next_ticket.wrapping_add(1),
+        };
+        if tx.try_send(job).is_ok() {
+            self.next_ticket = self.next_ticket.wrapping_add(1);
+            entry.pending = true;
+            entry.pending_ticket = self.next_ticket;
+            entry.set_timing(now, 0);
+            self.provider_next.insert(
+                entry.provider,
+                now.saturating_add(provider_cooldown(entry.provider, &self.credentials)),
+            );
+            if entry.snapshot.is_none() {
+                self.save_cache(key);
             }
         }
     }
@@ -738,7 +787,7 @@ impl FeedManager {
             return;
         };
         let path = dir.join(format!("{:016x}.json", stable_hash(key)));
-        if fs::metadata(&path).map_or(true, |m| m.len() > 8 * 1024 * 1024) {
+        if fs::metadata(&path).map_or(true, |m| m.len() > CACHE_ENTRY_LIMIT) {
             return;
         }
         let Ok(raw) = fs::read(path) else {
@@ -764,7 +813,7 @@ impl FeedManager {
         }
     }
 
-    fn save_cache(&self, key: &str) {
+    fn save_cache(&mut self, key: &str) {
         let (Some(dir), Some(entry)) = (&self.cache_dir, self.entries.get(key)) else {
             return;
         };
@@ -773,25 +822,22 @@ impl FeedManager {
         {
             return;
         }
-        let cached = DiskEntry {
-            snapshot: entry.snapshot.clone(),
-            next_request: entry.next_request,
-            timing: entry.timing,
-            satellite_json: entry.satellite_json.clone(),
-            signature: entry.signature.clone(),
-        };
-        let Ok(bytes) = serde_json::to_vec(&cached) else {
-            return;
-        };
-        if bytes.len() > 8 * 1024 * 1024 || fs::create_dir_all(dir).is_err() {
+        if fs::create_dir_all(dir).is_err() {
             return;
         }
         let target = dir.join(format!("{:016x}.json", stable_hash(key)));
-        let temp = dir.join(format!("{:016x}.tmp", stable_hash(key)));
-        if fs::write(&temp, bytes).is_ok() {
-            let _ = fs::rename(temp, target);
+        let temp = target.with_extension("tmp");
+        let Ok(file) = fs::File::create(&temp) else {
+            return;
+        };
+        if write_cache(file, entry).is_err() || fs::rename(&temp, target).is_err() {
+            let _ = fs::remove_file(temp);
+            return;
         }
-        prune_cache(dir);
+        if self.cache_writes.is_multiple_of(8) {
+            prune_cache(dir);
+        }
+        self.cache_writes = self.cache_writes.wrapping_add(1);
     }
 
     fn prune_entries(&mut self) {
@@ -871,7 +917,7 @@ fn store_satellite_json(entry: &mut FeedEntry, json: Option<String>) {
     };
     entry.satellite_orbits =
         satellites::prepare_json(&json, &entry.config.satellites).unwrap_or_default();
-    entry.satellite_json = Some(json);
+    entry.satellite_json = Some(json.into());
     entry.satellite_window.invalidate();
 }
 
@@ -989,7 +1035,7 @@ fn merge_history(entry: &FeedEntry, snapshot: &mut Snapshot) {
 
 fn install_satellites(
     entry: &mut FeedEntry,
-    json: &str,
+    json: &Arc<str>,
     source: &Snapshot,
     next_request: u64,
 ) -> bool {
@@ -1010,7 +1056,7 @@ fn install_satellites(
     };
     entry.set_timing(source.fetched, floor);
     entry.snapshot = Some(snapshot);
-    entry.satellite_json = Some(json.into());
+    entry.satellite_json = Some(Arc::clone(json));
     entry.satellite_orbits = orbits;
     entry.satellite_window.invalidate();
     true
@@ -1018,18 +1064,14 @@ fn install_satellites(
 
 fn spawn_worker(rx: Arc<Mutex<Receiver<Job>>>, tx: SyncSender<ResultItem>) {
     thread::spawn(move || {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent("cybercenter/1.3 (personal terminal dashboard)")
-            .build();
-        let agent: ureq::Agent = config.into();
+        let agent = http::shared_agent();
         loop {
             let received = { rx.lock().expect("feed queue").recv() };
             let Ok(job) = received else {
                 break;
             };
             let outcome = (job.credential_epoch == job.epoch_guard.load(Ordering::Acquire))
-                .then(|| fetch(&agent, &job));
+                .then(|| fetch(agent, &job));
             if tx
                 .send(ResultItem {
                     key: job.key,
@@ -1303,52 +1345,61 @@ fn fetch_ext_w4(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
     Some(acquired(s))
 }
 
+// Each expansion owns an independent lazy payload, so opening one demo
+// channel does not initialize any of the others.
+macro_rules! cached_demo {
+    ($variant:ident, $build:expr) => {{
+        static PAYLOAD: std::sync::OnceLock<Arc<ExtPayload>> = std::sync::OnceLock::new();
+        Arc::clone(PAYLOAD.get_or_init(|| Arc::new(ExtPayload::$variant(Arc::new($build)))))
+    }};
+}
+
 pub(crate) fn demo_ext(key: &str, snap: &mut Snapshot) {
     if let Some(p) = demo_ext_w2(key)
         .or_else(|| demo_ext_w3(key))
         .or_else(|| demo_ext_w4(key))
     {
-        snap.ext = Some(Arc::new(p));
+        snap.ext = Some(p);
     }
 }
 
-fn demo_ext_w4(key: &str) -> Option<crate::model::ExtPayload> {
+fn demo_ext_w4(key: &str) -> Option<Arc<crate::model::ExtPayload>> {
     use crate::model::ExtPayload;
     Some(match key {
-        "cosmic_impact" => ExtPayload::Cosmic(Arc::new(cosmic::demo_cosmic())),
-        "harbor" => ExtPayload::Harbor(Arc::new(harbor::demo_harbor())),
-        "gamma_lab" => ExtPayload::Gamma(Arc::new(gamma::demo_gamma())),
-        "rf_foundry" => ExtPayload::RfFoundry(Arc::new(rf_sdr::demo_rf_foundry())),
-        "dsn_now" => ExtPayload::Dsn(Arc::new(dsn::demo_dsn())),
-        "fleet_rack" => ExtPayload::Fleet(Arc::new(fleet::demo_fleet())),
-        "whodis" => ExtPayload::Whodis(Arc::new(whodis::demo_dossier(0))),
+        "cosmic_impact" => cached_demo!(Cosmic, cosmic::demo_cosmic()),
+        "harbor" => cached_demo!(Harbor, harbor::demo_harbor()),
+        "gamma_lab" => cached_demo!(Gamma, gamma::demo_gamma()),
+        "rf_foundry" => cached_demo!(RfFoundry, rf_sdr::demo_rf_foundry()),
+        "dsn_now" => cached_demo!(Dsn, dsn::demo_dsn()),
+        "fleet_rack" => cached_demo!(Fleet, fleet::demo_fleet()),
+        "whodis" => cached_demo!(Whodis, whodis::demo_dossier(0)),
         _ => return None,
     })
 }
 
-fn demo_ext_w2(key: &str) -> Option<crate::model::ExtPayload> {
+fn demo_ext_w2(key: &str) -> Option<Arc<crate::model::ExtPayload>> {
     use crate::model::ExtPayload;
     Some(match key {
-        "sockets" => ExtPayload::Sockets(Arc::new(sockets::demo_sockets())),
-        "net_recon" => ExtPayload::NetRecon(Arc::new(net_recon::demo_net_recon())),
-        "pod_forge" => ExtPayload::PodForge(Arc::new(containers::demo_pods())),
-        "lan_reef" => ExtPayload::LanReef(Arc::new(lan::demo_lan())),
-        "trace_lab" => ExtPayload::TraceLab(Arc::new(trace_lab::demo_trace_lab())),
-        "log_radar" => ExtPayload::LogRadar(Arc::new(log_radar::demo_log_radar())),
+        "sockets" => cached_demo!(Sockets, sockets::demo_sockets()),
+        "net_recon" => cached_demo!(NetRecon, net_recon::demo_net_recon()),
+        "pod_forge" => cached_demo!(PodForge, containers::demo_pods()),
+        "lan_reef" => cached_demo!(LanReef, lan::demo_lan()),
+        "trace_lab" => cached_demo!(TraceLab, trace_lab::demo_trace_lab()),
+        "log_radar" => cached_demo!(LogRadar, log_radar::demo_log_radar()),
         _ => return None,
     })
 }
 
-fn demo_ext_w3(key: &str) -> Option<crate::model::ExtPayload> {
+fn demo_ext_w3(key: &str) -> Option<Arc<crate::model::ExtPayload>> {
     use crate::model::ExtPayload;
     Some(match key {
-        "bgp_storm" => ExtPayload::BgpStorm(Arc::new(bgp::demo_bgp())),
-        "patch_gravity" => ExtPayload::PatchGravity(Arc::new(kev::demo_kev())),
-        "tor_mesh" => ExtPayload::TorMesh(Arc::new(tor_mesh::demo_tor_mesh())),
-        "ct_frontier" => ExtPayload::CtFrontier(Arc::new(ct_logs::demo_ct())),
-        "mempool" => ExtPayload::Mempool(Arc::new(mempool::demo_mempool())),
-        "ooni_pressure" => ExtPayload::Ooni(Arc::new(ooni::demo_ooni())),
-        "clock_orrery" => ExtPayload::ClockOrrery(Arc::new(clock_orrery::demo_clock_orrery())),
+        "bgp_storm" => cached_demo!(BgpStorm, bgp::demo_bgp()),
+        "patch_gravity" => cached_demo!(PatchGravity, kev::demo_kev()),
+        "tor_mesh" => cached_demo!(TorMesh, tor_mesh::demo_tor_mesh()),
+        "ct_frontier" => cached_demo!(CtFrontier, ct_logs::demo_ct()),
+        "mempool" => cached_demo!(Mempool, mempool::demo_mempool()),
+        "ooni_pressure" => cached_demo!(Ooni, ooni::demo_ooni()),
+        "clock_orrery" => cached_demo!(ClockOrrery, clock_orrery::demo_clock_orrery()),
         _ => return None,
     })
 }
@@ -1729,7 +1780,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn sample_point(label: &str, lon: f64) -> crate::model::Point {
         crate::model::Point {
@@ -2199,6 +2250,97 @@ mod tests {
         widget.refresh.stocks = 300;
         feeds.configure(&[widget], &credentials);
         assert_eq!(feeds.entries[&key].next_request, 1800);
+    }
+
+    fn with_stock_cache(test: impl FnOnce(&mut FeedManager, &str, &std::path::Path)) {
+        let (config, widget) = configured(Kind::Stocks);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&[widget], &Credentials::default());
+        let key = feeds.bindings[0].key.clone();
+        let dir = std::env::temp_dir().join(format!(
+            "cybercenter-cache-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        feeds.cache_dir = Some(dir.clone());
+        test(&mut feeds, &key, &dir);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn queue_fetch_skips_cache_write_for_existing_snapshot() {
+        with_stock_cache(|feeds, key, dir| {
+            let (tx, rx) = mpsc::sync_channel(1);
+            feeds.tx = Some(tx);
+            feeds.entries.get_mut(key).unwrap().snapshot = Some(snapshot("stocks", "test", 42));
+            feeds.queue_fetch(key, 100);
+            assert_eq!(rx.try_recv().unwrap().key, key);
+            assert_eq!(feeds.cache_writes, 0);
+            assert!(fs::read_dir(dir).unwrap().next().is_none());
+        });
+    }
+
+    #[test]
+    fn cache_prunes_on_first_write_then_every_eight_writes() {
+        with_stock_cache(|feeds, key, dir| {
+            let stale = dir.join("0000000000000000.json");
+            for write in 1..=17 {
+                if !stale.exists() {
+                    fs::File::create(&stale)
+                        .unwrap()
+                        .set_len(CACHE_LIMIT + 1)
+                        .unwrap();
+                }
+                feeds.save_cache(key);
+                assert_eq!(stale.exists(), !matches!(write, 1 | 9 | 17));
+            }
+        });
+    }
+
+    #[test]
+    fn oversized_cache_write_removes_temp_and_preserves_last_entry() {
+        with_stock_cache(|feeds, key, dir| {
+            feeds.save_cache(key);
+            let target = dir.join(format!("{:016x}.json", stable_hash(key)));
+            let previous = fs::read(&target).unwrap();
+            feeds.entries.get_mut(key).unwrap().snapshot = Some(Snapshot {
+                source: "x".repeat(CACHE_ENTRY_LIMIT as usize),
+                ..Snapshot::default()
+            });
+            feeds.save_cache(key);
+            assert!(!target.with_extension("tmp").exists());
+            assert_eq!(fs::read(target).unwrap(), previous);
+            assert_eq!(feeds.cache_writes, 1);
+        });
+    }
+
+    #[test]
+    fn streamed_cache_matches_legacy_fields_and_respects_limit() {
+        let (config, widget) = configured(Kind::Stocks);
+        let mut feeds = FeedManager::new(&config, Mode::Demo);
+        feeds.configure(&[widget], &Credentials::default());
+        let entry = feeds.entries.get_mut(&feeds.bindings[0].key).unwrap();
+        entry.snapshot = Some(snapshot("stocks", "test", 45));
+        entry.satellite_json = Some(r#"[{"id":"x"}]"#.into());
+        entry.set_timing(120, 200);
+        let old = DiskEntry {
+            snapshot: entry.snapshot.clone(),
+            next_request: entry.next_request,
+            timing: entry.timing,
+            satellite_json: entry.satellite_json.clone(),
+            signature: entry.signature.clone(),
+        };
+        let mut bytes = Vec::new();
+        write_cache(&mut bytes, entry).unwrap();
+        assert_eq!(bytes, serde_json::to_vec(&old).unwrap());
+        let mut capped = BoundedWriter {
+            inner: Vec::new(),
+            remaining: 3,
+        };
+        capped.write_all(b"abc").unwrap();
+        assert!(capped.write_all(b"d").is_err());
+        assert_eq!(capped.inner, b"abc");
     }
 
     #[test]
@@ -2680,6 +2822,28 @@ mod tests {
         assert!(is_cache_file(std::path::Path::new("0123456789abcdef.json")));
         assert!(!is_cache_file(std::path::Path::new("settings.json")));
         assert!(!is_cache_file(std::path::Path::new("0123456789abcdef.tmp")));
+    }
+
+    #[test]
+    fn demo_reports_share_only_matching_payloads() {
+        let mut a = Snapshot::default();
+        let mut b = Snapshot::default();
+        for key in ["sockets", "mempool", "harbor"] {
+            demo_ext(key, &mut a);
+            demo_ext(key, &mut b);
+            assert!(Arc::ptr_eq(
+                a.ext.as_ref().unwrap(),
+                b.ext.as_ref().unwrap()
+            ));
+        }
+        demo_drap(&mut a, 3);
+        demo_drap(&mut b, 15);
+        assert!(Arc::ptr_eq(
+            a.drap.as_ref().unwrap(),
+            b.drap.as_ref().unwrap()
+        ));
+        demo_drap(&mut b, 16);
+        assert_ne!(a.observed, b.observed);
     }
 
     #[test]

@@ -320,18 +320,30 @@ fn slot_matches(
 
 /// Renders a native-DPI pixel panel into the next slot if GPU mode is active.
 /// Returns `true` if handled on GPU (caller skips Unicode fallback).
+#[inline]
 pub fn render_panel(area: Rect, sig: u64, draw: impl FnOnce(&mut PixelFb)) -> bool {
-    render_panel_impl(area, sig, true, true, None, draw)
+    let mut draw = Some(draw);
+    render_panel_impl(area, sig, true, true, None, &mut |fb| {
+        draw.take().expect("panel draw closure consumed")(fb);
+    })
 }
 
 /// Renders a native-DPI pixel panel without pre-clearing `fb.rgba` (for cached-backdrop scenes).
+#[inline]
 pub fn render_panel_raw(area: Rect, sig: u64, draw: impl FnOnce(&mut PixelFb)) -> bool {
-    render_panel_impl(area, sig, true, false, None, draw)
+    let mut draw = Some(draw);
+    render_panel_impl(area, sig, true, false, None, &mut |fb| {
+        draw.take().expect("panel draw closure consumed")(fb);
+    })
 }
 
 /// Renders a smooth HD fluid panel (GPU bilinearly scaled up to `640x360`, no default scanlines, no pre-clear).
+#[inline]
 pub fn render_panel_smooth(area: Rect, sig: u64, draw: impl FnOnce(&mut PixelFb)) -> bool {
-    render_panel_impl(area, sig, false, false, Some((640, 360)), draw)
+    let mut draw = Some(draw);
+    render_panel_impl(area, sig, false, false, Some((640, 360)), &mut |fb| {
+        draw.take().expect("panel draw closure consumed")(fb);
+    })
 }
 
 fn resolve_fb_size(area: Rect, caps: GpuCaps, cap: Option<(u32, u32)>) -> (usize, usize) {
@@ -385,13 +397,14 @@ fn acquire_slot(
     Some((slot_idx, Some(fb)))
 }
 
+#[inline(never)]
 fn render_panel_impl(
     area: Rect,
     sig: u64,
     default_scanlines: bool,
     clear_bg: bool,
     cap: Option<(u32, u32)>,
-    draw: impl FnOnce(&mut PixelFb),
+    draw: &mut dyn FnMut(&mut PixelFb),
 ) -> bool {
     if area.is_empty() {
         return is_active();
@@ -566,15 +579,16 @@ fn emit_slot_shm(out: &mut impl Write, st: &mut KittyState, i: usize, id: u32) -
     // Never unlink mid-frame: the terminal reads & shm_unlinks asynchronously after stdout flush.
     st.shm_files
         .push_back((st.frame_gen, Instant::now(), record));
-    let mut name_b64 = String::with_capacity(64);
-    encode_base64(name.as_bytes(), &mut name_b64);
+    let name_b64 = encode_shm_name_b64(&name);
     let slot = &st.slots[i];
     let (area, w, h) = (slot.area, slot.w, slot.h);
     write!(
         out,
-        "\x1b_Ga=T,t=s,f=32,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2;{name_b64}\x1b\\",
+        "\x1b_Ga=T,t=s,f=32,s={w},v={h},i={id},p=1,c={},r={},z=-1,C=1,q=2;",
         area.width, area.height
     )?;
+    out.write_all(&name_b64)?;
+    out.write_all(b"\x1b\\")?;
     Ok(true)
 }
 
@@ -705,12 +719,28 @@ pub fn cleanup_on_exit(out: &mut impl Write) {
     }
 }
 
-/// POSIX shm name, always 30 bytes. macOS `PSHMNAMLEN` is 31 including the trailing NUL.
-fn shm_name(pid: u32, slot: usize, seq: u64) -> String {
-    format!("/c{pid:08x}{:04x}{seq:016x}", slot & 0xffff)
+const SHM_NAME_LEN: usize = 30;
+
+fn write_hex_digits(mut value: u64, out: &mut [u8]) {
+    for digit in out.iter_mut().rev() {
+        *digit = b"0123456789abcdef"[(value & 0xf) as usize];
+        value >>= 4;
+    }
 }
 
-fn shm_record(name: &str) -> String {
+/// POSIX shm name, always 30 bytes. macOS `PSHMNAMLEN` is 31 including the trailing NUL.
+fn shm_name(pid: u32, slot: usize, seq: u64) -> [u8; SHM_NAME_LEN] {
+    let mut name = [0u8; SHM_NAME_LEN];
+    name[0] = b'/';
+    name[1] = b'c';
+    write_hex_digits(u64::from(pid), &mut name[2..10]);
+    write_hex_digits((slot & 0xffff) as u64, &mut name[10..14]);
+    write_hex_digits(seq, &mut name[14..30]);
+    name
+}
+
+fn shm_record(name: &[u8; SHM_NAME_LEN]) -> String {
+    let name = std::str::from_utf8(name).expect("ASCII shm name");
     #[cfg(target_os = "macos")]
     {
         name.to_owned()
@@ -723,6 +753,25 @@ fn shm_record(name: &str) -> String {
     {
         name.to_owned()
     }
+}
+
+fn encode_shm_name_b64(name: &[u8; SHM_NAME_LEN]) -> [u8; 40] {
+    let mut encoded = [0u8; 40];
+    for (src, dst) in name
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(encoded.as_chunks_mut::<4>().0)
+    {
+        let n = (u32::from(src[0]) << 16) | (u32::from(src[1]) << 8) | u32::from(src[2]);
+        *dst = [
+            B64_TABLE[((n >> 18) & 63) as usize],
+            B64_TABLE[((n >> 12) & 63) as usize],
+            B64_TABLE[((n >> 6) & 63) as usize],
+            B64_TABLE[(n & 63) as usize],
+        ];
+    }
+    encoded
 }
 
 fn write_shm(st: &mut KittyState, i: usize, record: &str) -> io::Result<()> {
@@ -1425,12 +1474,12 @@ mod tests {
         let name = shm_name(u32::MAX, usize::MAX, u64::MAX);
         assert!(name.len() <= 30, "len {}", name.len());
         assert!(name.is_ascii());
-        assert!(name.starts_with('/'));
-        assert!(!name[1..].contains('/'));
+        assert_eq!(name[0], b'/');
+        assert!(!name[1..].contains(&b'/'));
         assert!(shm_name(1, 0, 1).len() <= 30);
         assert_eq!(
-            name,
-            format!("/c{:08x}{:04x}{:016x}", u32::MAX, 0xffff, u64::MAX)
+            &name[..],
+            format!("/c{:08x}{:04x}{:016x}", u32::MAX, 0xffff, u64::MAX).as_bytes()
         );
     }
 
@@ -1610,5 +1659,14 @@ mod tests {
         for rec in &records {
             assert!(read_shm_record(rec).is_err(), "leaked {rec}");
         }
+    }
+
+    #[test]
+    fn encode_shm_name_b64_matches_general_encoder() {
+        let name = shm_name(0x1234_5678, 17, 0xfeed_beef_cafe_0042);
+        let fast = encode_shm_name_b64(&name);
+        let mut expected = String::new();
+        encode_base64(&name, &mut expected);
+        assert_eq!(&fast[..], expected.as_bytes());
     }
 }

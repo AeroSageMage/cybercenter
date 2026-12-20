@@ -1,4 +1,6 @@
 //! Observed annual AIS track traversals from NOAA/BOEM/USCG, not live routes.
+use std::sync::OnceLock;
+
 use crate::{
     holo::{
         self,
@@ -14,21 +16,30 @@ use crate::{
 pub(crate) const WIDTH: usize = 160;
 pub(crate) const HEIGHT: usize = 100;
 pub(crate) const YEARS: [u16; 2] = [2023, 2024];
-const DATA: &[u8] = include_bytes!("providers/fixtures/ocean_ais/ocean-lanes.bin");
+const DATA_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ocean-lanes.bin.zlib"));
+
+fn lanes() -> &'static [u8] {
+    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
+    DATA.get_or_init(|| crate::asset_codec::inflate_zlib(DATA_ZLIB))
+}
 const HEADER: usize = 12;
 const SCALE_MAX: f32 = 100_000.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Cell(pub usize, pub usize);
 
-pub(crate) fn count(zone: usize, year: usize, Cell(x, y): Cell) -> Option<u32> {
+fn count_in(data: &[u8], zone: usize, year: usize, Cell(x, y): Cell) -> Option<u32> {
     if !(3..5).contains(&zone) || year >= YEARS.len() || x >= WIDTH || y >= HEIGHT {
         return None;
     }
     let plate = year * 2 + zone.checked_sub(3)?;
     let i = HEADER + ((plate * HEIGHT + y) * WIDTH + x) * 4;
-    let count = u32::from_le_bytes(DATA.get(i..i + 4)?.try_into().ok()?);
+    let count = u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?);
     (count > 0).then_some(count)
+}
+
+pub(crate) fn count(zone: usize, year: usize, cell: Cell) -> Option<u32> {
+    count_in(lanes(), zone, year, cell)
 }
 
 pub(crate) fn at(x: f32, y: f32) -> Option<Cell> {
@@ -86,9 +97,10 @@ fn layer(f: &mut PixelFb, p: &Palette, c: CargoCtrl) {
     let (w, h) = (f.w as f32, f.h as f32);
     let x = |x: usize| (w * (l + (r - l) * x as f32 / WIDTH as f32)) as usize;
     let y = |y: usize| (h * (t + (b - t) * y as f32 / HEIGHT as f32)) as usize;
+    let data = lanes();
     for j in 0..HEIGHT {
         for i in 0..WIDTH {
-            let Some(n) = count(c.zone, c.lane_year, Cell(i, j)) else {
+            let Some(n) = count_in(data, c.zone, c.lane_year, Cell(i, j)) else {
                 continue;
             };
             let (ink, alpha) = heat(p, n);
@@ -216,8 +228,8 @@ mod tests {
 
     #[test]
     fn dimensions_and_archives_match() {
-        assert_eq!(DATA.len(), HEADER + 4 * WIDTH * HEIGHT * 4);
-        assert_eq!(&DATA[..HEADER], b"AIS1\xa0\x00\x64\x00\x02\x00\x02\x00");
+        assert_eq!(lanes().len(), HEADER + 4 * WIDTH * HEIGHT * 4);
+        assert_eq!(&lanes()[..HEADER], b"AIS1\xa0\x00\x64\x00\x02\x00\x02\x00");
         for year in 0..YEARS.len() {
             for zone in 3..5 {
                 assert!((0..WIDTH).any(|i| {

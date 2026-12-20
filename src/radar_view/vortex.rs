@@ -100,6 +100,90 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+fn pow185_table() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(1.85)))
+}
+
+fn pow245_table() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(2.45)))
+}
+
+fn pow045_table() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(0.45)))
+}
+
+fn pow150_table() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(1.5)))
+}
+
+fn pow075_table() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (i as f32 / 255.0).powf(0.75)))
+}
+
+#[inline(always)]
+fn interp_pow01(lut: &[f32; 256], x: f32) -> f32 {
+    let pos = x.clamp(0.0, 1.0) * 255.0;
+    let i = (pos as usize).min(254);
+    let frac = pos - i as f32;
+    lut[i] + (lut[i + 1] - lut[i]) * frac
+}
+
+#[inline(always)]
+pub(super) fn pow185_lut(x: f32) -> f32 {
+    interp_pow01(pow185_table(), x)
+}
+
+#[inline(always)]
+pub(super) fn pow245_lut(x: f32) -> f32 {
+    interp_pow01(pow245_table(), x)
+}
+
+#[inline(always)]
+pub(super) fn pow045_lut(x: f32) -> f32 {
+    interp_pow01(pow045_table(), x)
+}
+
+#[inline(always)]
+pub(super) fn pow150_lut(x: f32) -> f32 {
+    interp_pow01(pow150_table(), x)
+}
+
+#[inline(always)]
+pub(super) fn pow075_lut(x: f32) -> f32 {
+    interp_pow01(pow075_table(), x)
+}
+
+fn exp_neg_frac_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (-(i as f32 / 255.0)).exp()))
+}
+
+fn exp_neg_int_lut() -> &'static [f32; 256] {
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| (-(i as f32)).exp()))
+}
+
+/// Fast `exp(-x)` for the bounded nonnegative vortex exponents used in the inner raster loops.
+#[inline(always)]
+pub(super) fn exp_neg_lut(x: f32) -> f32 {
+    if x >= 88.0 {
+        return 0.0;
+    }
+    let x = x.max(0.0);
+    let whole = x as usize;
+    let pos = (x - whole as f32) * 255.0;
+    let i = (pos as usize).min(254);
+    let frac = pos - i as f32;
+    let lut = exp_neg_frac_lut();
+    let frac_exp = lut[i] + (lut[i + 1] - lut[i]) * frac;
+    frac_exp * exp_neg_int_lut()[whole]
+}
+
 #[inline(always)]
 fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     let ix = x.floor() as i32;
@@ -220,11 +304,11 @@ pub(crate) fn sample_vortex_dbz(p: &VortexParams, dx_nm: f32, dy_nm: f32) -> f32
     let n_cell = fbm3(rx * 6.2 - 4.3, ry * 6.2 + 2.9, p.seed.wrapping_add(97));
     let arm_ang =
         theta + p.hemi * (3.65 * (r + 0.055).ln() - p.phase) + p.seed_ang + 0.72 * (n_warp - 0.5);
-    let b2 = (0.5 + 0.5 * (2.0 * arm_ang).cos()).powf(1.85);
-    let b3 = (0.5 + 0.5 * (3.0 * arm_ang + 1.25 + 1.45 * r).cos()).powf(2.45);
+    let b2 = pow185_lut(0.5 + 0.5 * (2.0 * arm_ang).cos());
+    let b3 = pow245_lut(0.5 + 0.5 * (3.0 * arm_ang + 1.25 + 1.45 * r).cos());
     let outer = smoothstep(1.24 + 0.24 * (n_warp - 0.5), 0.16, r);
     let bands = (0.66 * b2 + 0.42 * b3) * outer * (0.40 + 0.80 * n_cell);
-    let shield = (-r2 * 5.8).exp() * (0.64 + 0.44 * n_cell);
+    let shield = exp_neg_lut(r2 * 5.8) * (0.64 + 0.44 * n_cell);
     let (eye_cut, wall) = eval_eye_structure(p, r, theta, n_cell);
     let core_dbz = wall * p.core_scale;
     let rain_dbz = shield * p.shield_scale + bands * p.band_scale;
@@ -234,7 +318,7 @@ pub(crate) fn sample_vortex_dbz(p: &VortexParams, dx_nm: f32, dy_nm: f32) -> f32
 #[inline(always)]
 fn wall_weight(d: f32) -> f32 {
     let d2 = d * d;
-    if d2 > 22.0 { 0.0 } else { (-d2).exp() }
+    if d2 > 22.0 { 0.0 } else { exp_neg_lut(d2) }
 }
 
 #[inline(always)]
@@ -319,20 +403,24 @@ pub(crate) fn sample_global_radar_dbz(report: Option<&RadarReport>, lat: f64, lo
     if val > 0.02 { 11.0 + val * 56.0 } else { 0.0 }
 }
 
-/// Hash the grid contents, including in-place updates with unchanged timestamps.
+/// Stable O(1) grid identity. Zero-stamp synthetic/test grids fall back to a
+/// content hash because they may be mutated in place without a timestamp.
 pub(super) fn report_grid_sig(report: Option<&RadarReport>) -> u64 {
     let Some(r) = report else { return 0 };
-    let hash = r
-        .global_grid
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |h, &byte| {
-            (h ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
+    let content = if r.radar_stamp == 0 {
+        r.global_grid
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |h, &byte| {
+                (h ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+    } else {
+        r.radar_stamp ^ (r.global_grid.as_ptr() as usize as u64)
+    };
     crate::holo::sig_hash(&[
         u64::from(r.global_w),
         u64::from(r.global_h),
         r.global_grid.len() as u64,
-        hash,
+        content,
     ])
 }
 

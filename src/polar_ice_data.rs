@@ -16,7 +16,14 @@ const MAPS: [[&[u8]; 2]; 3] = [
     ],
 ];
 pub(crate) const DATES: [&str; 3] = ["2023-05-01", "2012-09-16", "2023-09-16"];
-const SERIES: &str = include_str!("providers/fixtures/polar_ice/paired-extent.csv");
+const SERIES_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/paired-extent.csv.zlib"));
+
+fn series_csv() -> &'static str {
+    static SERIES: OnceLock<String> = OnceLock::new();
+    SERIES
+        .get_or_init(|| crate::asset_codec::inflate_zlib_str(SERIES_ZLIB))
+        .as_str()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IceCell {
@@ -122,7 +129,7 @@ fn read_day(line: &'static str) -> Day {
 
 pub(crate) fn series() -> &'static [Day] {
     static D: OnceLock<Vec<Day>> = OnceLock::new();
-    D.get_or_init(|| SERIES.lines().skip(1).map(read_day).collect())
+    D.get_or_init(|| series_csv().lines().skip(1).map(read_day).collect())
 }
 
 #[cfg(test)]

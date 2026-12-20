@@ -6,7 +6,11 @@
 //! besieged by 8 orbital intrusion reticles firing curved 3D Bezier laser tendrils, and
 //! defended by autonomous white-hat ICE interceptors and a hyper-luminance EMP purge column.
 use super::{BattlePhase, BattleSnap, OpsecColors, lerp_rgb, sim};
-use crate::{holo::fb::PixelFb, scenes::SceneState, theme};
+use crate::{
+    holo::{fb::PixelFb, stage25d::fill_scan_quad},
+    scenes::SceneState,
+    theme,
+};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -73,7 +77,7 @@ type P2 = (f32, f32);
 type P3 = (f32, f32, f32);
 type Rgb = [u8; 3];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Proj {
     xy: P2,
     z: f32,
@@ -221,50 +225,6 @@ fn along2(a: P2, b: P2, t: f32) -> P2 {
     (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
 }
 
-#[inline(always)]
-fn scan_short_x(v0: P2, v1: P2, v2: P2, py: f32) -> f32 {
-    if py < v1.1 && (v1.1 - v0.1) > 0.25 {
-        v0.0 + (v1.0 - v0.0) * ((py - v0.1) / (v1.1 - v0.1)).clamp(0.0, 1.0)
-    } else if (v2.1 - v1.1) > 0.25 {
-        v1.0 + (v2.0 - v1.0) * ((py - v1.1) / (v2.1 - v1.1)).clamp(0.0, 1.0)
-    } else {
-        v1.0
-    }
-}
-
-/// Even-row holographic scanline triangle fill (halves fill bandwidth & matches Geo-Relief glass).
-fn fill_scan_tri(fb: &mut PixelFb, a: P2, b: P2, c: P2, rgb: Rgb, al: u32) {
-    let mut pts = [a, b, c];
-    if pts[0].1 > pts[1].1 {
-        pts.swap(0, 1);
-    }
-    if pts[1].1 > pts[2].1 {
-        pts.swap(1, 2);
-    }
-    if pts[0].1 > pts[1].1 {
-        pts.swap(0, 1);
-    }
-    let [v0, v1, v2] = pts;
-    let total_dy = v2.1 - v0.1;
-    if total_dy < 0.25 {
-        return;
-    }
-    let y0 = ((v0.1.ceil().max(0.0) as usize) + 1) & !1;
-    let y1 = (v2.1.floor().max(0.0) as usize + 1).min(fb.h);
-    let inv_total = total_dy.recip();
-    for y in (y0..y1).step_by(2) {
-        let py = y as f32 + 0.5;
-        let xa = v0.0 + (v2.0 - v0.0) * ((py - v0.1) * inv_total).clamp(0.0, 1.0);
-        let xb = scan_short_x(v0, v1, v2, py);
-        let lo = xa.min(xb).ceil().max(0.0) as usize;
-        let hi = xa.max(xb).floor().max(0.0) as usize + 1;
-        // Thin, nearly vertical facets frequently cover no pixel centers.
-        if lo < hi {
-            fb.blend_span_u8(y, lo, hi, rgb, al);
-        }
-    }
-}
-
 pub fn render(
     buf: &mut Buffer,
     body: Rect,
@@ -325,7 +285,43 @@ struct Facet {
     depth: f32,
 }
 
+#[derive(Clone, Copy)]
+struct FacetShading {
+    dmg: f32,
+    fade: f32,
+    grazing: f32,
+}
+
 type Firewall = [[Facet; SEGMENTS]; LAYERS.len()];
+
+#[derive(Clone, Copy)]
+struct RingRibs {
+    dirs: [P2; SEGMENTS],
+    bottom: [Proj; SEGMENTS],
+    top: [Proj; SEGMENTS],
+}
+
+type FirewallRibs = [RingRibs; LAYERS.len()];
+
+fn firewall_rib_geometry(cam: &Cam, firewall: &Firewall) -> FirewallRibs {
+    std::array::from_fn(|layer| {
+        let spec = LAYERS[layer];
+        let y0 = spec.band_y - spec.half_h;
+        let y1 = spec.band_y + spec.half_h;
+        let mut ribs = RingRibs {
+            dirs: [(0.0, 1.0); SEGMENTS],
+            bottom: [Proj::default(); SEGMENTS],
+            top: [Proj::default(); SEGMENTS],
+        };
+        for (k, facet) in firewall[layer].iter().enumerate() {
+            let dir = facet.a0.sin_cos();
+            ribs.dirs[k] = dir;
+            ribs.bottom[k] = cam.project(radial(spec.radius, dir, y0));
+            ribs.top[k] = cam.project(radial(spec.radius, dir, y1));
+        }
+        ribs
+    })
+}
 
 fn firewall_geometry(cam: &Cam, time: f32) -> Firewall {
     let step = TAU / SEGMENTS as f32;
@@ -368,12 +364,13 @@ fn draw_gibson(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors) {
     let mut g = Gibson::new(fb, snap, cols);
     g.datum_field();
     let firewall = firewall_geometry(&g.cam, snap.time);
-    g.firewall_hemisphere(&firewall, false);
+    let ribs = firewall_rib_geometry(&g.cam, &firewall);
+    g.firewall_hemisphere(&firewall, &ribs, false);
     let blades = g.sorted_blades();
     g.monolith_ring(&blades, false);
     g.central_well();
     g.monolith_ring(&blades, true);
-    g.firewall_hemisphere(&firewall, true);
+    g.firewall_hemisphere(&firewall, &ribs, true);
     let tendrils = g.build_tendrils();
     g.draw_intrusion_siege(&tendrils);
     g.draw_ice_defense(&tendrils);
@@ -424,8 +421,7 @@ impl<'a> Gibson<'a> {
         if al == 0 {
             return;
         }
-        fill_scan_tri(self.fb, q[0], q[1], q[2], rgb, al);
-        fill_scan_tri(self.fb, q[0], q[2], q[3], rgb, al);
+        fill_scan_quad(self.fb, q, rgb, al);
     }
 
     fn ring3d(&mut self, r: f32, y: f32, circle: &[P2], rgb: Rgb, alpha: f32, add: bool) {
@@ -866,10 +862,10 @@ impl<'a> Gibson<'a> {
     // 4. FOUR CONCENTRIC GEODESIC FIREWALL ENERGY ENVELOPES
     // -------------------------------------------------------------------------
 
-    fn firewall_hemisphere(&mut self, firewall: &Firewall, front: bool) {
+    fn firewall_hemisphere(&mut self, firewall: &Firewall, ribs: &FirewallRibs, front: bool) {
         let order = if front { [3, 2, 1, 0] } else { [0, 1, 2, 3] };
         for layer in order {
-            self.draw_firewall_layer(layer, &firewall[layer], front);
+            self.draw_firewall_layer(layer, &firewall[layer], &ribs[layer], front);
         }
     }
 
@@ -889,7 +885,13 @@ impl<'a> Gibson<'a> {
         (dmg > thresh, dmg)
     }
 
-    fn draw_firewall_layer(&mut self, layer: usize, facets: &[Facet; SEGMENTS], front: bool) {
+    fn draw_firewall_layer(
+        &mut self,
+        layer: usize,
+        facets: &[Facet; SEGMENTS],
+        ribs: &RingRibs,
+        front: bool,
+    ) {
         let spec = LAYERS[layer];
         for (k, &facet) in facets.iter().enumerate() {
             if (facet.depth >= 0.0) != front {
@@ -901,7 +903,8 @@ impl<'a> Gibson<'a> {
                 self.draw_breached_facet(layer, k, facet.a0, facet.a1, fade);
             } else {
                 let grazing = (1.0 - (facet.depth.abs() / spec.radius.max(0.1)).min(1.0)).powi(2);
-                self.draw_intact_facet(layer, k, facet, dmg, fade, grazing);
+                let shading = FacetShading { dmg, fade, grazing };
+                self.draw_intact_facet(layer, k, facet, ribs, shading);
             }
         }
     }
@@ -911,24 +914,24 @@ impl<'a> Gibson<'a> {
         layer: usize,
         seg: usize,
         facet: Facet,
-        dmg: f32,
-        fade: f32,
-        grazing: f32,
+        ribs: &RingRibs,
+        shading: FacetShading,
     ) {
         let spec = LAYERS[layer];
-        let (y0, y1) = (spec.band_y - spec.half_h, spec.band_y + spec.half_h);
-        let d0 = facet.a0.sin_cos();
-        let d1 = facet.a1.sin_cos();
-        let b0 = self.cam.project(radial(spec.radius, d0, y0));
-        let b1 = self.cam.project(radial(spec.radius, d1, y0));
-        let t1 = self.cam.project(radial(spec.radius, d1, y1));
-        let t0 = self.cam.project(radial(spec.radius, d0, y1));
-        let col = self.layer_color(layer, dmg, spec.band_y);
-        let fill_a = ((0.062 + 0.120 * grazing) * fade * self.cam.low_boost).min(0.26);
+        let next = (seg + 1) % SEGMENTS;
+        let d0 = ribs.dirs[seg];
+        let d1 = ribs.dirs[next];
+        let b0 = ribs.bottom[seg];
+        let b1 = ribs.bottom[next];
+        let t1 = ribs.top[next];
+        let t0 = ribs.top[seg];
+        let col = self.layer_color(layer, shading.dmg, spec.band_y);
+        let fill_a =
+            ((0.062 + 0.120 * shading.grazing) * shading.fade * self.cam.low_boost).min(0.26);
         if fill_a > 0.036 {
             self.holo_quad([b0.xy, b1.xy, t1.xy, t0.xy], col, fill_a);
         }
-        let rail_a = (0.30 + 0.56 * fade + 0.16 * grazing).min(0.95);
+        let rail_a = (0.30 + 0.56 * shading.fade + 0.16 * shading.grazing).min(0.95);
         self.hairline(t0.xy, t1.xy, col, rail_a, true);
         self.hairline(b0.xy, b1.xy, col, rail_a * 0.85, true);
         self.hairline(b0.xy, t0.xy, col, rail_a * 0.64, true);
@@ -2038,7 +2041,7 @@ mod tests {
             [(20.8, 58.4), (21.3, 2.2), (21.5, 37.4)],
             [(15.2, 8.4), (50.1, 8.5), (4.0, 38.6)],
         ] {
-            fill_scan_tri(&mut actual, a, b, c, [218, 150, 24], 71);
+            crate::holo::stage25d::fill_scan_tri(&mut actual, a, b, c, [218, 150, 24], 71);
             expected.fill_tri_over(a, b, c, [218, 150, 24], 71.0 / 256.0);
         }
         for row in expected.rgba.chunks_mut(59 * 4).skip(1).step_by(2) {

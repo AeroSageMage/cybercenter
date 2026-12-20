@@ -1,7 +1,7 @@
 //! GAMMA BACKGROUND LAB — Keyless German BfS ODL / EURDEP ambient gamma dose-rate
 //! (`μSv/h`) WFS GeoJSON monitor with calibrated alpine/granite/coastal baseline cassette.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct GammaStation {
@@ -24,16 +24,9 @@ pub struct GammaSnapshot {
 
 pub fn fetch_live(agent: &ureq::Agent) -> GammaSnapshot {
     let url = "https://www.imis.bfs.de/ogc/opendata/ows?service=WFS&version=1.1.0&request=GetFeature&typeName=opendata:odlinfo_odl_1h_latest&outputFormat=application/json&maxFeatures=16";
-    let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(9)))
-        .build()
-        .call()
+    let Ok(val) =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, url, 2 * 1024 * 1024, 9)
     else {
-        return demo_gamma();
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
         return demo_gamma();
     };
     parse_bfs_odl(&val).unwrap_or_else(demo_gamma)

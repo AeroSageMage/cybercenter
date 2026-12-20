@@ -1,7 +1,7 @@
 //! OONI CENSORSHIP PRESSURE — Keyless Open Observatory of Network Interference
 //! (`api.ooni.io/api/v1/aggregation`) regional fault-plane interference census.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct OoniRegionCore {
@@ -25,16 +25,9 @@ pub struct OoniSnapshot {
 
 pub fn fetch_live(agent: &ureq::Agent) -> OoniSnapshot {
     let url = "https://api.ooni.io/api/v1/aggregation?axis_x=probe_cc&test_name=web_connectivity&limit=12";
-    let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(9)))
-        .build()
-        .call()
+    let Ok(val) =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, url, 2 * 1024 * 1024, 9)
     else {
-        return demo_ooni();
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
         return demo_ooni();
     };
     parse_ooni_aggregation(&val).unwrap_or_else(demo_ooni)

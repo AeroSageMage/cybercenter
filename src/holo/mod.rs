@@ -100,22 +100,21 @@ pub struct XformVert {
     pub _pad: f32,
 }
 
-/// Cached unit-sphere lookup entry for fast Globe / Solar rendering.
+/// Cached globe geometry. Keep f64 precision through final color truncation.
 #[derive(Clone, Copy, Default)]
 pub struct SphereTexel {
-    pub nz: f32,
+    pub nz: f64,
     pub lat_idx: u16,
     pub lon_idx: u16,
-    pub rim: u16,
-    pub angle_u16: u16,
-    pub limb_u16: u16,
+    pub rim: f64,
+    pub angle: f64,
     pub inside: bool,
 }
 
 #[derive(Default)]
 pub struct SphereLutCache {
-    pub sub_w: u16,
-    pub sub_h: u16,
+    pub sub_w: usize,
+    pub sub_h: usize,
     pub cells: Vec<SphereTexel>,
 }
 

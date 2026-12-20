@@ -5,13 +5,14 @@ use std::{
     cell::Cell,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{
-        Arc, Condvar, Mutex, OnceLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread,
 };
 
 const MAX_TOTAL_THREADS: usize = 6;
+const _: () = assert!(MAX_TOTAL_THREADS <= usize::BITS as usize);
 const WORKER_STACK_SIZE: usize = 256 * 1024;
 const SPIN_ITERS: usize = 1200;
 
@@ -29,8 +30,7 @@ struct JobSpec {
 }
 
 struct Shared {
-    state: Mutex<()>,
-    wake: Condvar,
+    has_panic: AtomicBool,
     generation: AtomicU64,
     completion: AtomicUsize,
     parked: AtomicUsize,
@@ -43,7 +43,7 @@ struct Shared {
 struct Pool {
     shared: Arc<Shared>,
     dispatch_lock: Mutex<()>,
-    workers: usize,
+    workers: Vec<thread::Thread>,
 }
 
 struct WorkerGuard(bool);
@@ -81,7 +81,7 @@ static POOL: OnceLock<Pool> = OnceLock::new();
 /// Number of persistent worker threads configured for parallel raster jobs.
 pub fn thread_count() -> usize {
     POOL.get()
-        .map_or_else(configured_thread_count, |pool| pool.workers)
+        .map_or_else(configured_thread_count, |pool| pool.workers.len())
 }
 
 /// Returns `true` while executing inside any pool-dispatched job.
@@ -96,8 +96,7 @@ fn pool() -> &'static Pool {
 impl Pool {
     fn new() -> Self {
         let shared = Arc::new(Shared {
-            state: Mutex::new(()),
-            wake: Condvar::new(),
+            has_panic: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             completion: AtomicUsize::new(0),
             parked: AtomicUsize::new(0),
@@ -106,18 +105,15 @@ impl Pool {
             job_parts: AtomicUsize::new(0),
             panic: Mutex::new(None),
         });
-        let mut workers = 0usize;
-        while workers < configured_thread_count() {
-            let index = workers;
+        let mut workers = Vec::new();
+        for index in 0..configured_thread_count() {
             let worker_shared = Arc::clone(&shared);
             let spawned = thread::Builder::new()
                 .name(format!("holo-pool-{index}"))
                 .stack_size(WORKER_STACK_SIZE)
                 .spawn(move || worker_loop(index, worker_shared));
-            if spawned.is_err() {
-                break;
-            }
-            workers += 1;
+            let Ok(handle) = spawned else { break };
+            workers.push(handle.thread().clone());
         }
         Self {
             shared,
@@ -133,15 +129,15 @@ impl Pool {
         if parts == 0 {
             return;
         }
-        if parts == 1 || self.workers == 0 || in_worker() {
+        if parts == 1 || self.workers.is_empty() || in_worker() {
             run_inline(parts, job);
             return;
         }
-        debug_assert!(parts <= self.workers + 1);
+        debug_assert!(parts <= self.workers.len() + 1);
         let permit = self.dispatch_lock.lock().unwrap();
         self.publish_job(parts, job);
         let main_result = invoke_catching(job, 0);
-        wait_completion(&self.shared, self.workers);
+        wait_completion(&self.shared, self.workers.len());
         let worker_panic = self.finish_batch();
         drop(permit);
         if let Some(payload) = main_result.err().or(worker_panic) {
@@ -159,7 +155,6 @@ impl Pool {
             .generation
             .load(Ordering::Relaxed)
             .wrapping_add(1);
-        *self.shared.panic.lock().unwrap() = None;
         self.shared.completion.store(0, Ordering::Release);
         self.shared
             .job_data
@@ -167,13 +162,19 @@ impl Pool {
         self.shared.job_call.store(call as usize, Ordering::Release);
         self.shared.job_parts.store(parts, Ordering::Release);
         self.shared.generation.store(generation, Ordering::SeqCst);
-        if self.shared.parked.load(Ordering::SeqCst) != 0 {
-            let _guard = self.shared.state.lock().unwrap();
-            self.shared.wake.notify_all();
+        let mut parked = self.shared.parked.load(Ordering::SeqCst);
+        while parked != 0 {
+            self.workers[parked.trailing_zeros() as usize].unpark();
+            parked &= parked - 1;
         }
     }
 
     fn finish_batch(&self) -> Option<PanicPayload> {
+        // The completion barrier precedes this read and the next publication.
+        if !self.shared.has_panic.load(Ordering::Acquire) {
+            return None;
+        }
+        self.shared.has_panic.store(false, Ordering::Relaxed);
         self.shared.panic.lock().unwrap().take()
     }
 }
@@ -182,7 +183,7 @@ fn worker_loop(index: usize, shared: Arc<Shared>) {
     IN_WORKER.with(|cell| cell.set(true));
     let mut seen = 0u64;
     loop {
-        seen = wait_for_generation(&shared, seen);
+        seen = wait_for_generation(&shared, seen, index);
         let job = load_job(&shared);
         if index + 1 < job.parts {
             let result = invoke_spec(job, index + 1);
@@ -194,7 +195,7 @@ fn worker_loop(index: usize, shared: Arc<Shared>) {
     }
 }
 
-fn wait_for_generation(shared: &Shared, seen: u64) -> u64 {
+fn wait_for_generation(shared: &Shared, seen: u64, index: usize) -> u64 {
     for _ in 0..SPIN_ITERS {
         let generation = shared.generation.load(Ordering::Acquire);
         if generation != seen {
@@ -202,19 +203,17 @@ fn wait_for_generation(shared: &Shared, seen: u64) -> u64 {
         }
         core::hint::spin_loop();
     }
-    park_for_generation(shared, seen)
-}
-
-fn park_for_generation(shared: &Shared, seen: u64) -> u64 {
-    let mut guard = shared.state.lock().unwrap();
-    shared.parked.fetch_add(1, Ordering::SeqCst);
+    // Paired SeqCst operations ensure we see publication or the publisher
+    // sees our bit. The unpark token survives a wake before park.
+    let bit = 1usize << index;
+    shared.parked.fetch_or(bit, Ordering::SeqCst);
     loop {
         let generation = shared.generation.load(Ordering::SeqCst);
         if generation != seen {
-            shared.parked.fetch_sub(1, Ordering::SeqCst);
+            shared.parked.fetch_and(!bit, Ordering::SeqCst);
             return generation;
         }
-        guard = shared.wake.wait(guard).unwrap();
+        thread::park();
     }
 }
 
@@ -248,6 +247,7 @@ fn store_worker_panic(shared: &Shared, payload: PanicPayload) {
         && panic_slot.is_none()
     {
         *panic_slot = Some(payload);
+        shared.has_panic.store(true, Ordering::Release);
     }
 }
 
@@ -288,7 +288,7 @@ fn parallel_workers(desired_parts: usize) -> usize {
     if desired_parts <= 1 || in_worker() {
         0
     } else {
-        pool().workers
+        pool().workers.len()
     }
 }
 
@@ -520,5 +520,19 @@ mod tests {
     #[test]
     fn configured_thread_count_is_bounded() {
         assert!(thread_count() < MAX_TOTAL_THREADS);
+    }
+
+    #[test]
+    fn parked_workers_wake_cleanly_across_idle_cycles() {
+        let mut sums = [0usize; 64];
+        for round in 1..=3usize {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            par_slices_mut(&mut sums, |i, slot| {
+                *slot = i * round;
+            });
+            for (i, &v) in sums.iter().enumerate() {
+                assert_eq!(v, i * round);
+            }
+        }
     }
 }

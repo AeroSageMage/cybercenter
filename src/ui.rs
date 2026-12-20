@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::{
     config::Widget,
@@ -19,6 +19,7 @@ type Sources = BTreeMap<String, Snapshot>;
 
 enum DisplaySnapshot<'a> {
     Borrowed(&'a Snapshot),
+    Shared(std::sync::Arc<Snapshot>),
     Generated(Box<Snapshot>),
 }
 
@@ -26,17 +27,21 @@ impl DisplaySnapshot<'_> {
     fn get(&self) -> &Snapshot {
         match self {
             Self::Borrowed(snapshot) => snapshot,
+            Self::Shared(snapshot) => snapshot,
             Self::Generated(snapshot) => snapshot,
         }
     }
 }
 
-type DisplaySlots<'a> = [Option<(&'static str, DisplaySnapshot<'a>)>; 3];
+type SourceKey = &'static str;
+type BorrowedSlots<'a> = [Option<(SourceKey, &'a Snapshot)>; 3];
+type DisplaySlots<'a> = [Option<(SourceKey, DisplaySnapshot<'a>)>; 3];
+type SharedSlots = [Option<(SourceKey, std::sync::Arc<Snapshot>)>; 3];
 
 enum ReadySources<'a> {
-    Borrowed([Option<(&'static str, &'a Snapshot)>; 3]),
+    Borrowed(BorrowedSlots<'a>),
+    Shared(SharedSlots),
     Mixed(Box<DisplaySlots<'a>>),
-    Owned(std::sync::Arc<Sources>),
 }
 
 impl SnapshotLookup for ReadySources<'_> {
@@ -46,11 +51,14 @@ impl SnapshotLookup for ReadySources<'_> {
                 .iter()
                 .flatten()
                 .find_map(|(name, s)| (*name == key).then_some(*s)),
+            Self::Shared(entries) => entries
+                .iter()
+                .flatten()
+                .find_map(|(name, s)| (*name == key).then_some(s.as_ref())),
             Self::Mixed(entries) => entries
                 .iter()
                 .flatten()
                 .find_map(|(name, snapshot)| (*name == key).then(|| snapshot.get())),
-            Self::Owned(entries) => entries.get(key),
         }
     }
     fn visit(&self, visitor: &mut dyn FnMut(&str, &Snapshot)) {
@@ -60,12 +68,16 @@ impl SnapshotLookup for ReadySources<'_> {
                     visitor(key, snapshot);
                 }
             }
+            Self::Shared(entries) => {
+                for (key, snapshot) in entries.iter().flatten() {
+                    visitor(key, snapshot.as_ref());
+                }
+            }
             Self::Mixed(entries) => {
                 for (key, snapshot) in entries.iter().flatten() {
                     visitor(key, snapshot.get());
                 }
             }
-            Self::Owned(entries) => entries.visit(visitor),
         }
     }
 }
@@ -109,7 +121,7 @@ enum FlightMatches<'a> {
     Filtered(Vec<&'a Point>),
 }
 
-impl<'a> FlightMatches<'a> {
+impl FlightMatches<'_> {
     fn len(&self) -> usize {
         match self {
             Self::All(feed, lookup) => feed.len() + lookup.len(),
@@ -117,10 +129,9 @@ impl<'a> FlightMatches<'a> {
         }
     }
 
-    fn get(&self, i: usize) -> Option<&'a Point> {
+    fn get(&self, i: usize) -> Option<&Point> {
         match self {
-            Self::All(feed, _) if i < feed.len() => feed.get(i),
-            Self::All(feed, lookup) => lookup.get(i - feed.len()),
+            Self::All(feed, lookup) => feed.get(i).or_else(|| lookup.get(i - feed.len())),
             Self::Filtered(rows) => rows.get(i).copied(),
         }
     }
@@ -2167,87 +2178,58 @@ fn instance_snapshots<'a>(
     if state.mode == Mode::Default {
         return ready_default_sources(state, widget, snapshots);
     }
-    let can_cache_demo =
-        state.mode == Mode::Demo && (widget.kind != Kind::Moon || !snapshots.contains_key("moon"));
-    if can_cache_demo {
-        let tick = widget_tick(state, widget);
-        let q_tick = match widget.kind {
-            Kind::Moon
-            | Kind::AuroralOval
-            | Kind::EarthContactSheet
-            | Kind::RadioAbsorption
-            | Kind::FireballArchive
-            | Kind::ExoplanetAtlas
-            | Kind::FlybyDesk
-            | Kind::Magnetometer
-            | Kind::EarthRotation
-            | Kind::DartTsunami
-            | Kind::SoundingDesk
-            | Kind::MarsRelief
-            | Kind::EclipseShadow
-            | Kind::OceanDrifters
-            | Kind::SolarButterfly
-            | Kind::SaturnOccultation
-            | Kind::SubsurfaceLab
-            | Kind::PolarIce
-            | Kind::OceanCargo
-            | Kind::CanyonRelief
-            | Kind::TransitLab
-            | Kind::Ridgecrest
-            | Kind::Whodis
-            | Kind::Coastal
-            | Kind::GridPulse
-            | Kind::RiverGauge
-            | Kind::AirQuality
-            | Kind::StatusDeck
-            | Kind::WaveWatch
-            | Kind::YieldCurve
-            | Kind::ReleaseRadar => 0,
-            Kind::System | Kind::Stocks | Kind::Weather | Kind::Solar => tick / 30,
-            Kind::Satellites
-            | Kind::Flights
-            | Kind::Threats
-            | Kind::GlobalThreats
-            | Kind::Globe
-            | Kind::Probe => tick,
-            _ => 0,
-        };
-        let sig = demo_cache_key(widget.kind.config_key(), widget, state.seed, q_tick);
-        if let Some(hit) = demo_sources_get(sig) {
-            return ReadySources::Owned(hit);
-        }
-        let arc = std::sync::Arc::new(widget_snapshots(state, widget, snapshots));
-        demo_sources_put(sig, &arc);
-        return ReadySources::Owned(arc);
+    ready_demo_sources(state, widget, snapshots)
+}
+
+fn ready_demo_sources<'a>(
+    state: &ViewState,
+    widget: &Widget,
+    snapshots: &'a Sources,
+) -> ReadySources<'a> {
+    let mut keys = widget_source_keys(widget.kind, state.mode);
+    keys.sort_unstable();
+    let tick = widget_tick(state, widget);
+    if snapshots.is_empty() {
+        return ReadySources::Shared(keys.map(|key| {
+            let key = key?;
+            Some((key, instance_demo_shared(key, widget, state.seed, tick)))
+        }));
     }
-    ReadySources::Owned(std::sync::Arc::new(widget_snapshots(
-        state, widget, snapshots,
-    )))
+    ReadySources::Mixed(Box::new(keys.map(|key| {
+        let key = key?;
+        let raw = raw_widget_snapshot(snapshots, widget, key);
+        let live_only = live_only_source(key);
+        let snap = if let Some(found) = raw.filter(|s| live_only || s.has_observations()) {
+            DisplaySnapshot::Borrowed(found)
+        } else {
+            demo_display_snapshot(
+                key,
+                widget,
+                state.seed,
+                tick,
+                raw.and_then(|s| s.error.as_deref()),
+            )
+        };
+        Some((key, snap))
+    })))
 }
 
-fn demo_sources_get(sig: u64) -> Option<std::sync::Arc<Sources>> {
-    DEMO_SOURCES.with(|cache| {
-        let borrow = cache.borrow();
-        let slot = (sig as usize) & 31;
-        borrow[slot]
-            .as_ref()
-            .filter(|(k, _)| *k == sig)
-            .map(|(_, s)| std::sync::Arc::clone(s))
-    })
-}
-
-fn demo_sources_put(sig: u64, sources: &std::sync::Arc<Sources>) {
-    DEMO_SOURCES.with(|cache| {
-        let slot = (sig as usize) & 31;
-        cache.borrow_mut()[slot] = Some((sig, std::sync::Arc::clone(sources)));
-    });
-}
-
-type DemoSourcesSlot = Option<(u64, std::sync::Arc<Sources>)>;
-
-thread_local! {
-    static DEMO_SOURCES: std::cell::RefCell<[DemoSourcesSlot; 32]> =
-        std::cell::RefCell::new(std::array::from_fn(|_| None));
+fn demo_display_snapshot<'a>(
+    key: &str,
+    widget: &Widget,
+    seed: u64,
+    tick: u64,
+    error: Option<&str>,
+) -> DisplaySnapshot<'a> {
+    let shared = instance_demo_shared(key, widget, seed, tick);
+    match error {
+        None => DisplaySnapshot::Shared(shared),
+        Some(err) => {
+            let mut owned = (*shared).clone();
+            owned.error = Some(err.to_owned());
+            DisplaySnapshot::Generated(Box::new(owned))
+        }
+    }
 }
 
 fn widget_tick(state: &ViewState, widget: &Widget) -> u64 {
@@ -2299,10 +2281,7 @@ fn ready_default_sources<'a>(
         let snapshot = match choice {
             Choice::Borrow(snapshot) => DisplaySnapshot::Borrowed(snapshot),
             Choice::Generate(error) => {
-                let mut snapshot =
-                    instance_demo(key, widget, state.seed, widget_tick(state, widget));
-                snapshot.error = error.map(str::to_owned);
-                DisplaySnapshot::Generated(Box::new(snapshot))
+                demo_display_snapshot(key, widget, state.seed, widget_tick(state, widget), error)
             }
         };
         Some((key, snapshot))
@@ -2393,21 +2372,43 @@ fn raw_widget_snapshot<'a>(
         snapshots.get(&format!("{}:{key}", widget.id))
     }
 }
-fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
-    let q_tick = match key {
-        "moon" | "aurora" | "drap" | "earth-epic" | "exoplanets" | "fireballs" | "flyby"
-        | "magnetometer" | "earth_rotation" | "dart" | "sounding" | "drifters" | "coastal"
-        | "grid" | "river" | "air" | "service-status" | "wave" | "treasury" | "releases" => 0,
+fn demo_q_tick(key: &str, tick: u64) -> u64 {
+    match key {
+        "satellites" | "flights" | "threats" => tick,
+        "probe" => tick / 6,
         "system" | "stocks" | "weather" | "solar" | "seismology" | "radar" => tick / 30,
-        _ => tick,
-    };
+        _ => 0,
+    }
+}
+
+fn instance_demo_shared(
+    key: &str,
+    widget: &crate::config::Widget,
+    seed: u64,
+    tick: u64,
+) -> std::sync::Arc<Snapshot> {
+    let q_tick = demo_q_tick(key, tick);
     let sig = demo_cache_key(key, widget, seed, q_tick);
     if let Some(cached) = demo_cache_get(sig) {
         return cached;
     }
-    let built = build_instance_demo(key, widget, seed, tick);
+    let built = std::sync::Arc::new(build_instance_demo(key, widget, seed, tick));
     demo_cache_put(sig, &built);
     built
+}
+
+fn instance_demo(key: &str, widget: &crate::config::Widget, seed: u64, tick: u64) -> Snapshot {
+    (*instance_demo_shared(key, widget, seed, tick)).clone()
+}
+
+fn hash_probe_spec(p: &crate::probe::ProbeSpec, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    p.name.hash(h);
+    p.unit.hash(h);
+    p.warn_above.map(f64::to_bits).hash(h);
+    p.crit_above.map(f64::to_bits).hash(h);
+    p.warn_below.map(f64::to_bits).hash(h);
+    p.crit_below.map(f64::to_bits).hash(h);
 }
 
 fn demo_cache_key(key: &str, widget: &crate::config::Widget, seed: u64, q_tick: u64) -> u64 {
@@ -2416,49 +2417,56 @@ fn demo_cache_key(key: &str, widget: &crate::config::Widget, seed: u64, q_tick: 
     key.hash(&mut h);
     seed.hash(&mut h);
     q_tick.hash(&mut h);
-    widget.id.hash(&mut h);
-    widget.symbols.hash(&mut h);
-    widget.satellites.hash(&mut h);
-    if widget.kind == Kind::StatusDeck {
-        widget.status_services.hash(&mut h);
-    }
-    if widget.kind == Kind::ReleaseRadar {
-        widget.release_repos.hash(&mut h);
-    }
-    if widget.kind == Kind::WaveWatch {
-        widget.wave_station.hash(&mut h);
-    }
-    for c in &widget.cities {
-        c.name.hash(&mut h);
-    }
-    if let Some(p) = &widget.probe {
-        p.name.hash(&mut h);
-        p.unit.hash(&mut h);
+    match key {
+        "stocks" => widget.symbols.hash(&mut h),
+        "satellites" => widget.satellites.hash(&mut h),
+        "weather" | "air" => {
+            for c in &widget.cities {
+                c.name.hash(&mut h);
+            }
+        }
+        "service-status" => widget.status_services.hash(&mut h),
+        "releases" => widget.release_repos.hash(&mut h),
+        "wave" => widget.wave_station.hash(&mut h),
+        "probe" => {
+            if let Some(p) = &widget.probe {
+                hash_probe_spec(p, &mut h);
+            }
+        }
+        _ => {}
     }
     h.finish()
 }
 
-fn demo_cache_get(sig: u64) -> Option<Snapshot> {
-    DEMO_CACHE.with(|cache| {
-        let borrow = cache.borrow();
-        let slot = (sig as usize) & 31;
-        borrow[slot]
-            .as_ref()
-            .filter(|(k, _)| *k == sig)
-            .map(|(_, s)| s.clone())
-    })
+#[derive(Default)]
+struct DemoCache {
+    entries: HashMap<u64, std::sync::Arc<Snapshot>>,
+    order: VecDeque<u64>,
 }
 
-fn demo_cache_put(sig: u64, snap: &Snapshot) {
+const DEMO_CACHE_CAP: usize = 128;
+
+fn demo_cache_get(sig: u64) -> Option<std::sync::Arc<Snapshot>> {
+    DEMO_CACHE.with(|cache| cache.borrow().entries.get(&sig).cloned())
+}
+
+fn demo_cache_put(sig: u64, snap: &std::sync::Arc<Snapshot>) {
     DEMO_CACHE.with(|cache| {
-        let slot = (sig as usize) & 31;
-        cache.borrow_mut()[slot] = Some((sig, snap.clone()));
+        let mut c = cache.borrow_mut();
+        if c.entries.insert(sig, std::sync::Arc::clone(snap)).is_none() {
+            c.order.push_back(sig);
+            while c.entries.len() > DEMO_CACHE_CAP {
+                if let Some(old) = c.order.pop_front() {
+                    c.entries.remove(&old);
+                }
+            }
+        }
     });
 }
 
 thread_local! {
-    static DEMO_CACHE: std::cell::RefCell<[Option<(u64, Snapshot)>; 32]> =
-        std::cell::RefCell::new(std::array::from_fn(|_| None));
+    static DEMO_CACHE: std::cell::RefCell<DemoCache> =
+        std::cell::RefCell::new(DemoCache::default());
 }
 
 fn build_instance_demo(

@@ -274,9 +274,11 @@ fn fixture_station_name(id: &str) -> String {
     }
 }
 
+const TOHOKU_WINDOW_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/window.json.zlib"));
+
 fn parse_tohoku_fixture() -> Arc<Array> {
-    let doc: FixtureDoc =
-        serde_json::from_str(include_str!("fixtures/dart/window.json")).expect("valid DART JSON");
+    let raw = crate::asset_codec::inflate_zlib_str(TOHOKU_WINDOW_ZLIB);
+    let doc: FixtureDoc = serde_json::from_str(&raw).expect("valid DART JSON");
     let mut buoys: [Option<Buoy>; 3] = [None, None, None];
     for (i, st) in doc.stations.into_iter().enumerate() {
         let samples = st

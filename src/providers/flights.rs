@@ -6,7 +6,6 @@ use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
-use std::time::Duration;
 
 const VECTOR_LIMIT: usize = 4000;
 const FEET_TO_METERS: f64 = 0.3048;
@@ -88,20 +87,16 @@ enum LookupKind {
 /// Looks up one flight, registration, transponder id, or squawk through adsb.lol.
 pub(crate) fn lookup_flight(query: &str) -> Result<Vec<Point>, String> {
     let query = lookup_query(query)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .user_agent("cybercenter/1.5 (personal terminal dashboard)")
-        .build()
-        .into();
+    let agent = super::http::shared_agent();
     match lookup_kind(&query) {
-        LookupKind::Hex => lookup_endpoint(&agent, "hex", &query),
-        LookupKind::Squawk => lookup_endpoint(&agent, "squawk", &query),
+        LookupKind::Hex => lookup_endpoint(agent, "hex", &query),
+        LookupKind::Squawk => lookup_endpoint(agent, "squawk", &query),
         LookupKind::Aircraft => {
-            let callsign = lookup_endpoint(&agent, "callsign", &query);
+            let callsign = lookup_endpoint(agent, "callsign", &query);
             if matches!(&callsign, Ok(points) if !points.is_empty()) {
                 callsign
             } else {
-                lookup_endpoint(&agent, "reg", &query)
+                lookup_endpoint(agent, "reg", &query)
             }
         }
     }
@@ -132,7 +127,8 @@ fn lookup_kind(query: &str) -> LookupKind {
 
 fn lookup_endpoint(agent: &ureq::Agent, kind: &str, query: &str) -> Result<Vec<Point>, String> {
     let url = format!("https://api.adsb.lol/v2/{kind}/{query}");
-    let (raw, _, _) = get(agent, &url, 1024 * 1024).map_err(|error| error.message)?;
+    let raw =
+        super::http::get_text_bounded(agent, &url, 1024 * 1024).map_err(|error| error.message)?;
     parse_adsb(&raw)
         .map(|(points, _)| points)
         .map_err(|error| error.message)

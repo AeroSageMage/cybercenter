@@ -210,10 +210,64 @@ impl PixelFb {
         }
     }
 
+    /// Present pairs of RGB rows at the area's origin, clipping to both surfaces.
+    pub fn present_halfblock(
+        &self,
+        buf: &mut ratatui::buffer::Buffer,
+        area: ratatui::layout::Rect,
+    ) {
+        let clip = area.intersection(buf.area);
+        if clip.is_empty() || self.w == 0 {
+            return;
+        }
+        let x0 = usize::from(clip.x - area.x).min(self.w);
+        let y0 = usize::from(clip.y - area.y);
+        let width = usize::from(clip.width).min(self.w - x0);
+        let pixels = self.rgba.as_chunks::<4>().0;
+        let rows = pixels
+            .chunks_exact(2 * self.w)
+            .skip(y0)
+            .take(usize::from(clip.height));
+        for (y, pair) in rows.enumerate() {
+            let (upper, lower) = pair.split_at(self.w);
+            let dst = (usize::from(clip.y - buf.area.y) + y) * usize::from(buf.area.width)
+                + usize::from(clip.x - buf.area.x);
+            for (cell, (t, b)) in buf.content[dst..dst + width]
+                .iter_mut()
+                .zip(upper[x0..].iter().zip(&lower[x0..]))
+            {
+                cell.set_symbol("▀")
+                    .set_fg(Color::Rgb(t[0], t[1], t[2]))
+                    .set_bg(Color::Rgb(b[0], b[1], b[2]));
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn blip_visible(&self, x: isize, y: isize, rad: isize) -> bool {
+        // Include the two glints, one pixel beyond the horizontal tips.
+        (-rad - 1..self.w as isize + rad + 1).contains(&x)
+            && (-rad..self.h as isize + rad).contains(&y)
+    }
+
     /// Crisp pixel-art diamond/square target blip with bright core and 1px chromatic glint.
     pub fn pixel_blip(&mut self, cx: f32, cy: f32, rgb: [u8; 3], core: [u8; 3], rad: isize) {
         let icx = cx.round() as isize;
         let icy = cy.round() as isize;
+        if self.blip_visible(icx, icy, rad) {
+            self.stamp_blip(icx, icy, rgb, core, rad);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn stamp_blip(
+        &mut self,
+        icx: isize,
+        icy: isize,
+        rgb: [u8; 3],
+        core: [u8; 3],
+        rad: isize,
+    ) {
         for dy in -rad..=rad {
             let Some(uy) = usize::try_from(icy + dy).ok().filter(|&y| y < self.h) else {
                 continue;
@@ -226,6 +280,11 @@ impl PixelFb {
                 }
             }
         }
+        self.blip_glints(icx, icy, rgb, rad);
+    }
+
+    #[inline]
+    pub(crate) fn blip_glints(&mut self, icx: isize, icy: isize, rgb: [u8; 3], rad: isize) {
         if let Ok(uy) = usize::try_from(icy) {
             for s in [-1isize, 1] {
                 if let Ok(ux) = usize::try_from(icx + s * (rad + 1)) {
@@ -650,8 +709,22 @@ impl<'a> LineStripe<'a> {
         let xs = p0.0.floor().max(0.0) as usize;
         let xe = (p1.0.ceil().max(0.0) as usize).min(self.w.saturating_sub(1));
         let pixels = self.rgba.as_chunks_mut::<4>().0;
+        let y_at = |x: usize| p0.1 + (x as f32 + 0.5 - p0.0) * slope - 0.5;
+        // The affine y is monotone. Both Wu samples must fit at each end.
+        let inside = self.y_off as f32..self.y_end as f32 - 1.0;
+        if inside.contains(&y_at(xs)) && inside.contains(&y_at(xe)) {
+            for x in xs..=xe {
+                let y = y_at(x);
+                let yi = y as usize;
+                let frac = ((y - yi as f32) * 256.0) as u32;
+                let i = (yi - self.y_off) * self.w + x;
+                simd_fb::blend::<ADD>(&mut pixels[i], rgb, ((256 - frac) * a_base) >> 8);
+                simd_fb::blend::<ADD>(&mut pixels[i + self.w], rgb, (frac * a_base) >> 8);
+            }
+            return;
+        }
         for x in xs..=xe {
-            let y = p0.1 + (x as f32 + 0.5 - p0.0) * slope - 0.5;
+            let y = y_at(x);
             let yi = y.floor() as isize;
             let frac = ((y - yi as f32) * 256.0) as u32;
             if (self.y_off..self.y_end).contains(&(yi as usize)) {
@@ -1402,6 +1475,7 @@ struct LineBand {
     scale: f32,
     short: bool,
     error: f32,
+    gain_error: f32,
     cutoff: f32,
 }
 
@@ -1456,6 +1530,8 @@ impl LineBand {
             cutoff,
             short,
             error,
+            // Edge slope is one, halo slope is bounded by 0.44 / radius.
+            gain_error: scale * (error * (0.44 * inv_gr).max(1.0) + 8.0 * f32::EPSILON),
         }
     }
 
@@ -1473,26 +1549,37 @@ impl LineBand {
         if d >= self.cutoff + self.error {
             return 0;
         }
-        let (dx, dy) = (p.0 - self.a.0, p.1 - self.a.1);
         if !self.short && interior {
-            // Long lines historically rounded each dot product independently.
-            return self.coverage((dx * self.n.0 + dy * self.n.1).abs());
+            return self.interior_weight(p, d, 0.0);
         }
+        let (dx, dy) = (p.0 - self.a.0, p.1 - self.a.1);
         let t = (dx * self.dxy.0 + dy * self.dxy.1) * self.inv_len2;
         if !(0.0..=1.0).contains(&t) {
             return self.coverage(self.seg_dist(p, t.clamp(0.0, 1.0)));
         }
-        if !self.short {
-            return self.coverage((dx * self.n.0 + dy * self.n.1).abs());
+        self.interior_weight(p, d, t)
+    }
+
+    #[inline(always)]
+    fn interior_weight(&self, p: (f32, f32), d: f32, t: f32) -> u32 {
+        if d <= self.hw - self.error {
+            return (self.scale as u32).min(256);
         }
-        // The old short path rounded the projection before taking its
-        // length. Only resolve that length if truncation can see the error.
-        let lo = self.coverage(d + self.error);
-        if lo == self.coverage(d - self.error) {
-            lo
+        // Only recompute the original distance near the discontinuous core
+        // edge or when accumulated roundoff could change integer coverage.
+        if d > self.hw + self.error && self.gain_error < 0.5 {
+            let gain = stroke_weight_fast(d, self.hw, self.inv_gr) * self.scale;
+            let lo = (gain - self.gain_error) as u32;
+            if lo == (gain + self.gain_error) as u32 {
+                return lo.min(256);
+            }
+        }
+        let exact = if self.short {
+            self.seg_dist(p, t)
         } else {
-            self.coverage(self.seg_dist(p, t))
-        }
+            ((p.0 - self.a.0) * self.n.0 + (p.1 - self.a.1) * self.n.1).abs()
+        };
+        self.coverage(exact)
     }
 
     #[inline(always)]
@@ -1874,6 +1961,22 @@ mod tests {
             *c = (i * 137 + i / 11) as u8;
         }
         fb
+    }
+
+    #[test]
+    fn halfblock_clips_to_buffer_origin_and_complete_pairs() {
+        use ratatui::{buffer::Buffer, layout::Rect};
+        let mut buf = Buffer::empty(Rect::new(4, 3, 3, 2));
+        let mut fb = PixelFb::default();
+        fb.resize_fill_bg(3, 5, [1, 2, 3]);
+        fb.set_px(1, 2, 4, 5, 6, 255);
+        fb.set_px(1, 3, 7, 8, 9, 255);
+        fb.present_halfblock(&mut buf, Rect::new(3, 2, 5, 4));
+        assert_eq!(buf.content[0].symbol(), "▀");
+        assert_eq!(buf.content[0].fg, Color::Rgb(4, 5, 6));
+        assert_eq!(buf.content[0].bg, Color::Rgb(7, 8, 9));
+        assert_eq!(buf.content[2].symbol(), " ");
+        assert_eq!(buf.content[3].symbol(), " ");
     }
 
     fn assert_pixels(got: &PixelFb, expected: &PixelFb) {

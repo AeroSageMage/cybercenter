@@ -2,7 +2,7 @@
 //! Queries keyless RIPEstat prefix `bgp-updates` (preserving withdrawals!),
 //! on-demand `rpki-validation`, and Georgia Tech IODA v2 outage alerts.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct BgpPrefixEvent {
@@ -90,14 +90,7 @@ fn fetch_ripestat_prefix(
     org: &str,
 ) -> Option<BgpPrefixEvent> {
     let url = format!("https://stat.ripe.net/data/bgp-updates/data.json?resource={prefix}");
-    let mut resp = agent
-        .get(&url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .call()
-        .ok()?;
-    let val: serde_json::Value = resp.body_mut().read_json().ok()?;
+    let val = http::get_json_bounded::<serde_json::Value>(agent, &url, 4 * 1024 * 1024).ok()?;
     let updates = val["data"]["updates"].as_array()?;
     let mut ann = 0u32;
     let mut wdr = 0u32;
@@ -141,16 +134,9 @@ fn fetch_rpki_state(agent: &ureq::Agent, asn: u32, prefix: &str) -> &'static str
     let url = format!(
         "https://stat.ripe.net/data/rpki-validation/data.json?resource={asn}&prefix={prefix}"
     );
-    let Ok(mut resp) = agent
-        .get(&url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .build()
-        .call()
+    let Ok(val) =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, &url, 4 * 1024 * 1024, 4)
     else {
-        return "UNKNOWN";
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
         return "UNKNOWN";
     };
     match val["data"]["status"].as_str().unwrap_or("") {

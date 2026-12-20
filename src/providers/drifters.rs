@@ -172,8 +172,11 @@ fn parse_gdp_row(line: &str) -> Option<(String, Fix)> {
     ))
 }
 
+const ATLANTIC_2012_ZLIB: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/north-atlantic-2012.csv.zlib"));
+
 fn parse_atlantic_2012_fixture() -> Arc<DrifterArray> {
-    let body = include_str!("fixtures/drifters/north-atlantic-2012.csv");
+    let body = crate::asset_codec::inflate_zlib_str(ATLANTIC_2012_ZLIB);
     let mut grouped: BTreeMap<String, Vec<Fix>> = BTreeMap::new();
     for line in body.lines().skip(2) {
         if let Some((id, fix)) = parse_gdp_row(line) {

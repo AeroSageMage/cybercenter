@@ -148,6 +148,7 @@ thread_local! {
     static BRAILLE_SCRATCH: RefCell<BrailleGrid> = RefCell::new(BrailleGrid::default());
 }
 
+#[inline]
 pub fn with_braille<R>(
     area: Rect,
     buf: &mut Buffer,
@@ -155,13 +156,28 @@ pub fn with_braille<R>(
     reduced_color: bool,
     draw: impl FnOnce(&mut BrailleGrid) -> R,
 ) -> R {
+    let mut draw = Some(draw);
+    let mut out = None;
+    with_braille_in(area, buf, ascii, reduced_color, &mut |grid| {
+        out = Some(draw.take().expect("Braille draw closure consumed")(grid));
+    });
+    out.expect("Braille draw closure must run")
+}
+
+#[inline(never)]
+fn with_braille_in(
+    area: Rect,
+    buf: &mut Buffer,
+    ascii: bool,
+    reduced_color: bool,
+    draw: &mut dyn FnMut(&mut BrailleGrid),
+) {
     BRAILLE_SCRATCH.with(|cell| {
         let mut grid = cell.borrow_mut();
         grid.begin(area);
-        let out = draw(&mut grid);
+        draw(&mut grid);
         grid.paint(buf, ascii, reduced_color);
-        out
-    })
+    });
 }
 
 impl BrailleGrid {

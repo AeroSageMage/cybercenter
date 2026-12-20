@@ -22,8 +22,10 @@ use crate::{
 use ratatui::{buffer::Buffer, layout::Rect, style::Color, text::Span};
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::RefCell,
     f32::consts::TAU as TAU_F32,
     f64::consts::PI,
+    rc::Rc,
     sync::{Arc, OnceLock},
 };
 
@@ -543,6 +545,28 @@ fn build_ramp_lut(pal: Palette, dim: bool) -> RampLut {
         };
     }
     RampLut { entries }
+}
+
+type RampLutCache = Vec<((u32, bool), Rc<RampLut>)>;
+
+thread_local! {
+    static RAMP_LUT_CACHE: RefCell<RampLutCache> = const { RefCell::new(Vec::new()) };
+}
+
+fn cached_ramp_lut(pal: Palette, dim: bool) -> Rc<RampLut> {
+    let key = (holo::palette_hash(pal), dim);
+    RAMP_LUT_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+            return Rc::clone(&cache[pos].1);
+        }
+        let lut = Rc::new(build_ramp_lut(pal, dim));
+        if cache.len() >= 16 {
+            cache.remove(0);
+        }
+        cache.push((key, Rc::clone(&lut)));
+        lut
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1250,9 +1274,9 @@ fn render_legend(buf: &mut Buffer, r: Rect, ctrl: AuroraCtrl, flags: (bool, bool
     if caveat.is_empty() {
         return;
     }
-    let lut = build_ramp_lut(theme::pal(), dim);
+    let lut = cached_ramp_lut(theme::pal(), dim);
     let budget = w.saturating_sub(caveat.len() + 1);
-    let x = draw_legend_prefix(buf, r, budget, &lut, (ascii, reduced));
+    let x = draw_legend_prefix(buf, r, budget, lut.as_ref(), (ascii, reduced));
     let cav_str = format!(" {caveat}");
     let cav_rect = Rect::new(x, r.y, r.right().saturating_sub(x), 1);
     write(buf, cav_rect, &cav_str, bold(AMBER));
@@ -1311,7 +1335,7 @@ fn render_visual_slot(
         holo::register_rect(plot);
     } else {
         let flags = (dim, state.ascii, state.reduced_color);
-        render_fallback(buf, plot, model, ctrl, obs, flags);
+        render_fallback_with_sig(buf, plot, model, ctrl, obs, flags, sig);
     }
 }
 
@@ -1375,12 +1399,12 @@ fn render_gpu(
     }
     let pal = theme::pal();
     let style = build_disc_style(pal, dim);
-    let lut = build_ramp_lut(pal, dim);
+    let lut = cached_ramp_lut(pal, dim);
     fb::draw_cockpit_backdrop(pix);
     match ctrl.view {
-        AuroraView::DualPoles => render_dual_gpu(pix, model, ctrl, &style, &lut, obs),
+        AuroraView::DualPoles => render_dual_gpu(pix, model, ctrl, &style, lut.as_ref(), obs),
         AuroraView::NorthDetail | AuroraView::SouthDetail => {
-            render_detail_gpu(pix, model, ctrl, &style, &lut, obs);
+            render_detail_gpu(pix, model, ctrl, &style, lut.as_ref(), obs);
         }
     }
     stage25d::draw_chamber_frame(pix, style.edge, style.sec);
@@ -1567,19 +1591,29 @@ fn fill_disc_pixels(
     let y1 = ((geom.cy + geom.r + 1.0).ceil() as usize).min(pix.h);
     let x0 = (geom.cx - geom.r - 1.0).floor().max(0.0) as usize;
     let x1 = ((geom.cx + geom.r + 1.0).ceil() as usize).min(pix.w);
-    let inv_r = f64::from(geom.r.recip());
-    for y in y0..y1 {
-        let ny = (y as f64 + 0.5 - f64::from(geom.cy)) * inv_r;
-        for x in x0..x1 {
-            let nx = (x as f64 + 0.5 - f64::from(geom.cx)) * inv_r;
-            if nx * nx + ny * ny > 1.0 {
-                continue;
-            }
-            let geo = rotate_to_geo(nx, ny, geom.south, sin_y, cos_y);
-            let rgb = shade_polar_texel(model, mask, sun, geom.south, geo, y, style, lut);
-            pix.set_px(x, y, rgb[0], rgb[1], rgb[2], 255);
-        }
+    if x0 >= x1 || y0 >= y1 {
+        return;
     }
+    let inv_r = f64::from(geom.r.recip());
+    let stride = pix.w * 4;
+    let rows = &mut pix.rgba[y0 * stride..y1 * stride];
+    holo::pool::par_rows_mut(rows, stride, 1, 8, |sy, stripe| {
+        for (local_y, row) in stripe.chunks_exact_mut(stride).enumerate() {
+            let y = y0 + sy + local_y;
+            let ny = (y as f64 + 0.5 - f64::from(geom.cy)) * inv_r;
+            let pixels = row.as_chunks_mut::<4>().0;
+            for (xi, px) in pixels[x0..x1].iter_mut().enumerate() {
+                let x = x0 + xi;
+                let nx = (x as f64 + 0.5 - f64::from(geom.cx)) * inv_r;
+                if nx * nx + ny * ny > 1.0 {
+                    continue;
+                }
+                let geo = rotate_to_geo(nx, ny, geom.south, sin_y, cos_y);
+                let rgb = shade_polar_texel(model, mask, sun, geom.south, geo, y, style, lut);
+                *px = [rgb[0], rgb[1], rgb[2], 255];
+            }
+        }
+    });
 }
 
 #[inline]
@@ -1588,6 +1622,40 @@ fn rotate_to_geo(nx: f64, ny: f64, south: bool, sin_y: f64, cos_y: f64) -> (f64,
         (nx * cos_y - ny * sin_y, ny * cos_y + nx * sin_y)
     } else {
         (nx * cos_y + ny * sin_y, ny * cos_y - nx * sin_y)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PolarTexel {
+    lat: f64,
+    lon: f64,
+    val: f32,
+    sin_el: f32,
+}
+
+fn sample_polar_texel(
+    model: &AuroraForecast,
+    sun: Vec3,
+    south: bool,
+    geo: (f64, f64),
+) -> PolarTexel {
+    let (nx_geo, ny_geo) = geo;
+    let r = nx_geo.hypot(ny_geo).min(1.0);
+    let abs_lat = 90.0 - r * LAT_SPAN;
+    let lat = if south { -abs_lat } else { abs_lat };
+    let y_axis = if south { -ny_geo } else { ny_geo };
+    let lon = nx_geo.atan2(y_axis).to_degrees();
+    let (sin_abs_lat, cos_lat) = abs_lat.to_radians().sin_cos();
+    let sin_lat = if south { -sin_abs_lat } else { sin_abs_lat };
+    let inv_r = if r > 1e-12 { r.recip() } else { 0.0 };
+    let sin_lon = nx_geo * inv_r;
+    let cos_lon = y_axis * inv_r;
+    let dir = [cos_lon * cos_lat, sin_lon * cos_lat, sin_lat];
+    PolarTexel {
+        lat,
+        lon,
+        val: model.sample(lon as f32, lat as f32),
+        sin_el: dot(dir, sun) as f32,
     }
 }
 
@@ -1602,12 +1670,19 @@ fn shade_polar_texel(
     style: &DiscStyle,
     lut: &RampLut,
 ) -> [u8; 3] {
+    let texel = sample_polar_texel(model, sun, south, geo);
+    shade_polar_texel_sample(mask, geo, py, style, lut, &texel)
+}
+
+fn shade_polar_texel_sample(
+    mask: &PolarMask,
+    geo: (f64, f64),
+    py: usize,
+    style: &DiscStyle,
+    lut: &RampLut,
+    texel: &PolarTexel,
+) -> [u8; 3] {
     let (nx_geo, ny_geo) = geo;
-    let r = nx_geo.hypot(ny_geo).min(1.0);
-    let abs_lat = 90.0 - r * LAT_SPAN;
-    let lat = if south { -abs_lat } else { abs_lat };
-    let y_axis = if south { -ny_geo } else { ny_geo };
-    let lon = nx_geo.atan2(y_axis).to_degrees();
     let base = if mask.is_land_geo(nx_geo, ny_geo) {
         if py.is_multiple_of(2) {
             style.land_a
@@ -1617,10 +1692,8 @@ fn shade_polar_texel(
     } else {
         style.ocean
     };
-    let sin_el = dot(direction(lat, lon), sun) as f32;
-    let lit = apply_solar_twilight(base, sin_el, style);
-    let val = model.sample(lon as f32, lat as f32);
-    blend_aurora_texel(lit, val, lut)
+    let lit = apply_solar_twilight(base, texel.sin_el, style);
+    blend_aurora_texel(lit, texel.val, lut)
 }
 
 #[inline]
@@ -2056,15 +2129,70 @@ fn draw_profile_beacons(
 // Half-Block (braille::paint_half_blocks) & Strict 7-Bit ASCII Fallback
 // ---------------------------------------------------------------------------
 
+struct FallbackDisc {
+    geom: DiscGeom,
+    sin_y: f64,
+    cos_y: f64,
+    observer: Option<(f32, f32)>,
+    meridian: Option<MeridianVec>,
+}
+
+#[derive(Clone, Copy)]
+struct MeridianVec {
+    vx: f64,
+    vy: f64,
+    len: f64,
+}
+
+enum FallbackLayout {
+    Dual {
+        half: usize,
+        north: FallbackDisc,
+        south: FallbackDisc,
+    },
+    Detail {
+        split: usize,
+        disc: FallbackDisc,
+    },
+}
+
 struct FallbackCtx<'a> {
     sw: usize,
     sh: usize,
     model: &'a AuroraForecast,
     ctrl: AuroraCtrl,
-    obs: Option<(f64, f64)>,
     style: DiscStyle,
-    lut: RampLut,
+    lut: Rc<RampLut>,
     sun: Vec3,
+    layout: FallbackLayout,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct FallbackCacheKey {
+    sig: u64,
+    w: u16,
+    h: u16,
+    ascii: bool,
+    reduced: bool,
+}
+
+#[derive(Clone, Copy)]
+struct CachedFallbackCell {
+    x: u16,
+    y: u16,
+    sym: &'static str,
+    fg: Color,
+    bg: Option<Color>,
+}
+
+#[derive(Default)]
+struct FallbackEncodedCache {
+    key: Option<FallbackCacheKey>,
+    cells: Vec<CachedFallbackCell>,
+}
+
+thread_local! {
+    static FALLBACK_ENCODED: RefCell<FallbackEncodedCache> = RefCell::default();
 }
 
 fn render_fallback(
@@ -2075,27 +2203,218 @@ fn render_fallback(
     obs: (f64, f64),
     flags: (bool, bool, bool),
 ) {
+    let dim = flags.0;
+    let sig = aurora_sig(model, ctrl, dim, obs, holo::palette_hash(theme::pal()));
+    render_fallback_with_sig(buf, plot, model, ctrl, obs, flags, sig);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_fallback_with_sig(
+    buf: &mut Buffer,
+    plot: Rect,
+    model: &AuroraForecast,
+    ctrl: AuroraCtrl,
+    obs: (f64, f64),
+    flags: (bool, bool, bool),
+    sig: u64,
+) {
     let (dim, ascii, reduced_color) = flags;
     let pal = theme::pal();
-    let bg_rgb = color_rgb(pal.panel);
-    let ctx = FallbackCtx {
-        sw: usize::from(plot.width),
-        sh: usize::from(plot.height) * 2,
-        model,
-        ctrl,
-        obs: ctrl.show_observer.then_some(obs),
-        style: build_disc_style(pal, dim),
-        lut: build_ramp_lut(pal, dim),
-        sun: astro::subsolar_vec(model.valid),
+    let key = FallbackCacheKey {
+        sig,
+        w: plot.width,
+        h: plot.height,
+        ascii,
+        reduced: reduced_color,
     };
+    if replay_fallback_cache(buf, plot, key) {
+        if !(ascii || reduced_color) {
+            holo::register_rect(plot);
+        }
+        return;
+    }
+    let ctx = build_fallback_ctx(plot, model, ctrl, obs, pal, dim);
+    let mut scratch = Buffer::empty(plot);
     braille::paint_half_blocks(
-        buf,
+        &mut scratch,
         plot,
         |px, py| sample_fallback_px(px, py, &ctx),
-        bg_rgb,
+        color_rgb(pal.panel),
         ascii,
         reduced_color,
     );
+    let cells = capture_fallback_cells(&scratch, ascii || reduced_color);
+    blit_fallback_cells(buf, plot, &cells);
+    FALLBACK_ENCODED.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.key = Some(key);
+        cache.cells = cells;
+    });
+}
+
+fn build_fallback_ctx<'a>(
+    plot: Rect,
+    model: &'a AuroraForecast,
+    ctrl: AuroraCtrl,
+    obs: (f64, f64),
+    pal: Palette,
+    dim: bool,
+) -> FallbackCtx<'a> {
+    let sw = usize::from(plot.width);
+    let sh = usize::from(plot.height) * 2;
+    let obs_opt = ctrl.show_observer.then_some(obs);
+    let layout = build_fallback_layout(sw, sh, model, ctrl, obs_opt);
+    FallbackCtx {
+        sw,
+        sh,
+        model,
+        ctrl,
+        style: build_disc_style(pal, dim),
+        lut: cached_ramp_lut(pal, dim),
+        sun: astro::subsolar_vec(model.valid),
+        layout,
+    }
+}
+
+fn build_fallback_layout(
+    sw: usize,
+    sh: usize,
+    model: &AuroraForecast,
+    ctrl: AuroraCtrl,
+    obs: Option<(f64, f64)>,
+) -> FallbackLayout {
+    if ctrl.view == AuroraView::DualPoles {
+        let half = sw / 2;
+        let cy = sh as f64 * 0.5;
+        let r = (half as f64 * 0.45).min(sh as f64 * 0.46).max(2.0);
+        let make = |south: bool| {
+            let cx = if south {
+                half as f64 * 1.5
+            } else {
+                half as f64 * 0.5
+            };
+            let yaw = frame_yaw(ctrl.frame, model.valid, south);
+            build_fallback_disc(disc_geom(cx, cy, r, south, yaw), false, 0, obs)
+        };
+        return FallbackLayout::Dual {
+            half,
+            north: make(false),
+            south: make(true),
+        };
+    }
+    let south = ctrl.view.is_south();
+    let split = if sw >= 24 { sw * 56 / 100 } else { sw };
+    let r = (split as f64 * 0.46).min(sh as f64 * 0.46).max(2.0);
+    let geom = disc_geom(
+        split as f64 * 0.5,
+        sh as f64 * 0.5,
+        r,
+        south,
+        frame_yaw(ctrl.frame, model.valid, south),
+    );
+    FallbackLayout::Detail {
+        split,
+        disc: build_fallback_disc(geom, true, ctrl.meridian_deg, obs),
+    }
+}
+
+fn disc_geom(cx: f64, cy: f64, r: f64, south: bool, yaw_deg: f64) -> DiscGeom {
+    DiscGeom {
+        cx: cx as f32,
+        cy: cy as f32,
+        r: r as f32,
+        south,
+        yaw_deg,
+    }
+}
+
+fn build_fallback_disc(
+    geom: DiscGeom,
+    show_meridian: bool,
+    meridian_deg: i16,
+    obs: Option<(f64, f64)>,
+) -> FallbackDisc {
+    let (sin_y, cos_y) = geom.yaw_deg.to_radians().sin_cos();
+    let observer = obs.and_then(|(lat, lon)| observer_pin_xy(geom, lat, lon));
+    let meridian = show_meridian
+        .then(|| meridian_vec(geom, meridian_deg))
+        .flatten();
+    FallbackDisc {
+        geom,
+        sin_y,
+        cos_y,
+        observer,
+        meridian,
+    }
+}
+
+fn meridian_vec(geom: DiscGeom, mer_deg: i16) -> Option<MeridianVec> {
+    let rim_lat = if geom.south { -LAT_CLIP } else { LAT_CLIP };
+    let (rx, ry) = disc_xy(geom, rim_lat, f64::from(mer_deg))?;
+    let vx = f64::from(rx - geom.cx);
+    let vy = f64::from(ry - geom.cy);
+    Some(MeridianVec {
+        vx,
+        vy,
+        len: vx.hypot(vy).max(1e-6),
+    })
+}
+
+fn replay_fallback_cache(buf: &mut Buffer, plot: Rect, key: FallbackCacheKey) -> bool {
+    FALLBACK_ENCODED.with(|cell| {
+        let cache = cell.borrow();
+        if cache.key != Some(key) {
+            return false;
+        }
+        blit_fallback_cells(buf, plot, &cache.cells);
+        true
+    })
+}
+
+fn capture_fallback_cells(scratch: &Buffer, plain: bool) -> Vec<CachedFallbackCell> {
+    let w = usize::from(scratch.area.width);
+    scratch
+        .content
+        .iter()
+        .enumerate()
+        .filter_map(|(i, cell)| {
+            let sym = static_cell_symbol(cell.symbol())?;
+            (sym != " ").then(|| CachedFallbackCell {
+                x: (i % w) as u16,
+                y: (i / w) as u16,
+                sym,
+                fg: cell.fg,
+                bg: (!plain).then_some(cell.bg),
+            })
+        })
+        .collect()
+}
+
+fn static_cell_symbol(sym: &str) -> Option<&'static str> {
+    const SYMS: [&str; 12] = [" ", "▀", "▄", "█", ".", ":", "-", "=", "+", "*", "#", "@"];
+    SYMS.iter().copied().find(|&s| s == sym)
+}
+
+fn blit_fallback_cells(buf: &mut Buffer, plot: Rect, cells: &[CachedFallbackCell]) {
+    if plot.is_empty() || plot.x < buf.area.x || plot.y < buf.area.y {
+        return;
+    }
+    let w = usize::from(buf.area.right().saturating_sub(plot.x)).min(usize::from(plot.width));
+    let h = usize::from(buf.area.bottom().saturating_sub(plot.y)).min(usize::from(plot.height));
+    let buf_w = usize::from(buf.area.width);
+    let bx = usize::from(plot.x - buf.area.x);
+    let by = usize::from(plot.y - buf.area.y);
+    for cell in cells {
+        let (x, y) = (usize::from(cell.x), usize::from(cell.y));
+        if x >= w || y >= h {
+            continue;
+        }
+        let dst = &mut buf.content[(by + y) * buf_w + bx + x];
+        dst.set_symbol(cell.sym).set_fg(cell.fg);
+        if let Some(bg) = cell.bg {
+            dst.set_bg(bg);
+        }
+    }
 }
 
 fn sample_fallback_px(px: usize, py: usize, ctx: &FallbackCtx<'_>) -> Option<[u8; 3]> {
@@ -2106,50 +2425,26 @@ fn sample_fallback_px(px: usize, py: usize, ctx: &FallbackCtx<'_>) -> Option<[u8
 }
 
 fn sample_dual_fallback(px: usize, py: usize, ctx: &FallbackCtx<'_>) -> Option<[u8; 3]> {
-    let half = ctx.sw / 2;
-    if half == 0 || ctx.sh == 0 {
+    let FallbackLayout::Dual { half, north, south } = &ctx.layout else {
+        return None;
+    };
+    if *half == 0 || ctx.sh == 0 {
         return None;
     }
-    let south = px >= half;
-    let cx = if south {
-        half as f64 * 1.5
-    } else {
-        half as f64 * 0.5
-    };
-    let cy = ctx.sh as f64 * 0.5;
-    let r = (half as f64 * 0.45).min(ctx.sh as f64 * 0.46).max(2.0);
-    let yaw = frame_yaw(ctx.ctrl.frame, ctx.model.valid, south);
-    let geom = DiscGeom {
-        cx: cx as f32,
-        cy: cy as f32,
-        r: r as f32,
-        south,
-        yaw_deg: yaw,
-    };
-    sample_disc_fallback(px as f64 + 0.5, py as f64 + 0.5, geom, false, ctx)
+    let disc = if px >= *half { south } else { north };
+    sample_disc_fallback(px as f64 + 0.5, py as f64 + 0.5, disc, ctx)
 }
 
 fn sample_detail_fallback(px: usize, py: usize, ctx: &FallbackCtx<'_>) -> Option<[u8; 3]> {
-    let south = ctx.ctrl.view.is_south();
-    let split = if ctx.sw >= 24 {
-        ctx.sw * 56 / 100
-    } else {
-        ctx.sw
+    let FallbackLayout::Detail { split, disc } = &ctx.layout else {
+        return None;
     };
-    if px < split {
-        let r = (split as f64 * 0.46).min(ctx.sh as f64 * 0.46).max(2.0);
-        let geom = DiscGeom {
-            cx: split as f32 * 0.5,
-            cy: ctx.sh as f32 * 0.5,
-            r: r as f32,
-            south,
-            yaw_deg: frame_yaw(ctx.ctrl.frame, ctx.model.valid, south),
-        };
-        sample_disc_fallback(px as f64 + 0.5, py as f64 + 0.5, geom, true, ctx)
-    } else if px == split {
+    if px < *split {
+        sample_disc_fallback(px as f64 + 0.5, py as f64 + 0.5, disc, ctx)
+    } else if px == *split {
         Some(ctx.style.edge)
     } else {
-        sample_profile_fallback(px - split - 1, py, ctx.sw.saturating_sub(split + 1), ctx)
+        sample_profile_fallback(px - *split - 1, py, ctx.sw.saturating_sub(*split + 1), ctx)
     }
 }
 
@@ -2167,12 +2462,10 @@ fn observer_pin_xy(geom: DiscGeom, lat: f64, lon: f64) -> Option<(f32, f32)> {
 fn fallback_observer_hit(
     fx: f64,
     fy: f64,
-    geom: DiscGeom,
-    obs: Option<(f64, f64)>,
+    pin: Option<(f32, f32)>,
     style: &DiscStyle,
 ) -> Option<[u8; 3]> {
-    let (lat, lon) = obs?;
-    let (ox, oy) = observer_pin_xy(geom, lat, lon)?;
+    let (ox, oy) = pin?;
     let d = (fx - f64::from(ox)).hypot(fy - f64::from(oy));
     if d <= 0.75 {
         Some(style.text)
@@ -2187,19 +2480,14 @@ fn fallback_meridian_hit(
     fx: f64,
     fy: f64,
     geom: DiscGeom,
-    mer_deg: i16,
+    meridian: MeridianVec,
     style: &DiscStyle,
 ) -> Option<[u8; 3]> {
-    let rim_lat = if geom.south { -LAT_CLIP } else { LAT_CLIP };
-    let (rx, ry) = disc_xy(geom, rim_lat, f64::from(mer_deg))?;
-    let vx = f64::from(rx - geom.cx);
-    let vy = f64::from(ry - geom.cy);
-    let len = vx.hypot(vy).max(1e-6);
     let dx = fx - f64::from(geom.cx);
     let dy = fy - f64::from(geom.cy);
-    let along = (dx * vx + dy * vy) / len;
-    let perp = (dx * vy - dy * vx).abs() / len;
-    ((0.0..=len).contains(&along) && perp <= 0.65).then_some(style.reticle)
+    let along = (dx * meridian.vx + dy * meridian.vy) / meridian.len;
+    let perp = (dx * meridian.vy - dy * meridian.vx).abs() / meridian.len;
+    ((0.0..=meridian.len).contains(&along) && perp <= 0.65).then_some(style.reticle)
 }
 
 fn is_threshold_contour(
@@ -2209,13 +2497,13 @@ fn is_threshold_contour(
     lon: f64,
     step_deg: f64,
     threshold: u8,
+    val: f32,
 ) -> bool {
     let thr = f32::from(threshold);
-    let lon_f = lon as f32;
-    let val = model.sample(lon_f, lat as f32);
     if val < thr {
         return false;
     }
+    let lon_f = lon as f32;
     let abs_lat = lat.abs();
     let eq_abs = (abs_lat - step_deg).max(LAT_CLIP);
     let pol_abs = (abs_lat + step_deg).min(90.0);
@@ -2225,23 +2513,25 @@ fn is_threshold_contour(
 }
 
 fn shade_fallback_disc_texel(
-    geom: DiscGeom,
+    disc: &FallbackDisc,
     geo: (f64, f64),
     py: usize,
     ctx: &FallbackCtx<'_>,
 ) -> [u8; 3] {
+    let geom = disc.geom;
     let mask = polar_land_mask(geom.south);
-    let rgb = shade_polar_texel(
-        ctx.model, mask, ctx.sun, geom.south, geo, py, &ctx.style, &ctx.lut,
-    );
-    let r = geo.0.hypot(geo.1).min(1.0);
-    let abs_lat = 90.0 - r * LAT_SPAN;
-    let lat = if geom.south { -abs_lat } else { abs_lat };
-    let y_axis = if geom.south { -geo.1 } else { geo.1 };
-    let lon = geo.0.atan2(y_axis).to_degrees();
+    let texel = sample_polar_texel(ctx.model, ctx.sun, geom.south, geo);
+    let rgb = shade_polar_texel_sample(mask, geo, py, &ctx.style, ctx.lut.as_ref(), &texel);
     let step_deg = (LAT_SPAN / f64::from(geom.r)).clamp(1.0, 6.0);
-    let thr = ctx.ctrl.threshold;
-    if is_threshold_contour(ctx.model, geom.south, lat, lon, step_deg, thr) {
+    if is_threshold_contour(
+        ctx.model,
+        geom.south,
+        texel.lat,
+        texel.lon,
+        step_deg,
+        ctx.ctrl.threshold,
+        texel.val,
+    ) {
         stage25d::lerp_rgb(rgb, ctx.style.text, 0.80)
     } else {
         rgb
@@ -2251,13 +2541,13 @@ fn shade_fallback_disc_texel(
 fn sample_disc_fallback(
     fx: f64,
     fy: f64,
-    geom: DiscGeom,
-    show_meridian: bool,
+    disc: &FallbackDisc,
     ctx: &FallbackCtx<'_>,
 ) -> Option<[u8; 3]> {
-    if let Some(col) = fallback_observer_hit(fx, fy, geom, ctx.obs, &ctx.style) {
+    if let Some(col) = fallback_observer_hit(fx, fy, disc.observer, &ctx.style) {
         return Some(col);
     }
+    let geom = disc.geom;
     let nx = (fx - f64::from(geom.cx)) / f64::from(geom.r);
     let ny = (fy - f64::from(geom.cy)) / f64::from(geom.r);
     let dist = nx.hypot(ny);
@@ -2267,14 +2557,13 @@ fn sample_disc_fallback(
     if dist > 0.96 {
         return Some(ctx.style.sec);
     }
-    if show_meridian
-        && let Some(col) = fallback_meridian_hit(fx, fy, geom, ctx.ctrl.meridian_deg, &ctx.style)
+    if let Some(meridian) = disc.meridian
+        && let Some(col) = fallback_meridian_hit(fx, fy, geom, meridian, &ctx.style)
     {
         return Some(col);
     }
-    let (sin_y, cos_y) = geom.yaw_deg.to_radians().sin_cos();
-    let geo = rotate_to_geo(nx, ny, geom.south, sin_y, cos_y);
-    Some(shade_fallback_disc_texel(geom, geo, fy as usize, ctx))
+    let geo = rotate_to_geo(nx, ny, geom.south, disc.sin_y, disc.cos_y);
+    Some(shade_fallback_disc_texel(disc, geo, fy as usize, ctx))
 }
 
 fn sample_profile_fallback(
@@ -2823,6 +3112,13 @@ mod tests {
         assert!(right_touched, "profile chamber must draw grid and ribbon");
     }
 
+    fn buffer_snapshot(buf: &Buffer) -> Vec<(String, Color, Color)> {
+        buf.content
+            .iter()
+            .map(|c| (c.symbol().to_owned(), c.fg, c.bg))
+            .collect()
+    }
+
     fn fallback_snapshot(
         model: &AuroraForecast,
         ctrl: AuroraCtrl,
@@ -2832,10 +3128,95 @@ mod tests {
         let area = Rect::new(0, 0, 60, 18);
         let mut buf = Buffer::empty(area);
         render_fallback(&mut buf, area, model, ctrl, obs, (false, ascii, false));
-        buf.content
-            .iter()
-            .map(|c| (c.symbol().to_owned(), c.fg, c.bg))
-            .collect()
+        buffer_snapshot(&buf)
+    }
+
+    fn reset_fallback_encoded_cache() {
+        FALLBACK_ENCODED.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            cache.key = None;
+            cache.cells.clear();
+        });
+    }
+
+    fn stored_fallback_key() -> Option<FallbackCacheKey> {
+        FALLBACK_ENCODED.with(|cell| cell.borrow().key)
+    }
+
+    fn poison_first_cached_cell() -> (u16, u16) {
+        FALLBACK_ENCODED.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let first = cache
+                .cells
+                .first_mut()
+                .expect("fallback cache must have cells");
+            first.sym = "@";
+            (first.x, first.y)
+        })
+    }
+
+    fn assert_cache_miss(plot: Rect, key: FallbackCacheKey) {
+        let mut probe = Buffer::empty(plot);
+        assert!(!replay_fallback_cache(&mut probe, plot, key));
+    }
+
+    #[test]
+    fn fallback_encoded_cache_hit_replays_identically_registers_and_invalidates() {
+        let mut snap = Snapshot::default();
+        demo(&mut snap, 13);
+        let model = snap.aurora.as_deref().unwrap();
+        let ctrl = AuroraCtrl::default();
+        let obs = (61.22, -149.90);
+        let area = Rect::new(0, 0, 60, 18);
+        let sig = aurora_sig(model, ctrl, false, obs, holo::palette_hash(theme::pal()));
+        let base_key = FallbackCacheKey {
+            sig,
+            w: area.width,
+            h: area.height,
+            ascii: false,
+            reduced: false,
+        };
+
+        reset_fallback_encoded_cache();
+        holo::begin_frame(GpuCaps::default(), false, false, false);
+        let mut first = Buffer::empty(area);
+        render_fallback(&mut first, area, model, ctrl, obs, (false, false, false));
+        assert!(stored_fallback_key() == Some(base_key));
+        let expected = buffer_snapshot(&first);
+        assert!(expected.iter().any(|(sym, _, _)| sym != " "));
+
+        let mut replay = Buffer::empty(area);
+        assert!(replay_fallback_cache(&mut replay, area, base_key));
+        assert_eq!(buffer_snapshot(&replay), expected);
+
+        let (px, py) = poison_first_cached_cell();
+        holo::begin_frame(GpuCaps::default(), false, false, false);
+        let mut hit = Buffer::empty(area);
+        render_fallback(&mut hit, area, model, ctrl, obs, (false, false, false));
+        assert_eq!(hit[(px, py)].symbol(), "@", "render must use cached cells");
+        let registrations =
+            holo::skip_rects(|rects| rects.iter().filter(|&&rect| rect == area).count());
+        assert_eq!(registrations, 1, "cache hit must register the plot");
+
+        let mut dim_key = base_key;
+        dim_key.sig = aurora_sig(model, ctrl, true, obs, holo::palette_hash(theme::pal()));
+        assert!(dim_key != base_key);
+        assert_cache_miss(area, dim_key);
+
+        let reduced_key = FallbackCacheKey {
+            reduced: true,
+            ..base_key
+        };
+        assert!(reduced_key != base_key);
+        assert_cache_miss(area, reduced_key);
+
+        let resized = Rect::new(0, 0, area.width + 1, area.height);
+        let resized_key = FallbackCacheKey {
+            w: resized.width,
+            ..base_key
+        };
+        assert!(resized_key != base_key);
+        assert_cache_miss(resized, resized_key);
     }
 
     #[test]

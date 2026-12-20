@@ -1,7 +1,7 @@
 //! CT FRONTIER — Certificate Transparency RFC 6962 `get-sth` poller,
 //! zero-dep DER SAN ASCII extractor, and `xn--` punycode / homoglyph brand watch.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct CtLogHead {
@@ -107,14 +107,9 @@ pub fn fetch_live(agent: &ureq::Agent) -> CtFrontierSnapshot {
 }
 
 fn fetch_sth(agent: &ureq::Agent, name: &str, op: &str, url: &str) -> Option<CtLogHead> {
-    let mut resp = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .call()
-        .ok()?;
-    let val: serde_json::Value = resp.body_mut().read_json().ok()?;
+    let val =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, url, 2 * 1024 * 1024, 5)
+            .ok()?;
     let tree_size = val["tree_size"].as_u64()?;
     Some(CtLogHead {
         name: name.into(),

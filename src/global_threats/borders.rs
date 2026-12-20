@@ -2,6 +2,8 @@
 use crate::orbit::{Vec3, direction, dot, norm, scale};
 use std::sync::OnceLock;
 
+const BORDERS_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/borders.txt.zlib"));
+
 pub struct BorderRing {
     pub code: [u8; 2],
     pub verts: Vec<(f64, f64)>, // (lat, lon)
@@ -124,10 +126,8 @@ fn parse_border_line(line: &str) -> Option<BorderRing> {
 pub fn all() -> &'static [BorderRing] {
     static BORDERS: OnceLock<Vec<BorderRing>> = OnceLock::new();
     BORDERS.get_or_init(|| {
-        include_str!("../../assets/borders.txt")
-            .lines()
-            .filter_map(parse_border_line)
-            .collect()
+        let text = crate::asset_codec::inflate_zlib_str(BORDERS_ZLIB);
+        text.lines().filter_map(parse_border_line).collect()
     })
 }
 

@@ -2,7 +2,7 @@
 //! Parses official 5-second XML via `roxmltree` (zero new crates!) covering
 //! Goldstone (GDSCC), Madrid (MDSCC), and Canberra (CDSCC) parabolic dish telemetry.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct DsnDish {
@@ -26,16 +26,7 @@ pub struct DsnSnapshot {
 
 pub fn fetch_live(agent: &ureq::Agent) -> DsnSnapshot {
     let url = "https://eyes.nasa.gov/dsn/data/dsn.xml";
-    let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(7)))
-        .build()
-        .call()
-    else {
-        return demo_dsn();
-    };
-    let Ok(xml) = resp.body_mut().read_to_string() else {
+    let Ok(xml) = http::get_text_bounded_with_timeout(agent, url, 2 * 1024 * 1024, 7) else {
         return demo_dsn();
     };
     parse_dsn_xml(&xml).unwrap_or_else(demo_dsn)

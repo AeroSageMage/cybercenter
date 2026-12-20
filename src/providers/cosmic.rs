@@ -2,7 +2,7 @@
 //! Combines keyless Oulu/NMDB multi-rigidity cosmic-ray station fluxes with an
 //! authentic Pierre Auger Observatory 25 ns Cherenkov water-tank shower benchmark.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct NeutronStation {
@@ -33,13 +33,7 @@ pub struct CosmicSnapshot {
 pub fn fetch_live(agent: &ureq::Agent) -> CosmicSnapshot {
     let mut base = demo_cosmic();
     let url = "https://cosmicrays.oulu.fi/webform/onlinequery.cgi?station=OULU&output=text";
-    if let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .call()
-        && let Ok(text) = resp.body_mut().read_to_string()
+    if let Ok(text) = http::get_text_bounded(agent, url, 2 * 1024 * 1024)
         && let Some(rate) = parse_oulu_last_rate(&text)
     {
         base.live = true;

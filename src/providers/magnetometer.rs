@@ -213,16 +213,19 @@ pub(super) fn fetch_station(
     parse(&data, code, "adjusted")
 }
 
+const DEMO_CMO_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/CMO.json.zlib"));
+const DEMO_BOU_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/BOU.json.zlib"));
+const DEMO_TUC_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/TUC.json.zlib"));
+
 pub(super) fn demo_stations() -> Vec<Station> {
-    [
-        include_str!("fixtures/magnetometer/CMO.json"),
-        include_str!("fixtures/magnetometer/BOU.json"),
-        include_str!("fixtures/magnetometer/TUC.json"),
-    ]
-    .into_iter()
-    .zip(OBSERVATORIES)
-    .map(|(body, code)| parse(body, code, "adjusted").expect("trusted USGS demo fixture"))
-    .collect()
+    [DEMO_CMO_ZLIB, DEMO_BOU_ZLIB, DEMO_TUC_ZLIB]
+        .into_iter()
+        .zip(OBSERVATORIES)
+        .map(|(blob, code)| {
+            let body = crate::asset_codec::inflate_zlib_str(blob);
+            parse(&body, code, "adjusted").expect("trusted USGS demo fixture")
+        })
+        .collect()
 }
 
 pub(crate) fn demo_snapshot(snap: &mut crate::model::Snapshot) {

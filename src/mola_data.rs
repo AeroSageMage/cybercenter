@@ -2,8 +2,8 @@
 //! Rows run north-to-south; longitudes are east-positive; elevations are metres relative to the Mars areoid.
 use std::sync::{Arc, OnceLock};
 
-const OLYMPUS_RAW: &[u8] = include_bytes!("providers/fixtures/mola/olympus.mola");
-const HEBES_RAW: &[u8] = include_bytes!("providers/fixtures/mola/hebes.mola");
+const OLYMPUS_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/olympus.mola.zlib"));
+const HEBES_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hebes.mola.zlib"));
 const HEADER: usize = 13;
 pub const PPD: f64 = 16.0;
 pub const MARS_RADIUS_KM: f64 = 3396.0;
@@ -118,8 +118,9 @@ fn parse_site(raw: &[u8], id: &str, name: &str, subtitle: &str, landmarks: Vec<L
 }
 
 fn load_sites() -> Arc<Vec<Site>> {
+    let olympus_raw = crate::asset_codec::inflate_zlib(OLYMPUS_ZLIB);
     let olympus = parse_site(
-        OLYMPUS_RAW,
+        &olympus_raw,
         "olympus",
         "OLYMPUS MONS",
         "THARSIS SHIELD VOLCANO (+21.2 km)",
@@ -146,8 +147,10 @@ fn load_sites() -> Arc<Vec<Site>> {
             },
         ],
     );
+    drop(olympus_raw);
+    let hebes_raw = crate::asset_codec::inflate_zlib(HEBES_ZLIB);
     let hebes = parse_site(
-        HEBES_RAW,
+        &hebes_raw,
         "hebes",
         "HEBES CHASMA",
         "VALLES MARINERIS CLOSED TROUGH (-5.1 km)",

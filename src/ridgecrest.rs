@@ -17,9 +17,16 @@ use ratatui::{buffer::Buffer, layout::Rect, style::Style};
 
 pub(crate) const URL: &str =
     "https://earthquake.usgs.gov/earthquakes/eventpage/us38457511/finite-fault";
-const GRID: &str = include_str!("providers/fixtures/ridgecrest/grid.csv");
-const RATE: &str = include_str!("providers/fixtures/ridgecrest/moment.csv");
-const CATALOG: &str = include_str!("providers/fixtures/ridgecrest/catalog.csv");
+const GRID_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/grid.csv.zlib"));
+const RATE_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/moment.csv.zlib"));
+const CATALOG_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/catalog.csv.zlib"));
+
+fn catalog_csv() -> &'static str {
+    static CATALOG: OnceLock<String> = OnceLock::new();
+    CATALOG
+        .get_or_init(|| crate::asset_codec::inflate_zlib_str(CATALOG_ZLIB))
+        .as_str()
+}
 const COLS: usize = 28;
 const ROWS: usize = 12;
 const MAX: usize = 41;
@@ -100,7 +107,8 @@ struct Archive {
 fn archive() -> &'static Archive {
     static CACHE: OnceLock<Archive> = OnceLock::new();
     CACHE.get_or_init(|| {
-        let cells: Vec<_> = GRID
+        let grid_csv = crate::asset_codec::inflate_zlib_str(GRID_ZLIB);
+        let cells: Vec<_> = grid_csv
             .lines()
             .skip(1)
             .map(|line| {
@@ -116,12 +124,15 @@ fn archive() -> &'static Archive {
                 }
             })
             .collect();
-        let rate: Vec<f32> = RATE
+        drop(grid_csv);
+        let rate_csv = crate::asset_codec::inflate_zlib_str(RATE_ZLIB);
+        let rate: Vec<f32> = rate_csv
             .lines()
             .skip(1)
             .map(|line| line.split_once(',').unwrap().1.parse().unwrap())
             .collect();
-        let quakes: Vec<_> = CATALOG
+        drop(rate_csv);
+        let quakes: Vec<_> = catalog_csv()
             .lines()
             .skip(1)
             .map(|line| {

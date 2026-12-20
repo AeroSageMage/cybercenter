@@ -1,7 +1,8 @@
 //! PATCH GRAVITY — CISA KEV (Known Exploited Vulnerabilities) + FIRST EPSS API join.
 //! Keyless public JSON feeds with deterministic KEV+EPSS demo cassette.
 
-use std::{collections::HashMap, time::Duration};
+use super::http;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct KevEntry {
@@ -26,16 +27,9 @@ pub struct PatchGravitySnapshot {
 
 pub fn fetch_live(agent: &ureq::Agent) -> PatchGravitySnapshot {
     let url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
-    let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .call()
+    let Ok(val) =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, url, 4 * 1024 * 1024, 10)
     else {
-        return demo_kev();
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
         return demo_kev();
     };
     let Some(mut items) = parse_cisa_kev(&val) else {
@@ -83,16 +77,7 @@ fn enrich_epss(agent: &ureq::Agent, items: &mut [KevEntry]) {
         .collect::<Vec<_>>()
         .join(",");
     let url = format!("https://api.first.org/data/v1/epss?cve={list}");
-    let Ok(mut resp) = agent
-        .get(&url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(6)))
-        .build()
-        .call()
-    else {
-        return;
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
+    let Ok(val) = http::get_json_bounded::<serde_json::Value>(agent, &url, 4 * 1024 * 1024) else {
         return;
     };
     let mut map: HashMap<String, (f32, f32)> = HashMap::new();

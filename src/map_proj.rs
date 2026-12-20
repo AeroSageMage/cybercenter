@@ -116,8 +116,41 @@ fn wrap_lon(deg: f64) -> f64 {
 }
 
 #[inline(always)]
-fn merc_y(lat: f64) -> f64 {
+fn merc_y_exact(lat: f64) -> f64 {
     lat.clamp(-85.0, 85.0).to_radians().tan().asinh()
+}
+
+// Exploit odd symmetry and halve the spacing as curvature rises near
+// the poles. Linear interpolation error <= step² * sec(lat) * tan(lat) / 8
+// (angles in radians), below 1.2e-5 in every interval.
+const MERC_ERROR: f64 = 1.2e-5;
+
+#[inline]
+fn merc_y(lat: f64) -> f64 {
+    static TABLE: std::sync::OnceLock<[f64; 512]> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = i as f64;
+            merc_y_exact(match i {
+                0..128 => x * (50.0 / 128.0),
+                128..256 => 50.0 + (x - 128.0) * (20.0 / 128.0),
+                256..384 => 70.0 + (x - 256.0) * (10.0 / 128.0),
+                _ => 80.0 + (x - 384.0) * (5.0 / 127.0),
+            })
+        })
+    });
+    let a = lat.abs().min(85.0);
+    let x = if a < 50.0 {
+        a * (128.0 / 50.0)
+    } else if a < 70.0 {
+        128.0 + (a - 50.0) * (128.0 / 20.0)
+    } else if a < 80.0 {
+        256.0 + (a - 70.0) * (128.0 / 10.0)
+    } else {
+        384.0 + (a - 80.0) * (127.0 / 5.0)
+    };
+    let i = (x as usize).min(510);
+    (table[i] + (table[i + 1] - table[i]) * (x - i as f64)).copysign(lat)
 }
 
 fn mollweide_theta(lat_rad: f64) -> f64 {
@@ -165,7 +198,7 @@ impl AirProj {
         let east = direction(0.0, lon_c + 90.0);
         let north = cross(front, east);
         let (sx, sy, center_y_off, scale) = match kind {
-            AirProjection::Mercator => (w * zoom / 360.0, h * zoom / TAU, merc_y(lat_c), 1.0),
+            AirProjection::Mercator => (w * zoom / 360.0, h * zoom / TAU, merc_y_exact(lat_c), 1.0),
             AirProjection::Equirectangular => (w * zoom / 360.0, h * zoom / 180.0, lat_c, 1.0),
             AirProjection::Orthographic => (0.0, 0.0, 0.0, w.min(h) * 0.44 * zoom),
             AirProjection::Azimuthal => (0.0, 0.0, 0.0, w.min(h) * 0.45 * zoom / PI),
@@ -258,11 +291,27 @@ impl AirProj {
         Some((self.w * 0.5 + ex * k, self.h * 0.5 - ny * k))
     }
 
+    /// Fast path for dots only. Keep exact geometry for lines, camera
+    /// offsets and any dot that could round to a different framebuffer row.
+    #[inline]
+    pub(crate) fn project_dot(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
+        if self.kind != AirProjection::Mercator || !lat.is_finite() {
+            return self.project(lat, lon);
+        }
+        let y = self.h * 0.5 - (merc_y(lat) - self.center_y_off) * self.sy;
+        // GPU blips narrow to f32 before rounding, Braille dots use f64.
+        let error = MERC_ERROR * self.sy.abs() + f64::from(f32::EPSILON) * (y.abs() + 1.0);
+        if (y.fract().abs() - 0.5).abs() <= error {
+            return self.project(lat, lon);
+        }
+        Some((self.w * 0.5 + wrap_lon(lon - self.lon) * self.sx, y))
+    }
+
     pub fn project(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
         match self.kind {
             AirProjection::Mercator => Some((
                 self.w * 0.5 + wrap_lon(lon - self.lon) * self.sx,
-                self.h * 0.5 - (merc_y(lat) - self.center_y_off) * self.sy,
+                self.h * 0.5 - (merc_y_exact(lat) - self.center_y_off) * self.sy,
             )),
             AirProjection::Equirectangular => Some((
                 self.w * 0.5 + wrap_lon(lon - self.lon) * self.sx,
@@ -923,6 +972,20 @@ pub fn draw_tabs(buf: &mut Buffer, r: Rect, active: AirProjection, ascii: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mercator_table_preserves_dot_rows_at_max_zoom() {
+        let proj = AirProj::new(1440.0, 900.0, 38.75, 0.0, 8.0, AirProjection::Mercator);
+        for i in -90000..=90000 {
+            let lat = f64::from(i) / 1000.0;
+            let exact = proj.project(lat, 0.0).unwrap().1;
+            let dot = proj.project_dot(lat, 0.0).unwrap().1;
+            assert!((merc_y(lat) - merc_y_exact(lat)).abs() < MERC_ERROR);
+            assert!((dot - exact).abs() < 0.05);
+            assert_eq!(dot.round(), exact.round());
+            assert_eq!((dot as f32).round(), (exact as f32).round());
+        }
+    }
 
     #[test]
     fn row_unprojection_matches_scalar_bits() {

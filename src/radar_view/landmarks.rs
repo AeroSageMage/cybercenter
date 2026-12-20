@@ -16,6 +16,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
 };
+use std::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Landmark {
@@ -239,16 +240,30 @@ struct LabelGrid {
     used: Vec<bool>,
 }
 
+thread_local! {
+    static LABEL_USED_SCRATCH: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+}
+
+impl Drop for LabelGrid {
+    fn drop(&mut self) {
+        let used = std::mem::take(&mut self.used);
+        let _ = LABEL_USED_SCRATCH.try_with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            if used.capacity() > scratch.capacity() {
+                *scratch = used;
+            }
+        });
+    }
+}
+
 impl LabelGrid {
     fn new(safe: Rect) -> Self {
         let w = usize::from(safe.width);
         let h = usize::from(safe.height);
-        Self {
-            safe,
-            w,
-            h,
-            used: vec![false; w * h],
-        }
+        let mut used = LABEL_USED_SCRATCH.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+        used.clear();
+        used.resize(w * h, false);
+        Self { safe, w, h, used }
     }
 
     fn reserve(&mut self, x0: u16, y0: u16, len: u16, pad_x: u16, pad_y: u16) {
@@ -543,6 +558,16 @@ fn landmark_style(col: Color, dim: bool, reduced: bool) -> Style {
     }
 }
 
+fn stack_label<'a>(prefix: &str, name: &'static str, buf: &'a mut [u8; 80]) -> &'a str {
+    let end = prefix.len() + name.len();
+    if end > buf.len() {
+        return name;
+    }
+    buf[..prefix.len()].copy_from_slice(prefix.as_bytes());
+    buf[prefix.len()..end].copy_from_slice(name.as_bytes());
+    std::str::from_utf8(&buf[..end]).unwrap_or(name)
+}
+
 fn stamp_group<'a>(
     buf: &mut Buffer,
     grid: &mut LabelGrid,
@@ -572,8 +597,9 @@ fn stamp_group<'a>(
                 false
             }
         } else {
-            let label = format!("{prefix}{}", lm.name);
-            grid.try_place(buf, anchor, &label, style, pad)
+            let mut label_buf = [0u8; 80];
+            let label = stack_label(prefix, lm.name, &mut label_buf);
+            grid.try_place(buf, anchor, label, style, pad)
         };
         if ok {
             count += 1;

@@ -1,5 +1,7 @@
 //! Fintraffic Digitraffic Class A reports; observed in-session tracks only.
-use super::ocean_ais::{Fix, OceanSnapshot, Vessel, class, fix, vessel_name};
+use super::ocean_ais::{
+    Collection, Coordinate, Fix, OceanSnapshot, Row, Vessel, class, collection, vessel_name,
+};
 use serde::Deserialize;
 use sgp4::chrono::DateTime;
 use std::{
@@ -17,14 +19,7 @@ const FRESH: i64 = 12 * 60;
 const BREAK: i64 = 5 * 60;
 const MAX_DIM: u16 = 500;
 
-#[derive(Deserialize)]
-struct Packet {
-    #[serde(rename = "type")]
-    shape: String,
-    #[serde(rename = "dataUpdatedTime")]
-    updated: String,
-    features: Vec<serde_json::Value>,
-}
+type Packet = Collection<Feature>;
 #[derive(Deserialize)]
 struct Feature {
     geometry: Point,
@@ -34,13 +29,13 @@ struct Feature {
 struct Point {
     #[serde(rename = "type")]
     shape: String,
-    coordinates: serde_json::Value,
+    coordinates: Coordinate,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Report {
     mmsi: u32,
-    timestamp_external: i64,
+    timestamp_external: Option<i64>,
     sog: Option<f32>,
     cog: Option<f32>,
     heading: Option<f32>,
@@ -49,7 +44,7 @@ struct Report {
 #[serde(rename_all = "camelCase")]
 struct Metadata {
     mmsi: u32,
-    ship_type: u8,
+    ship_type: Option<u8>,
     name: Option<String>,
     reference_point_a: Option<u16>,
     reference_point_b: Option<u16>,
@@ -63,24 +58,25 @@ impl Metadata {
     }
 }
 fn metadata(bytes: &[u8]) -> Option<BTreeMap<u32, Metadata>> {
-    let raw = serde_json::from_slice::<Vec<serde_json::Value>>(bytes).ok()?;
-    let table: BTreeMap<_, _> = raw
+    if let Ok(rows) = serde_json::from_slice::<Vec<Metadata>>(bytes) {
+        return metadata_table(rows);
+    }
+    let rows: Vec<Row<Metadata>> = serde_json::from_slice(bytes).ok()?;
+    metadata_table(rows.into_iter().filter_map(Row::valid))
+}
+
+fn metadata_table(rows: impl IntoIterator<Item = Metadata>) -> Option<BTreeMap<u32, Metadata>> {
+    let table: BTreeMap<_, _> = rows
         .into_iter()
-        .filter_map(|v| serde_json::from_value::<Metadata>(v).ok())
-        .filter(|m| class(m.ship_type).is_some())
+        .filter(|m| m.ship_type.and_then(class).is_some())
         .map(|m| (m.mmsi, m))
         .collect();
     (!table.is_empty()).then_some(table)
 }
-fn ais_position(
-    value: serde_json::Value,
-    table: &BTreeMap<u32, Metadata>,
-    now: i64,
-) -> Option<Vessel> {
-    let f = serde_json::from_value::<Feature>(value).ok()?;
+fn ais_position(f: Feature, table: &BTreeMap<u32, Metadata>, now: i64) -> Option<Vessel> {
     let p = f.properties;
     let m = table.get(&p.mmsi)?;
-    let report = p.timestamp_external.div_euclid(1000);
+    let report = p.timestamp_external?.div_euclid(1000);
     if f.geometry.shape != "Point"
         || !(100_000_000..=999_999_999).contains(&p.mmsi)
         || !(-60..=FRESH).contains(&now.saturating_sub(report))
@@ -90,14 +86,14 @@ fn ais_position(
     Some(Vessel {
         mmsi: p.mmsi,
         name: vessel_name(m.name.as_deref(), p.mmsi),
-        class: class(m.ship_type)?,
+        class: class(m.ship_type?)?,
         reported_at: report,
         speed_kt: p.sog.filter(|v| (0. ..102.3).contains(v)),
         course_deg: p.cog.filter(|v| (0. ..360.).contains(v)),
         heading_deg: p.heading.filter(|v| (0. ..360.).contains(v)),
         length_m: m.length(),
         trail: Vec::new(),
-        latest: fix(&f.geometry.coordinates)?,
+        latest: f.geometry.coordinates.0?,
     })
 }
 type Tracks = BTreeMap<u32, VecDeque<(i64, Fix)>>;
@@ -133,14 +129,15 @@ fn prune(tracks: &mut Tracks, now: i64) {
     });
 }
 fn apply(
-    bytes: &[u8],
+    p: Packet,
     table: &BTreeMap<u32, Metadata>,
     tracks: &mut Tracks,
     now: i64,
 ) -> Option<OceanSnapshot> {
-    let p: Packet = serde_json::from_slice(bytes).ok()?;
-    let update = DateTime::parse_from_rfc3339(&p.updated).ok()?.timestamp();
-    if p.shape != "FeatureCollection" || !(-60..=FRESH).contains(&now.saturating_sub(update)) {
+    let update = DateTime::parse_from_rfc3339(p.updated.as_deref()?)
+        .ok()?
+        .timestamp();
+    if p.kind != "FeatureCollection" || !(-60..=FRESH).contains(&now.saturating_sub(update)) {
         return None;
     }
     prune(tracks, now);
@@ -200,27 +197,27 @@ pub fn fetch(agent: &ureq::Agent) -> Option<OceanSnapshot> {
     }
     let bytes = read(agent, POSITIONS)?;
     let Session { meta, tracks, .. } = &mut *session;
-    apply(&bytes, meta, tracks, super::now() as i64)
+    apply(collection(&bytes)?, meta, tracks, super::now() as i64)
 }
-const FIXTURE: &[u8] = include_bytes!("fixtures/ocean_ais/baltic-capture.json");
+const FIXTURE_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/baltic-capture.json.zlib"));
 pub fn demo() -> &'static OceanSnapshot {
     static DEMO: OnceLock<OceanSnapshot> = OnceLock::new();
     DEMO.get_or_init(|| {
-        let data: serde_json::Value =
-            serde_json::from_slice(FIXTURE).expect("Baltic replay fixture");
-        let meta = metadata(&serde_json::to_vec(&data["vessels"]).unwrap()).unwrap();
+        #[derive(Deserialize)]
+        struct Capture {
+            vessels: Vec<Metadata>,
+            packets: Vec<Packet>,
+        }
+        let raw = crate::asset_codec::inflate_zlib(FIXTURE_ZLIB);
+        let data: Capture = serde_json::from_slice(&raw).expect("Baltic replay fixture");
+        let meta = metadata_table(data.vessels).unwrap();
         let mut tracks = Tracks::new();
         let mut latest = None;
-        for packet in data["packets"].as_array().unwrap() {
-            let as_of = DateTime::parse_from_rfc3339(packet["dataUpdatedTime"].as_str().unwrap())
+        for packet in data.packets {
+            let as_of = DateTime::parse_from_rfc3339(packet.updated.as_deref().unwrap())
                 .unwrap()
                 .timestamp();
-            latest = apply(
-                &serde_json::to_vec(packet).unwrap(),
-                &meta,
-                &mut tracks,
-                as_of,
-            );
+            latest = apply(packet, &meta, &mut tracks, as_of);
         }
         let mut latest = latest.expect("Baltic replay requires a production packet");
         latest.archive = true;
@@ -230,6 +227,46 @@ pub fn demo() -> &'static OceanSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nullable_fields_decode_without_row_recovery() {
+        let rows = br#"[{"mmsi":123456789,"shipType":null},{"mmsi":123456790}]"#;
+        let meta: Vec<Metadata> = serde_json::from_slice(rows).unwrap();
+        assert!(metadata_table(meta).is_none());
+        let row = br#"{"geometry":{"type":"Point","coordinates":null},
+                      "properties":{"mmsi":123456789,"timestampExternal":null}}"#;
+        let feature: Feature = serde_json::from_slice(row).unwrap();
+        assert!(feature.geometry.coordinates.0.is_none());
+        assert!(feature.properties.timestamp_external.is_none());
+    }
+
+    #[test]
+    fn malformed_rows_keep_valid_vessels_and_positions() {
+        let table = metadata(
+            br#"[
+            {"mmsi":"bad","shipType":80},
+            {"mmsi":123456789,"shipType":70,"name":"Test"}
+        ]"#,
+        )
+        .unwrap();
+        let packet = collection(
+            br#"{
+            "type":"FeatureCollection","dataUpdatedTime":"2025-01-15T00:00:00Z",
+            "features":[null, {},
+                {"geometry":{"type":"Point","coordinates":[24,60,5]},
+                 "properties":{"mmsi":123456789,"timestampExternal":1736899200000}},
+                {"geometry":{"type":"Point","coordinates":["bad",60]},
+                 "properties":{"mmsi":123456789,"timestampExternal":1736899201000}}
+            ]
+        }"#,
+        )
+        .unwrap();
+        let snap = apply(packet, &table, &mut Tracks::new(), 1_736_899_201).unwrap();
+        assert_eq!(snap.vessels.len(), 1);
+        assert_eq!(snap.vessels[0].name, "Test");
+        assert_eq!(snap.vessels[0].latest, Fix { lon: 24., lat: 60. });
+    }
+
     #[test]
     fn fixture_has_real_multifix_commercial_tracks() {
         let d = demo();

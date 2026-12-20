@@ -1,6 +1,7 @@
 //! TOR MESH — Live keyless Tor Project Onionoo relay consensus & ASN centralization collector.
 
-use std::{collections::HashMap, time::Duration};
+use super::http;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct TorRelay {
@@ -34,16 +35,9 @@ pub struct TorMeshSnapshot {
 pub fn fetch_live(agent: &ureq::Agent) -> TorMeshSnapshot {
     let url =
         "https://onionoo.torproject.org/details?running=true&order=-consensus_weight&limit=36";
-    let Ok(mut resp) = agent
-        .get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .build()
-        .call()
+    let Ok(val) =
+        http::get_json_bounded_with_timeout::<serde_json::Value>(agent, url, 2 * 1024 * 1024, 10)
     else {
-        return demo_tor_mesh();
-    };
-    let Ok(val) = resp.body_mut().read_json::<serde_json::Value>() else {
         return demo_tor_mesh();
     };
     parse_onionoo(&val, true).unwrap_or_else(demo_tor_mesh)

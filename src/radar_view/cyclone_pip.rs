@@ -6,7 +6,7 @@ use super::{
         cardinal, category_short, fmt_coords, heading_and_speed, kt_to_mph, saffir_rank,
         sanitize_text, sep, short_basin, storm_accent_color, storm_accent_rgb, wind_rgb,
     },
-    vortex::{fbm3, lerp_rgb, lookup_dbz},
+    vortex::{exp_neg_lut, fbm3, lerp_rgb, lookup_dbz, pow045_lut, pow075_lut, pow150_lut},
 };
 use crate::{
     holo::{
@@ -21,7 +21,7 @@ use crate::{
     theme::{self, AMBER, CORAL, EDGE, MINT, TEAL, row},
 };
 use ratatui::{buffer::Buffer, layout::Rect, style::Color};
-use std::f32::consts::TAU;
+use std::{cell::RefCell, f32::consts::TAU};
 
 /// Draws the GPU Hurricane Eye-Wall Cross-Section & Barometric Vortex Scope inside `sub`.
 pub(crate) fn draw_viewport_gpu(sub: &mut PixelFb, c: &Cyclone, tick: u64) {
@@ -51,8 +51,8 @@ fn cloud_top_profile(u: f32, au: f32, eye_u: f32, intensity: f32) -> f32 {
     }
     let wall_u = eye_u * 1.48 + 0.05;
     let d_wall = (au - wall_u) / 0.22;
-    let tower = (-d_wall * d_wall).exp() * wall_peak;
-    let anvil = (1.0 - ((au - eye_u) / 0.95).clamp(0.0, 1.0)).powf(0.45) * wall_peak * 0.88;
+    let tower = exp_neg_lut(d_wall * d_wall) * wall_peak;
+    let anvil = pow045_lut(1.0 - ((au - eye_u) / 0.95).clamp(0.0, 1.0)) * wall_peak * 0.88;
     let ramp = ((au - eye_u * 0.82) / (eye_u * 0.58).max(0.04)).clamp(0.0, 1.0);
     tower.max(anvil) * ramp
 }
@@ -79,29 +79,33 @@ fn draw_cloud_cross_section_gpu(
     let anvil_col = lerp_rgb(color_rgb(pal.secondary), color_rgb(pal.text), 0.55);
     let tropo_y = ((split_y as f32) * 0.14).round() as usize;
     sub.hline_1px(tropo_y.min(sub.h - 1), color_rgb(pal.grid), 0.34, 4);
-    let columns: Vec<_> = (2..sub.w.saturating_sub(2))
-        .map(|x| {
+    thread_local! {
+        static COLUMNS: RefCell<Vec<(f32, f32)>> = const { RefCell::new(Vec::new()) };
+    }
+    COLUMNS.with_borrow_mut(|columns| {
+        columns.clear();
+        columns.extend((2..sub.w.saturating_sub(2)).map(|x| {
             let u = (x as f32 / w) * 2.0 - 1.0;
             (u, u.abs())
-        })
-        .collect();
-    for y in 2..split_y {
-        let alt = 1.0 - (y as f32 / h);
-        let row = CloudRow {
-            alt,
-            // Stadium effect: eye widens cleanly with altitude.
-            eff_eye: eye_u * (1.0 + 0.42 * alt),
-            d_a: (alt - 0.34) / 0.30,
-            band_alt_sq: ((alt - 0.24) / 0.22).powi(2),
-        };
-        for (i, &(u, au)) in columns.iter().enumerate() {
-            let top = cloud_top_profile(u, au, row.eff_eye, intensity);
-            if alt > top || top < 0.14 {
-                continue;
+        }));
+        for y in 2..split_y {
+            let alt = 1.0 - (y as f32 / h);
+            let row = CloudRow {
+                alt,
+                // Stadium effect: eye widens cleanly with altitude.
+                eff_eye: eye_u * (1.0 + 0.42 * alt),
+                d_a: (alt - 0.34) / 0.30,
+                band_alt_sq: ((alt - 0.24) / 0.22).powi(2),
+            };
+            for (i, &(u, au)) in columns.iter().enumerate() {
+                let top = cloud_top_profile(u, au, row.eff_eye, intensity);
+                if alt > top || top < 0.14 {
+                    continue;
+                }
+                paint_column_pixel(sub, i + 2, y, (u, au, top), row, intensity, rise, anvil_col);
             }
-            paint_column_pixel(sub, i + 2, y, (u, au, top), row, intensity, rise, anvil_col);
         }
-    }
+    });
     sub.hline_1px(split_y.min(sub.h - 1), color_rgb(pal.secondary), 0.72, 1);
     draw_eye_subsidence_hint(sub, split_y, tick, pal);
 }
@@ -144,8 +148,8 @@ fn eval_column_dbz(u: f32, au: f32, top: f32, row: CloudRow, intensity: f32, ris
     } = row;
     let wall_u = eff_eye * 1.44 + 0.04;
     let d_u = (au - wall_u) / 0.14;
-    let core = (-d_u * d_u - d_a * d_a).exp();
-    let band2 = (-((au - wall_u - 0.26) / 0.12).powi(2) - band_alt_sq).exp();
+    let core = exp_neg_lut(d_u * d_u + d_a * d_a);
+    let band2 = exp_neg_lut(((au - wall_u - 0.26) / 0.12).powi(2) + band_alt_sq);
     let n = fbm3(u * 8.5, alt * 6.5 - rise, 733);
     let edge_fade = ((top - alt) / 0.18).clamp(0.18, 1.0);
     let stratiform = (1.0 - au * 0.85).max(0.10) * (1.0 - alt * 0.55).max(0.15) * (0.45 + 0.55 * n);
@@ -187,7 +191,7 @@ fn draw_pressure_curve_gpu(
     for i in 0..=steps {
         let frac = i as f32 / steps as f32;
         let u = frac * 2.0 - 1.0;
-        let trough = (-((u / width_u).powi(2)) * 1.4).exp();
+        let trough = exp_neg_lut((u / width_u).powi(2) * 1.4);
         let py = top_y + span * dip * trough;
         let px = 3.0 + frac * (sub.w.saturating_sub(6) as f32);
         if let Some(a) = prev {
@@ -235,9 +239,9 @@ fn draw_wind_profile_bars_gpu(
 fn radial_wind_mag(u: f32, peak_u: f32, intensity: f32, tick: u64, i: usize) -> f32 {
     let au = u.abs();
     let profile = if au < peak_u {
-        (au / peak_u.max(0.05)).powf(1.5)
+        pow150_lut(au / peak_u.max(0.05))
     } else {
-        (peak_u / au.max(0.05)).powf(0.75)
+        pow075_lut(peak_u / au.max(0.05))
     };
     let asym = if u >= 0.0 { 1.0 } else { 0.90 };
     let shimmer = 0.94 + 0.06 * ((tick as f32) * 0.14 + (i as f32) * 0.9).sin();
@@ -303,7 +307,7 @@ pub(crate) fn draw_viewport_braille(grid: &mut BrailleGrid, c: &Cyclone, tick: u
             );
         }
         prev_cloud = Some((px, cy));
-        let trough = (-((f64::from(u) / 0.28).powi(2)) * 1.4).exp();
+        let trough = f64::from(exp_neg_lut((u / 0.28).powi(2) * 1.4));
         let py = split * (0.16 + 0.72 * dip * trough);
         if let Some(a) = prev_mb {
             grid.line(a, (px, py), AMBER, 4);

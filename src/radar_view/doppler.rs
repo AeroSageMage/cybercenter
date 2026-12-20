@@ -1171,8 +1171,8 @@ fn paint_cone_geometry(
         if !(valid[i] && valid[i + 1]) {
             continue;
         }
-        fill_tri_screen(fb, left[i], left[i + 1], right[i + 1], warn, 0.12);
-        fill_tri_screen(fb, left[i], right[i + 1], right[i], warn, 0.12);
+        fb.fill_tri_over(left[i], left[i + 1], right[i + 1], warn, 0.12);
+        fb.fill_tri_over(left[i], right[i + 1], right[i], warn, 0.12);
         draw_dashed_line(fb, left[i], left[i + 1], warn, 5.0, 4.0, 0.72);
         draw_dashed_line(fb, right[i], right[i + 1], warn, 5.0, 4.0, 0.72);
         draw_dashed_line(fb, center[i], center[i + 1], white, 5.0, 4.0, 0.62);
@@ -1183,53 +1183,6 @@ fn paint_cone_geometry(
             fb.ring_aa(center[i].0, center[i].1, 3.0, warn, 0.55, 0.6, pulse, true);
             fb.dot_glow(center[i].0, center[i].1, white, 0.85, 1.4, 0.90, true);
         }
-    }
-}
-
-fn fill_tri_screen(
-    fb: &mut PixelFb,
-    a: (f32, f32),
-    b: (f32, f32),
-    c: (f32, f32),
-    col: [u8; 3],
-    alpha: f32,
-) {
-    let al = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
-    let mut pts = [a, b, c];
-    if pts[0].1 > pts[1].1 {
-        pts.swap(0, 1);
-    }
-    if pts[1].1 > pts[2].1 {
-        pts.swap(1, 2);
-    }
-    if pts[0].1 > pts[1].1 {
-        pts.swap(0, 1);
-    }
-    let [v0, v1, v2] = pts;
-    let total_dy = v2.1 - v0.1;
-    if total_dy < 0.25 {
-        return;
-    }
-    let y0 = (v0.1.ceil().max(0.0) as usize).min(fb.h);
-    let y1 = (v2.1.floor().max(0.0) as usize + 1).min(fb.h);
-    for y in y0..y1 {
-        let py = y as f32 + 0.5;
-        let xa = v0.0 + (v2.0 - v0.0) * ((py - v0.1) / total_dy).clamp(0.0, 1.0);
-        let xb = short_edge_x(v0, v1, v2, py);
-        let lo = (xa.min(xb).ceil().max(0.0) as usize).min(fb.w);
-        let hi = (xa.max(xb).floor().max(0.0) as usize + 1).min(fb.w);
-        fb.blend_span_u8(y, lo, hi, col, al);
-    }
-}
-
-#[inline]
-fn short_edge_x(v0: (f32, f32), v1: (f32, f32), v2: (f32, f32), py: f32) -> f32 {
-    if py < v1.1 && (v1.1 - v0.1) > 0.25 {
-        v0.0 + (v1.0 - v0.0) * ((py - v0.1) / (v1.1 - v0.1)).clamp(0.0, 1.0)
-    } else if (v2.1 - v1.1) > 0.25 {
-        v1.0 + (v2.0 - v1.0) * ((py - v1.1) / (v2.1 - v1.1)).clamp(0.0, 1.0)
-    } else {
-        v1.0
     }
 }
 

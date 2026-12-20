@@ -1,7 +1,12 @@
 //! Lossless subset of the Cassini UVIS 2008 day 111 solar ingress.
 use std::sync::OnceLock;
 
-const DATA: &[u8] = include_bytes!("providers/fixtures/saturn_uvis/2008-111-ingress.cuv");
+const DATA_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/2008-111-ingress.cuv.zlib"));
+
+fn data() -> &'static [u8] {
+    static DATA: OnceLock<Vec<u8>> = OnceLock::new();
+    DATA.get_or_init(|| crate::asset_codec::inflate_zlib(DATA_ZLIB))
+}
 const OFFSET: usize = 6;
 const STRIDE: usize = 25;
 pub(crate) const ROWS: usize = 1811;
@@ -28,7 +33,7 @@ fn get<const N: usize>(row: &[u8], start: usize) -> [u8; N] {
 
 fn read(index: usize) -> Sample {
     let start = OFFSET + index * STRIDE;
-    let r = &DATA[start..start + STRIDE];
+    let r = &data()[start..start + STRIDE];
     Sample {
         observed_tdb_us: i64::from_le_bytes(get(r, 0)),
         radius_m: u32::from_le_bytes(get(r, 8)),
@@ -64,9 +69,9 @@ mod tests {
 
     #[test]
     fn exact_complete_projection_and_time_order() {
-        assert_eq!(&DATA[..4], b"CUV1");
-        assert_eq!(u16::from_le_bytes(get(DATA, 4)) as usize, ROWS);
-        assert_eq!(DATA.len(), OFFSET + STRIDE * ROWS);
+        assert_eq!(&data()[..4], b"CUV1");
+        assert_eq!(u16::from_le_bytes(get(data(), 4)) as usize, ROWS);
+        assert_eq!(data().len(), OFFSET + STRIDE * ROWS);
         let a = archive();
         assert_eq!((a[0].radius_m, a[ROWS - 1].radius_m), (OUTER_M, INNER_M));
         assert!(

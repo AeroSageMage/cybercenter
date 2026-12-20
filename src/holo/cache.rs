@@ -155,21 +155,26 @@ fn keep_reusable_buffer(best: &mut Vec<u8>, candidate: Vec<u8>, needed: usize) {
 }
 
 /// Gets a cached backdrop or renders it outside the cache lock.
+#[inline]
 pub fn get_or_render(
     fb: &mut PixelFb,
     key: BackdropKey,
     two_hit_admit: bool,
     render: impl FnOnce(&mut PixelFb),
 ) {
-    get_or_render_in(backdrop_pool(), fb, key, two_hit_admit, render);
+    let mut render = Some(render);
+    get_or_render_in(backdrop_pool(), fb, key, two_hit_admit, &mut |fb| {
+        render.take().expect("backdrop render closure consumed")(fb);
+    });
 }
 
+#[inline(never)]
 fn get_or_render_in(
     pool_lock: &Mutex<BackdropPool>,
     fb: &mut PixelFb,
     key: BackdropKey,
     two_hit_admit: bool,
-    render: impl FnOnce(&mut PixelFb),
+    render: &mut dyn FnMut(&mut PixelFb),
 ) {
     let bytes = frame_bytes(fb);
     let admit = {
@@ -190,21 +195,26 @@ fn get_or_render_in(
 }
 
 /// Gets or renders a backdrop and returns reference-counted auxiliary segments.
+#[inline]
 pub fn get_or_render_with_segs(
     fb: &mut PixelFb,
     key: BackdropKey,
     two_hit_admit: bool,
     render: impl FnOnce(&mut PixelFb, &mut Vec<[f32; 4]>),
 ) -> Arc<[[f32; 4]]> {
-    get_or_render_with_segs_in(backdrop_pool(), fb, key, two_hit_admit, render)
+    let mut render = Some(render);
+    get_or_render_with_segs_in(backdrop_pool(), fb, key, two_hit_admit, &mut |fb, segs| {
+        render.take().expect("backdrop render closure consumed")(fb, segs);
+    })
 }
 
+#[inline(never)]
 fn get_or_render_with_segs_in(
     pool_lock: &Mutex<BackdropPool>,
     fb: &mut PixelFb,
     key: BackdropKey,
     two_hit_admit: bool,
-    render: impl FnOnce(&mut PixelFb, &mut Vec<[f32; 4]>),
+    render: &mut dyn FnMut(&mut PixelFb, &mut Vec<[f32; 4]>),
 ) -> Arc<[[f32; 4]]> {
     let bytes = frame_bytes(fb);
     let admit = {
@@ -250,6 +260,34 @@ pub fn total_bytes() -> usize {
 }
 
 #[cfg(test)]
+fn render_test(
+    pool_lock: &Mutex<BackdropPool>,
+    fb: &mut PixelFb,
+    key: BackdropKey,
+    two_hit_admit: bool,
+    render: impl FnOnce(&mut PixelFb),
+) {
+    let mut render = Some(render);
+    get_or_render_in(pool_lock, fb, key, two_hit_admit, &mut |fb| {
+        render.take().expect("test render closure consumed")(fb);
+    });
+}
+
+#[cfg(test)]
+fn render_segs_test(
+    pool_lock: &Mutex<BackdropPool>,
+    fb: &mut PixelFb,
+    key: BackdropKey,
+    two_hit_admit: bool,
+    render: impl FnOnce(&mut PixelFb, &mut Vec<[f32; 4]>),
+) -> Arc<[[f32; 4]]> {
+    let mut render = Some(render);
+    get_or_render_with_segs_in(pool_lock, fb, key, two_hit_admit, &mut |fb, segs| {
+        render.take().expect("test render closure consumed")(fb, segs);
+    })
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -284,17 +322,17 @@ mod tests {
         let pool = Mutex::new(BackdropPool::default());
         let mut fb = sized_fb(512, 512);
         for params in 0..13u64 {
-            get_or_render_in(&pool, &mut fb, key(41, params), false, |fb| {
+            render_test(&pool, &mut fb, key(41, params), false, |fb| {
                 fb.rgba.fill((params + 1) as u8);
             });
             assert!(pool.lock().unwrap().total_bytes <= MAX_BYTES);
         }
         assert_eq!(pool.lock().unwrap().total_bytes, MAX_BYTES);
-        get_or_render_in(&pool, &mut fb, key(41, 12), false, |_| {
+        render_test(&pool, &mut fb, key(41, 12), false, |_| {
             panic!("newest entry should be cached")
         });
         let mut rendered = false;
-        get_or_render_in(&pool, &mut fb, key(41, 0), false, |fb| {
+        render_test(&pool, &mut fb, key(41, 0), false, |fb| {
             rendered = true;
             fb.rgba.fill(1);
         });
@@ -308,13 +346,13 @@ mod tests {
         let mut fb = sized_fb(8, 8);
         let mut renders = 0usize;
         for _ in 0..2 {
-            get_or_render_in(&pool, &mut fb, key, true, |fb| {
+            render_test(&pool, &mut fb, key, true, |fb| {
                 renders += 1;
                 fb.rgba.fill(9);
             });
         }
         fb.rgba.fill(0);
-        get_or_render_in(&pool, &mut fb, key, true, |_| renders += 1);
+        render_test(&pool, &mut fb, key, true, |_| renders += 1);
         assert_eq!(renders, 2);
         assert_eq!(fb.rgba[0], 9);
     }
@@ -325,7 +363,7 @@ mod tests {
         let key = small_key(43);
         let mut fb = sized_fb(8, 8);
         let mut renders = 0usize;
-        let segs = get_or_render_with_segs_in(&pool, &mut fb, key, false, |fb, segs| {
+        let segs = render_segs_test(&pool, &mut fb, key, false, |fb, segs| {
             renders += 1;
             fb.rgba.fill(12);
             segs.push([1.0, 2.0, 3.0, 4.0]);
@@ -334,7 +372,7 @@ mod tests {
         assert_eq!(segs.len(), 2);
         fb.rgba.fill(0);
         for _ in 0..2 {
-            let hit = get_or_render_with_segs_in(&pool, &mut fb, key, false, |_, _| {
+            let hit = render_segs_test(&pool, &mut fb, key, false, |_, _| {
                 panic!("cached backdrop should not render")
             });
             assert_eq!(hit[0], [1.0, 2.0, 3.0, 4.0]);
@@ -351,7 +389,7 @@ mod tests {
         for params in 0..4u64 {
             let mut key = small_key(45);
             key.params = params;
-            get_or_render_in(&pool, &mut fb, key, true, |fb| fb.rgba.fill(6));
+            render_test(&pool, &mut fb, key, true, |fb| fb.rgba.fill(6));
             assert_eq!(pool.lock().unwrap().total_bytes, 0);
         }
     }
@@ -361,14 +399,14 @@ mod tests {
         let pool = Mutex::new(BackdropPool::default());
         let mut large_fb = sized_fb(512, 512);
         for params in 0..12u64 {
-            get_or_render_in(&pool, &mut large_fb, key(46, params), false, |fb| {
+            render_test(&pool, &mut large_fb, key(46, params), false, |fb| {
                 fb.rgba.fill(2);
             });
         }
         assert_eq!(pool.lock().unwrap().total_bytes, MAX_BYTES);
         let small = small_key(46);
         let mut small_fb = sized_fb(8, 8);
-        get_or_render_in(&pool, &mut small_fb, small, false, |fb| fb.rgba.fill(5));
+        render_test(&pool, &mut small_fb, small, false, |fb| fb.rgba.fill(5));
         let capacity = pool
             .lock()
             .unwrap()
@@ -384,7 +422,7 @@ mod tests {
     fn clear_all_resets_total_bytes() {
         let pool = Mutex::new(BackdropPool::default());
         let mut fb = sized_fb(8, 8);
-        get_or_render_in(&pool, &mut fb, small_key(44), false, |fb| fb.rgba.fill(4));
+        render_test(&pool, &mut fb, small_key(44), false, |fb| fb.rgba.fill(4));
         assert_eq!(pool.lock().unwrap().total_bytes, 8 * 8 * 4);
         pool.lock().unwrap().clear();
         assert_eq!(pool.lock().unwrap().total_bytes, 0);

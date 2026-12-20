@@ -1,7 +1,7 @@
 //! MEMPOOL QUARRY — Live keyless `mempool.space/api/v1` fee-strata projected blocks
 //! & recommended fee estimator, with rich deterministic multi-block demo cassette.
 
-use std::time::Duration;
+use super::http;
 
 #[derive(Clone, Debug)]
 pub struct ProjectedBlock {
@@ -27,30 +27,24 @@ pub struct MempoolSnapshot {
 
 pub fn fetch_live(agent: &ureq::Agent) -> MempoolSnapshot {
     let mut base = demo_mempool();
-    let Ok(mut r_blocks) = agent
-        .get("https://mempool.space/api/v1/fees/mempool-blocks")
-        .config()
-        .timeout_global(Some(Duration::from_secs(7)))
-        .build()
-        .call()
-    else {
-        return base;
-    };
-    let Ok(val) = r_blocks.body_mut().read_json::<serde_json::Value>() else {
+    let Ok(val) = http::get_json_bounded_with_timeout::<serde_json::Value>(
+        agent,
+        "https://mempool.space/api/v1/fees/mempool-blocks",
+        2 * 1024 * 1024,
+        7,
+    ) else {
         return base;
     };
     if let Some(blocks) = parse_mempool_blocks(&val) {
         base.live = true;
         base.blocks = blocks;
     }
-    if let Ok(mut r_rec) = agent
-        .get("https://mempool.space/api/v1/fees/recommended")
-        .config()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .call()
-        && let Ok(rec) = r_rec.body_mut().read_json::<serde_json::Value>()
-    {
+    if let Ok(rec) = http::get_json_bounded_with_timeout::<serde_json::Value>(
+        agent,
+        "https://mempool.space/api/v1/fees/recommended",
+        2 * 1024 * 1024,
+        5,
+    ) {
         base.fastest_sat = rec["fastestFee"]
             .as_u64()
             .unwrap_or(base.fastest_sat as u64) as u32;
@@ -59,14 +53,12 @@ pub fn fetch_live(agent: &ureq::Agent) -> MempoolSnapshot {
             .unwrap_or(base.half_hour_sat as u64) as u32;
         base.hour_sat = rec["hourFee"].as_u64().unwrap_or(base.hour_sat as u64) as u32;
     }
-    if let Ok(mut r_tip) = agent
-        .get("https://mempool.space/api/blocks/tip/height")
-        .config()
-        .timeout_global(Some(Duration::from_secs(4)))
-        .build()
-        .call()
-        && let Ok(txt) = r_tip.body_mut().read_to_string()
-        && let Ok(h) = txt.trim().parse::<u64>()
+    if let Ok(txt) = http::get_text_bounded_with_timeout(
+        agent,
+        "https://mempool.space/api/blocks/tip/height",
+        1024,
+        4,
+    ) && let Ok(h) = txt.trim().parse::<u64>()
     {
         base.tip_height = h;
     }

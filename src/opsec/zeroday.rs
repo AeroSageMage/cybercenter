@@ -1,7 +1,10 @@
 //! Holographic Kernel Memory Manifold, Ring-0 Privilege Torus & Polymorphic ROP-Chain Cascades.
 use super::{BattlePhase, BattleSnap, OpsecColors, breach::spinning_ring, lerp_rgb, sim};
 use crate::{
-    holo::fb::{PixelFb, bayer4},
+    holo::{
+        fb::{PixelFb, bayer4},
+        stage25d::fill_scan_quad,
+    },
     scenes::SceneState,
     theme::{self, BAR, MUTED, TEXT, write},
 };
@@ -34,6 +37,20 @@ const MITIGATIONS: [&str; 8] = [
 type P2 = (f32, f32);
 type P3 = (f32, f32, f32);
 type Rgb = [u8; 3];
+
+#[inline(always)]
+fn hi_res(fb: &PixelFb) -> bool {
+    fb.w >= 180 && fb.h >= 110
+}
+
+fn fill_holo_quad(fb: &mut PixelFb, q: [P2; 4], rgb: Rgb, alpha: f32) {
+    if !hi_res(fb) {
+        fb.fill_quad_over(q, rgb, alpha);
+        return;
+    }
+    let al = (alpha.clamp(0.0, 1.0) * 256.0) as u32;
+    fill_scan_quad(fb, q, rgb, al);
+}
 
 pub fn render(
     buf: &mut Buffer,
@@ -420,7 +437,7 @@ fn draw_manifold_cells(
             let quad = cell_quad(verts, col, row);
             let hot = p.corruption[row][col];
             let (tint, alpha) = cell_tint(col, row, hot, p, base, cols);
-            fb.fill_quad_over(quad, tint, alpha);
+            fill_holo_quad(fb, quad, tint, alpha);
             if hot > 0.22 || row < CANARY_ROW {
                 draw_cell_hatch(fb, quad, tint, alpha * 1.05);
             }
@@ -600,7 +617,7 @@ fn draw_canary_fence(
         cols.danger_hot,
         (p.breach_stress * 0.42).min(0.42),
     );
-    let samples = 36usize;
+    let samples = if hi_res(fb) { 36usize } else { 18 };
     let mut prev_b = (0.0, 0.0);
     let mut prev_t = (0.0, 0.0);
     let mut prev_w = (0.0, 0.0);
@@ -615,7 +632,8 @@ fn draw_canary_fence(
         let (pt, _) = cam.project((x, crest, z));
         let (pw, _) = cam.project((x, wave, z));
         if i > 0 {
-            fb.fill_quad_over(
+            fill_holo_quad(
+                fb,
                 [prev_t, pt, pb, prev_b],
                 tint,
                 0.11 + 0.06 * snap.auto_pulse,
@@ -822,7 +840,12 @@ fn draw_containment_floor_wave(
     let mut prev_o = (0.0, 0.0);
     let mut prev_i = (0.0, 0.0);
     let mut prev_in = false;
-    for (k, &dir) in unit_circle!(40).iter().enumerate() {
+    let circle: &[P2] = if hi_res(fb) {
+        unit_circle!(40)
+    } else {
+        unit_circle!(20)
+    };
+    for (k, &dir) in circle.iter().enumerate() {
         let (po, pi, inside) = wave_ring_pts(cam, dir, r_outer, r_inner, p, snap.time);
         if k > 0 && (inside || prev_in) {
             fb.fill_quad_over([prev_o, po, pi, prev_i], cols.patch, 0.24 * fade);
@@ -947,7 +970,8 @@ fn draw_torus_phase_ribbons(
     snap: &BattleSnap,
     cols: &OpsecColors,
 ) {
-    let steps = 84usize;
+    let steps = if hi_res(fb) { 84usize } else { 42 };
+    let (s18, c18) = 0.18_f32.sin_cos();
     for strand in 0..4usize {
         let split = if strand % 2 == 1 {
             p.breach_stress * 0.105
@@ -966,11 +990,13 @@ fn draw_torus_phase_ribbons(
             let harmonic = strand_harmonic(strand, u, p, snap.time);
             let v = f * TAU * 2.0 + strand as f32 * (TAU * 0.25) + snap.time * 1.35 + harmonic;
             let u = u.sin_cos();
-            let (pa, da) = cam.project(torus_world(u, v.sin_cos(), r_maj, r_min, p));
-            let (pb, _) = cam.project(torus_world(u, (v + 0.18).sin_cos(), r_maj, r_min, p));
+            let (sv, cv) = v.sin_cos();
+            let v_next = (sv * c18 + cv * s18, cv * c18 - sv * s18);
+            let (pa, da) = cam.project(torus_world(u, (sv, cv), r_maj, r_min, p));
+            let (pb, _) = cam.project(torus_world(u, v_next, r_maj, r_min, p));
             if s > 0 {
                 let front = ((4.5 - da) * 0.52).clamp(0.24, 0.96);
-                fb.fill_quad_over([prev_a, pa, pb, prev_b], col, 0.13 * front);
+                fill_holo_quad(fb, [prev_a, pa, pb, prev_b], col, 0.13 * front);
                 fb.line_aa(
                     prev_a,
                     pa,
@@ -1233,7 +1259,7 @@ fn draw_aslr_curtain(
     for (hi_f, a) in bands {
         let (fb1, _) = cam.project((p.aslr_x, y_far + hi_f * ASLR_TOP_Y, MANIFOLD_Z_FAR));
         let (nb1, _) = cam.project((p.aslr_x, y_near + hi_f * ASLR_TOP_Y, MANIFOLD_Z_NEAR));
-        fb.fill_quad_over([fb1, nb1, nb0, fb0], p.aslr_col, a);
+        fill_holo_quad(fb, [fb1, nb1, nb0, fb0], p.aslr_col, a);
         (fb0, nb0) = (fb1, nb1);
     }
     let (near_t, _) = cam.project((p.aslr_x, y_near + ASLR_TOP_Y * 0.65, MANIFOLD_Z_NEAR));
@@ -1367,7 +1393,7 @@ fn draw_rop_arc_hop(
     snap: &BattleSnap,
     cols: &OpsecColors,
 ) -> bool {
-    let segs = 14usize;
+    let segs = if hi_res(fb) { 14usize } else { 7 };
     let mut prev3 = a;
     let (mut prev2, _) = cam.project(a);
     let pulse = (snap.time * 2.4 + bank as f32 * 0.31 - hop as f32 * 0.32).rem_euclid(1.3);

@@ -287,29 +287,35 @@ pub fn apply_emergency_fx(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColor
 fn paint_emergency_wash(fb: &mut PixelFb, snap: &BattleSnap, cols: &OpsecColors) {
     let pulse = 0.5 + 0.5 * (snap.time * 13.0).sin();
     let strength = (snap.emergency * (0.28 + 0.42 * pulse)).clamp(0.0, 0.72);
-    let band = (fb.h / 16).clamp(1, 5);
+    let (w, h) = (fb.w, fb.h);
+    let pixels = fb.rgba.as_chunks_mut::<4>().0;
+    let band = (h / 16).clamp(1, 5);
     for y in 0..band {
         let a = strength * (1.0 - y as f32 / band as f32);
-        for row in [y, fb.h - 1 - y] {
-            let offset = row * fb.w;
-            for px in &mut fb.rgba.as_chunks_mut::<4>().0[offset..offset + fb.w] {
+        for row in [y, h - 1 - y] {
+            let offset = row * w;
+            for px in &mut pixels[offset..offset + w] {
                 add_glow(px, cols.danger, a * 0.65);
             }
         }
     }
-    let side = (fb.w / 24).clamp(1, 5);
+    let side = (w / 24).clamp(1, 5);
+    debug_assert!(w >= side * 2);
     let beacon = ((snap.tick / 3) & 1) == 0;
-    for y in 0..fb.h {
-        let active_half = (y < fb.h / 2) == beacon;
+    for y in 0..h {
+        let active_half = (y < h / 2) == beacon;
         let s = if active_half {
             strength * 0.60
         } else {
             strength * 0.22
         };
-        for dx in 0..side {
+        let row = &mut pixels[y * w..(y + 1) * w];
+        let (left, rest) = row.split_at_mut(side);
+        let right = &mut rest[w - side * 2..];
+        for (dx, (pl, pr)) in left.iter_mut().zip(right.iter_mut().rev()).enumerate() {
             let a = s * (1.0 - dx as f32 / side as f32);
-            fb.blend_add(dx, y, cols.danger, a);
-            fb.blend_add(fb.w - 1 - dx, y, cols.danger, a);
+            add_glow(pl, cols.danger, a);
+            add_glow(pr, cols.danger, a);
         }
     }
 }
@@ -401,19 +407,20 @@ pub fn present_pixel_view<F>(
 fn blit_halfblock(buf: &mut Buffer, area: Rect, fb: &PixelFb) {
     let w = usize::from(area.width).min(fb.w);
     let rows = usize::from(area.height).min(fb.h / 2);
-    let stride = fb.w * 4;
+    let pixels = fb.rgba.as_chunks::<4>().0;
     for cy in 0..rows {
-        let top_row = (cy * 2) * stride;
-        let bot_row = (cy * 2 + 1) * stride;
+        let top_row = (cy * 2) * fb.w;
+        let bot_row = (cy * 2 + 1) * fb.w;
+        let top = &pixels[top_row..top_row + w];
+        let bot = &pixels[bot_row..bot_row + w];
         let y = area.y + cy as u16;
         let row_start = usize::from(y - buf.area.y) * usize::from(buf.area.width)
             + usize::from(area.x - buf.area.x);
-        for (cx, cell) in buf.content[row_start..row_start + w].iter_mut().enumerate() {
-            let ti = top_row + cx * 4;
-            let bi = bot_row + cx * 4;
-            let fg_c = Color::Rgb(fb.rgba[ti], fb.rgba[ti + 1], fb.rgba[ti + 2]);
-            let bg_c = Color::Rgb(fb.rgba[bi], fb.rgba[bi + 1], fb.rgba[bi + 2]);
-            cell.set_char('▀').set_fg(fg_c).set_bg(bg_c);
+        let cells = buf.content[row_start..row_start + w].iter_mut();
+        for (cell, (&fg, &bg)) in cells.zip(top.iter().zip(bot.iter())) {
+            let fg_c = Color::Rgb(fg[0], fg[1], fg[2]);
+            let bg_c = Color::Rgb(bg[0], bg[1], bg[2]);
+            cell.set_symbol("▀").set_fg(fg_c).set_bg(bg_c);
         }
     }
 }

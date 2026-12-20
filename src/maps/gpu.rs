@@ -411,13 +411,7 @@ pub(super) fn render_air_gpu(
     let white = color_rgb(pal.text);
     let warn = color_rgb(pal.warn);
     let ret = color_rgb(pal.reticle);
-    for (idx, p) in points.iter().enumerate() {
-        if idx != i
-            && let Some((x, y)) = proj.project(p.lat, p.lon)
-        {
-            fb.pixel_blip(x as f32, y as f32, muted, sec, 2);
-        }
-    }
+    draw_muted_aircraft(fb, &proj, points, i, muted, sec);
     let p = &points[i];
     let target_xy = proj.project(p.lat, p.lon).and_then(|(x, y)| {
         if let Some(deg) = p.aircraft.as_deref().and_then(|a| a.heading) {
@@ -438,6 +432,74 @@ pub(super) fn render_air_gpu(
         (on_screen || slew < 0.99).then_some((x as f32, y as f32))
     });
     draw_tracking_sight_gpu(fb, target_xy, ret, warn, slew);
+}
+
+#[derive(Default)]
+struct AirStamps {
+    seen: Vec<u64>,
+    stamps: Vec<(i16, i16, bool)>,
+}
+
+impl AirStamps {
+    fn reset(&mut self, fb: &PixelFb) {
+        debug_assert!(fb.w <= i16::MAX as usize - 3 && fb.h <= i16::MAX as usize - 2);
+        self.stamps.clear();
+        // Include clipped blips whose center lies just outside the viewport.
+        self.seen.resize(((fb.w + 6) * (fb.h + 4)).div_ceil(64), 0);
+        self.seen.fill(0);
+    }
+
+    fn push(&mut self, width: usize, x: isize, y: isize) {
+        let index = (y + 2) as usize * (width + 6) + (x + 3) as usize;
+        let word = &mut self.seen[index >> 6];
+        let bit = 1u64 << (index & 63);
+        self.stamps.push((x as i16, y as i16, *word & bit == 0));
+        *word |= bit;
+    }
+}
+
+fn draw_muted_aircraft(
+    fb: &mut PixelFb,
+    proj: &AirProj,
+    points: &[Point],
+    selected: usize,
+    muted: [u8; 3],
+    core: [u8; 3],
+) {
+    let projected = points
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| *idx != selected)
+        .filter_map(|(_, p)| proj.project_dot(p.lat, p.lon));
+    if points.len() <= 256 {
+        for (x, y) in projected {
+            fb.pixel_blip(x as f32, y as f32, muted, core, 2);
+        }
+        return;
+    }
+    thread_local! {
+        static STAMPS: std::cell::RefCell<AirStamps> = std::cell::RefCell::default();
+    }
+    STAMPS.with_borrow_mut(|batch| {
+        batch.reset(fb);
+        // Only the last opaque diamond survives. Preserve draw order for
+        // overlapping neighbors and accumulate both glints on every hit.
+        for (x, y) in projected.rev() {
+            let ix = (x as f32).round() as isize;
+            let iy = (y as f32).round() as isize;
+            if fb.blip_visible(ix, iy, 2) {
+                batch.push(fb.w, ix, iy);
+            }
+        }
+        for &(x, y, last) in batch.stamps.iter().rev() {
+            let (x, y) = (isize::from(x), isize::from(y));
+            if last {
+                fb.stamp_blip(x, y, muted, core, 2);
+            } else {
+                fb.blip_glints(x, y, muted, 2);
+            }
+        }
+    });
 }
 
 fn render_air_backdrop_gpu(fb: &mut PixelFb, proj: &AirProj, zoom: f64, utc: u64, kp: f64) {
@@ -746,6 +808,31 @@ fn draw_ingress_arc_gpu(fb: &mut PixelFb, start: (f64, f64), target: (f64, f64),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_aircraft_match_ordered_blips_including_glints_and_clipping() {
+        let proj = AirProj::new(90.0, 45.0, 0.0, 0.0, 2.0, AirProjection::Mercator);
+        let points: Vec<_> = (0..4000)
+            .map(|i| Point {
+                lat: f64::from(i % 7) * 1.3,
+                lon: [-96.0, -92.0, -2.0, 0.0, 4.0, 5.0, 92.0, 120.0][i as usize % 8],
+                ..Point::default()
+            })
+            .collect();
+        let mut expected = PixelFb::default();
+        let mut actual = PixelFb::default();
+        let (muted, core) = ([18, 52, 30], [100, 125, 240]);
+        for count in [256, 257, 4000] {
+            expected.resize_fill_bg(90, 45, [14, 22, 31]);
+            actual.resize_fill_bg(90, 45, [14, 22, 31]);
+            for p in &points[1..count] {
+                let (x, y) = proj.project(p.lat, p.lon).unwrap();
+                expected.pixel_blip(x as f32, y as f32, muted, core, 2);
+            }
+            draw_muted_aircraft(&mut actual, &proj, &points[..count], 0, muted, core);
+            assert_eq!(actual.rgba, expected.rgba);
+        }
+    }
 
     #[allow(clippy::too_many_arguments)]
     fn shade_orbital_reference(

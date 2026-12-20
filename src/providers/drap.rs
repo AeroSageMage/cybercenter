@@ -4,7 +4,7 @@ use crate::{
     astro,
     model::{DRAP_H, DRAP_W, DrapReport, Snapshot},
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const URL: &str = "https://services.swpc.noaa.gov/text/drap_global_frequencies.txt";
 const INVALID: &str = "Invalid NOAA D-RAP timestamp or geographic grid";
@@ -71,8 +71,19 @@ fn parse_rows(raw: &str) -> Option<Vec<u16>> {
 /// Deterministic offline D-RAP model anchored cleanly to the astronomical subsolar point
 /// plus spherical geomagnetic polar-cap proton absorption ovals (M-class / R2-R3 simulated event).
 pub(crate) fn demo(snap: &mut Snapshot, seed: u64) {
+    static REPORTS: [OnceLock<Arc<DrapReport>>; 12] = [const { OnceLock::new() }; 12];
+    let hour = seed % 12;
+    let valid = 1_791_072_000 + hour * 3600;
+    let report = REPORTS[hour as usize].get_or_init(|| Arc::new(demo_report(valid)));
+    snap.observed = valid;
+    snap.fetched = valid;
+    snap.lines
+        .push("SIMULATED R3 SOLAR FLARE & POLAR CAP HF ABSORPTION".into());
+    snap.drap = Some(Arc::clone(report));
+}
+
+fn demo_report(valid: u64) -> DrapReport {
     use crate::orbit::{direction, dot};
-    let valid = 1_791_072_000 + ((seed % 12) * 3600);
     let sun = astro::subsolar_vec(valid);
     let north_pole = direction(astro::MAG_NORTH.0, astro::MAG_NORTH.1);
     let south_pole = direction(astro::MAG_SOUTH.0, astro::MAG_SOUTH.1);
@@ -89,11 +100,7 @@ pub(crate) fn demo(snap: &mut Snapshot, seed: u64) {
             cells.push((mhz * 10.0).round() as u16);
         }
     }
-    snap.observed = valid;
-    snap.fetched = valid;
-    snap.lines
-        .push("SIMULATED R3 SOLAR FLARE & POLAR CAP HF ABSORPTION".into());
-    snap.drap = Some(Arc::new(DrapReport::new(valid, cells)));
+    DrapReport::new(valid, cells)
 }
 
 #[cfg(test)]

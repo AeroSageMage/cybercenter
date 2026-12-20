@@ -1,7 +1,10 @@
 //! Public, commercial AIS reports from Kystverket / Kystdatahuset.
 //! A receiver footprint, not a registry, global inventory, or navigation aid.
 
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{DeserializeOwned, IgnoredAny, MapAccess, SeqAccess, Visitor},
+};
 use sgp4::chrono::{DateTime, NaiveDateTime};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -46,10 +49,42 @@ pub struct OceanSnapshot {
 }
 
 #[derive(Deserialize)]
-struct Collection {
+pub(super) struct Collection<T> {
     #[serde(rename = "type")]
-    kind: String,
-    features: Vec<serde_json::Value>,
+    pub kind: String,
+    #[serde(rename = "dataUpdatedTime")]
+    pub updated: Option<String>,
+    pub features: Vec<T>,
+}
+
+// Only retry with per-row recovery if the direct typed decode failed.
+// A malformed vessel should not discard the other reports in a packet.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Row<T> {
+    Valid(T),
+    Invalid(IgnoredAny),
+}
+
+impl<T> Row<T> {
+    pub(super) fn valid(self) -> Option<T> {
+        match self {
+            Self::Valid(row) => Some(row),
+            Self::Invalid(_) => None,
+        }
+    }
+}
+
+pub(super) fn collection<T: DeserializeOwned>(bytes: &[u8]) -> Option<Collection<T>> {
+    if let Ok(packet) = serde_json::from_slice(bytes) {
+        return Some(packet);
+    }
+    let packet: Collection<Row<T>> = serde_json::from_slice(bytes).ok()?;
+    Some(Collection {
+        kind: packet.kind,
+        updated: packet.updated,
+        features: packet.features.into_iter().filter_map(Row::valid).collect(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -62,14 +97,14 @@ struct Feature {
 struct Geometry {
     #[serde(rename = "type")]
     kind: String,
-    coordinates: Vec<serde_json::Value>,
+    coordinates: Vec<Coordinate>,
 }
 
 #[derive(Deserialize)]
 struct Properties {
     mmsi: u32,
-    ship_type: u8,
-    date_time_utc: String,
+    ship_type: Option<u8>,
+    date_time_utc: Option<String>,
     #[serde(default)]
     ship_name: Option<String>,
     #[serde(default)]
@@ -82,10 +117,64 @@ struct Properties {
     length: Option<f32>,
 }
 
-pub(super) fn fix(v: &serde_json::Value) -> Option<Fix> {
-    let a = v.as_array()?;
-    let lon = a.first()?.as_f64()?;
-    let lat = a.get(1)?.as_f64()?;
+// Decode GeoJSON positions directly. An invalid position breaks the trail
+// without erasing the rest of the vessel's history.
+pub(super) struct Coordinate(pub Option<Fix>);
+
+impl<'de> Deserialize<'de> for Coordinate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(CoordinateVisitor)
+    }
+}
+
+struct CoordinateVisitor;
+
+impl<'de> Visitor<'de> for CoordinateVisitor {
+    type Value = Coordinate;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a GeoJSON position or a gap")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Coordinate, A::Error> {
+        let lon = seq.next_element::<Row<f64>>()?.and_then(Row::valid);
+        let lat = seq.next_element::<Row<f64>>()?.and_then(Row::valid);
+        // Ignore optional altitude and any further dimensions.
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(Coordinate(lon.zip(lat).and_then(fix)))
+    }
+
+    fn visit_unit<E>(self) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Coordinate, E> {
+        Ok(Coordinate(None))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Coordinate, A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(Coordinate(None))
+    }
+}
+
+fn fix((lon, lat): (f64, f64)) -> Option<Fix> {
     ((-180. ..=180.).contains(&lon) && (-90. ..=90.).contains(&lat)).then_some(Fix {
         lon: lon as f32,
         lat: lat as f32,
@@ -126,19 +215,19 @@ pub(super) fn class(n: u8) -> Option<Class> {
     }
 }
 
-fn normalized(p: Properties, coordinates: &[serde_json::Value], clock: i64) -> Option<Vessel> {
-    let class = class(p.ship_type)?;
+fn normalized(p: Properties, coordinates: &[Coordinate], clock: i64) -> Option<Vessel> {
+    let class = class(p.ship_type?)?;
     if !(100_000_000..=999_999_999).contains(&p.mmsi) {
         return None;
     }
-    let reported_at = utc(&p.date_time_utc)?;
+    let reported_at = utc(p.date_time_utc.as_deref()?)?;
     if !(-60..=MAX_REPORT_AGE).contains(&clock.saturating_sub(reported_at)) {
         return None;
     }
-    let latest = fix(coordinates.last()?)?;
+    let latest = coordinates.last()?.0?;
     let trail = coordinates[coordinates.len().saturating_sub(160)..]
         .iter()
-        .map(fix)
+        .map(|coord| coord.0)
         .collect();
     Some(Vessel {
         name: vessel_name(p.ship_name.as_deref(), p.mmsi),
@@ -158,12 +247,11 @@ fn normalized(p: Properties, coordinates: &[serde_json::Value], clock: i64) -> O
 }
 
 pub fn parse(bytes: &[u8], as_of: i64, archive: bool) -> Option<OceanSnapshot> {
-    let c: Collection = serde_json::from_slice(bytes).ok()?;
+    let c = collection::<Feature>(bytes)?;
     if c.kind != "FeatureCollection" {
         return None;
     }
-    let rows = c.features.into_iter().filter_map(|v| {
-        let f: Feature = serde_json::from_value(v).ok()?;
+    let rows = c.features.into_iter().filter_map(|f| {
         if f.geometry.kind != "LineString" {
             return None;
         }
@@ -206,15 +294,14 @@ fn fetch_from(agent: &ureq::Agent, url: &str, as_of: i64) -> Option<OceanSnapsho
     parse(&data, as_of, false)
 }
 
+const KYSTVERKET_ZLIB: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/kystverket-cargo.json.zlib"));
+
 pub fn demo() -> &'static OceanSnapshot {
     static DEMO: std::sync::OnceLock<OceanSnapshot> = std::sync::OnceLock::new();
     DEMO.get_or_init(|| {
-        parse(
-            include_bytes!("fixtures/ocean_ais/kystverket-cargo.json"),
-            DEMO_AS_OF,
-            true,
-        )
-        .expect("pinned Kystverket commercial snapshot")
+        let raw = crate::asset_codec::inflate_zlib(KYSTVERKET_ZLIB);
+        parse(&raw, DEMO_AS_OF, true).expect("pinned Kystverket commercial snapshot")
     })
 }
 
@@ -272,7 +359,7 @@ mod tests {
         let convert = |v: &serde_json::Value, t| {
             parse(
                 &serde_json::to_vec(
-                    &serde_json::json!({"type":"FeatureCollection","features":[v]}),
+                    &serde_json::json!({"type":"FeatureCollection","features":[null,{},v]}),
                 )
                 .unwrap(),
                 t,
@@ -338,16 +425,6 @@ fn us_vessel(r: &UsRecord, end: i64) -> Option<Vessel> {
     if end - reported_at > 180 {
         return None;
     }
-    let p = Properties {
-        mmsi: r.mmsi,
-        ship_type: r.ship_type,
-        date_time_utc: String::new(),
-        ship_name: Some(r.name.clone()),
-        speed: None,
-        cog: None,
-        true_heading: None,
-        length: None,
-    };
     let mut trail = Vec::with_capacity(fixes.len() * 2);
     let mut last = reported_at;
     for (t, p, _, _) in fixes {
@@ -359,7 +436,7 @@ fn us_vessel(r: &UsRecord, end: i64) -> Option<Vessel> {
     }
     Some(Vessel {
         mmsi: r.mmsi,
-        name: vessel_name(p.ship_name.as_deref(), p.mmsi),
+        name: vessel_name(Some(&r.name), r.mmsi),
         class: class(r.ship_type)?,
         reported_at,
         latest,

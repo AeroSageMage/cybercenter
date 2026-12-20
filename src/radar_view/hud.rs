@@ -32,6 +32,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
 };
+use std::cell::RefCell;
 
 /// Draws row 0: `[2D RADAR] [3D GLOBE]` tabs + live summary counts.
 pub(crate) fn draw_tab_bar(
@@ -490,22 +491,23 @@ fn draw_proj_coasts_braille(grid: &mut BrailleGrid, proj: &AirProj) {
     }
 }
 
-struct BrailleStorm<'a> {
-    cyclone: &'a Cyclone,
+struct BrailleStorm {
+    cyclone_idx: usize,
     params: VortexParams,
     cos_lat: f64,
 }
 
-fn active_storms_at_lat<'a>(
-    storms: &'a [BrailleStorm<'a>],
+fn active_storms_at_lat(
+    storms: &[BrailleStorm],
+    cyclones: &[Cyclone],
     lat: f64,
-    active: &mut Vec<(&'a BrailleStorm<'a>, f32)>,
+    active: &mut Vec<(usize, f32)>,
 ) {
     active.clear();
-    for storm in storms {
-        let dy_nm = ((lat - storm.cyclone.lat) * 60.0) as f32;
+    for (storm_idx, storm) in storms.iter().enumerate() {
+        let dy_nm = ((lat - cyclones[storm.cyclone_idx].lat) * 60.0) as f32;
         if dy_nm.abs() < 460.0 {
-            active.push((storm, dy_nm));
+            active.push((storm_idx, dy_nm));
         }
     }
 }
@@ -514,11 +516,14 @@ fn braille_precip_dbz(
     report: Option<&RadarReport>,
     lat: f64,
     lon: f64,
-    active: &[(&BrailleStorm<'_>, f32)],
+    storms: &[BrailleStorm],
+    cyclones: &[Cyclone],
+    active: &[(usize, f32)],
 ) -> f32 {
     let mut dbz = sample_global_radar_dbz(report, lat, lon);
-    for &(storm, dy_nm) in active {
-        let c = storm.cyclone;
+    for &(storm_idx, dy_nm) in active {
+        let storm = &storms[storm_idx];
+        let c = &cyclones[storm.cyclone_idx];
         let dx_nm = (wrap_lon(lon - c.lon) * 60.0 * storm.cos_lat) as f32;
         if dx_nm.abs() < 460.0 {
             let v = sample_vortex_dbz(&storm.params, dx_nm, dy_nm);
@@ -536,40 +541,51 @@ fn draw_2d_precip_braille(
     cyclones: &[Cyclone],
     tick: u64,
 ) {
-    let storms: Vec<_> = cyclones
-        .iter()
-        .map(|c| BrailleStorm {
-            cyclone: c,
-            params: VortexParams::from_cyclone(c, tick),
-            cos_lat: c.lat.to_radians().cos().abs().max(0.22),
-        })
-        .collect();
-    let report = report.filter(|r| !r.global_grid.is_empty());
-    let gw = grid.width() as usize;
-    let gh = grid.height() as usize;
-    let samples = ProjectionGrid::new(proj, (0.5, 0.5), 2, gw.div_ceil(2), gh.div_ceil(2));
-    let mut active = Vec::with_capacity(storms.len());
-    for y in (0..gh).step_by(2) {
-        if let Some(lat) = samples.row_lat(y / 2) {
-            active_storms_at_lat(&storms, lat, &mut active);
-            if active.is_empty() && report.is_none() {
-                continue;
-            }
-        }
-        for x in (0..gw).step_by(2) {
-            let Some((lat, lon)) = samples.at(x / 2, y / 2) else {
-                continue;
-            };
-            if proj.is_spherical() {
-                active_storms_at_lat(&storms, lat, &mut active);
-            }
-            let dbz = braille_precip_dbz(report, lat, lon, &active);
-            if dbz >= 18.0 {
-                let (ink, pri) = dbz_braille_ink(dbz);
-                grid.dot(x as f64, y as f64, ink, pri);
-            }
-        }
+    type PrecipScratch = (Vec<BrailleStorm>, Vec<(usize, f32)>);
+    thread_local! {
+        static SCRATCH: RefCell<PrecipScratch> = const { RefCell::new((Vec::new(), Vec::new())) };
     }
+    SCRATCH.with_borrow_mut(|scratch| {
+        let (storms, active) = &mut *scratch;
+        storms.clear();
+        storms.extend(
+            cyclones
+                .iter()
+                .enumerate()
+                .map(|(cyclone_idx, c)| BrailleStorm {
+                    cyclone_idx,
+                    params: VortexParams::from_cyclone(c, tick),
+                    cos_lat: c.lat.to_radians().cos().abs().max(0.22),
+                }),
+        );
+        let report = report.filter(|r| !r.global_grid.is_empty());
+        let gw = grid.width() as usize;
+        let gh = grid.height() as usize;
+        let samples = ProjectionGrid::new(proj, (0.5, 0.5), 2, gw.div_ceil(2), gh.div_ceil(2));
+        active.clear();
+        active.reserve(storms.len());
+        for y in (0..gh).step_by(2) {
+            if let Some(lat) = samples.row_lat(y / 2) {
+                active_storms_at_lat(storms, cyclones, lat, active);
+                if active.is_empty() && report.is_none() {
+                    continue;
+                }
+            }
+            for x in (0..gw).step_by(2) {
+                let Some((lat, lon)) = samples.at(x / 2, y / 2) else {
+                    continue;
+                };
+                if proj.is_spherical() {
+                    active_storms_at_lat(storms, cyclones, lat, active);
+                }
+                let dbz = braille_precip_dbz(report, lat, lon, storms, cyclones, active);
+                if dbz >= 18.0 {
+                    let (ink, pri) = dbz_braille_ink(dbz);
+                    grid.dot(x as f64, y as f64, ink, pri);
+                }
+            }
+        }
+    });
 }
 
 fn draw_2d_sweep_braille(grid: &mut BrailleGrid, proj: &AirProj, tick: u64) {

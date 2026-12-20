@@ -100,11 +100,13 @@ fn decimate_coasts(min_step_deg: f64) -> Vec<CoastRing> {
         .collect()
 }
 
+const COASTLINES_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/coastlines.txt.zlib"));
+
 pub(crate) fn coasts() -> &'static [CoastRing] {
     static COASTS: OnceLock<Vec<CoastRing>> = OnceLock::new();
     COASTS.get_or_init(|| {
-        include_str!("../assets/coastlines.txt")
-            .lines()
+        let raw = crate::asset_codec::inflate_zlib_str(COASTLINES_ZLIB);
+        raw.lines()
             .map(|ring| {
                 let verts = ring
                     .split_whitespace()
@@ -758,47 +760,105 @@ fn draw_map_plot(
             return;
         }
     }
-    let target = braille::with_braille(map, buf, state.ascii, state.reduced_color, |grid| {
-        if orbital_view {
+    let target = if orbital_view {
+        braille::with_braille(map, buf, state.ascii, state.reduced_color, |grid| {
             let globe = make_globe(grid, points, i, camera);
             let utc_opt = (!state.reduced_color).then_some(state.clock);
             globe.earth(grid, utc_opt, kp);
             orbital_overlays(grid, &globe, points, i)
-        } else {
-            let proj = crate::map_proj::AirProj::new(
-                grid.width(),
-                grid.height(),
-                camera.lat,
-                camera.lon,
-                camera.zoom,
-                state.air_projection,
-            );
-            draw_air_braille(
-                grid,
-                &proj,
-                camera.zoom,
-                state.clock,
-                kp,
-                state.reduced_color,
-            );
-            air_proj_overlays(grid, &proj, points, i)
-        }
-    });
+        })
+    } else {
+        air_braille_plot(buf, map, state, points, i, camera, kp)
+    };
     if let Some(anchor) = target {
         reticle::draw(buf, map, anchor, p, state.ascii);
     }
 }
 
-fn draw_air_braille(
-    grid: &mut BrailleGrid,
-    proj: &crate::map_proj::AirProj,
-    zoom: f64,
-    utc: u64,
+fn air_braille_plot(
+    buf: &mut Buffer,
+    map: Rect,
+    state: &SceneState,
+    points: &[Point],
+    i: usize,
+    camera: Camera,
     kp: f64,
-    reduced: bool,
+) -> Option<Position> {
+    let proj = crate::map_proj::AirProj::new(
+        f64::from(map.width) * 2.0,
+        f64::from(map.height) * 4.0,
+        camera.lat,
+        camera.lon,
+        camera.zoom,
+        state.air_projection,
+    );
+    draw_air_braille(buf, map, &proj, state, kp);
+    braille::with_braille(map, buf, state.ascii, state.reduced_color, |grid| {
+        // Aurora and tracks share priority 3 and combine their dot masks.
+        if !state.reduced_color && kp > 0.1 {
+            with_astro_overlays(state.clock, kp, |ov| {
+                let color = if kp >= 5.0 { CORAL } else { MINT };
+                for ring in &ov.aurora_ll {
+                    draw_proj_poly_braille(grid, &proj, ring, color, 3);
+                }
+            });
+        }
+        air_proj_overlays(grid, &proj, points, i)
+    })
+}
+
+#[derive(PartialEq, Eq)]
+struct AirBackdropKey {
+    kind: crate::map_proj::AirProjection,
+    size: (u16, u16),
+    camera: [u64; 3],
+    sky: Option<u64>,
+}
+
+#[derive(Default)]
+struct AirBackdrop {
+    key: Option<AirBackdropKey>,
+    grid: BrailleGrid,
+}
+
+fn draw_air_braille(
+    buf: &mut Buffer,
+    area: Rect,
+    proj: &crate::map_proj::AirProj,
+    state: &SceneState,
+    kp: f64,
 ) {
+    thread_local! {
+        static BACKDROP: std::cell::RefCell<AirBackdrop> = std::cell::RefCell::default();
+    }
+    let key = AirBackdropKey {
+        kind: proj.kind(),
+        size: (area.width, area.height),
+        // A sub-dot pan can still change which cells a coastline crosses.
+        camera: [proj.lat.to_bits(), proj.lon.to_bits(), proj.zoom.to_bits()],
+        sky: (!state.reduced_color).then_some(state.clock / 60),
+    };
+    BACKDROP.with_borrow_mut(|cache| {
+        if cache.key.as_ref() != Some(&key) {
+            cache.grid.begin(area);
+            draw_air_base(&mut cache.grid, proj);
+            if !state.reduced_color {
+                with_astro_overlays(state.clock, kp, |ov| {
+                    draw_proj_poly_braille(&mut cache.grid, proj, &ov.term_ll, EDGE, 1);
+                });
+            }
+            cache.key = Some(key);
+        }
+        // All cached priorities are below every dynamic dot. Painting the
+        // two layers separately preserves ownership even in ASCII mode.
+        cache.grid.area = area;
+        cache.grid.paint(buf, state.ascii, state.reduced_color);
+    });
+}
+
+fn draw_air_base(grid: &mut BrailleGrid, proj: &crate::map_proj::AirProj) {
     proj.draw_frame_braille(grid);
-    for ring in coasts_lod(grid.width() as usize, zoom) {
+    for ring in coasts_lod(grid.width() as usize, proj.zoom) {
         if !proj.is_hemisphere_visible(ring.center, ring.sin_rad) {
             continue;
         }
@@ -820,15 +880,6 @@ fn draw_air_braille(
             }
             prev = Some((p, v.lon));
         }
-    }
-    if !reduced {
-        with_astro_overlays(utc, kp, |ov| {
-            draw_proj_poly_braille(grid, proj, &ov.term_ll, EDGE, 1);
-            let color = if kp >= 5.0 { CORAL } else { MINT };
-            for ring in &ov.aurora_ll {
-                draw_proj_poly_braille(grid, proj, ring, color, 3);
-            }
-        });
     }
 }
 
@@ -862,7 +913,7 @@ fn air_proj_overlays(
     i: usize,
 ) -> Option<Position> {
     for p in points {
-        if let Some((x, y)) = proj.project(p.lat, p.lon) {
+        if let Some((x, y)) = proj.project_dot(p.lat, p.lon) {
             grid.dot(x, y, MUTED, 3);
         }
     }
@@ -1646,6 +1697,55 @@ pub(crate) fn country_position(country: &str) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_air_braille_matches_single_grid_with_moving_tracks() {
+        let snapshots = std::collections::BTreeMap::new();
+        let tracking = Tracking::default();
+        let mut state = SceneState::demo_for_test(&snapshots, &tracking);
+        let camera = Camera {
+            lat: 52.0,
+            lon: -70.0,
+            zoom: 2.0,
+        };
+        let mut points = [Point::default(), Point::default()];
+        let kp = 5.5;
+        for kind in crate::map_proj::AirProjection::ALL {
+            state.air_projection = kind;
+            for step in 0..4 {
+                let area = Rect::new(step, 2, 49, 18);
+                state.ascii = step == 1;
+                state.reduced_color = step == 3;
+                points[0].lat = 52.0 + f64::from(step);
+                points[0].lon = -70.0;
+                let mut actual = Buffer::empty(area);
+                let mut expected = Buffer::empty(area);
+                air_braille_plot(&mut actual, area, &state, &points, 0, camera, kp);
+                let mut grid = BrailleGrid::default();
+                grid.begin(area);
+                let proj = crate::map_proj::AirProj::new(
+                    grid.width(),
+                    grid.height(),
+                    camera.lat,
+                    camera.lon,
+                    camera.zoom,
+                    kind,
+                );
+                draw_air_base(&mut grid, &proj);
+                if !state.reduced_color {
+                    with_astro_overlays(state.clock, kp, |ov| {
+                        draw_proj_poly_braille(&mut grid, &proj, &ov.term_ll, EDGE, 1);
+                        for ring in &ov.aurora_ll {
+                            draw_proj_poly_braille(&mut grid, &proj, ring, CORAL, 3);
+                        }
+                    });
+                }
+                air_proj_overlays(&mut grid, &proj, &points, 0);
+                grid.paint(&mut expected, state.ascii, state.reduced_color);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[test]
     fn kitty_air_map_refreshes_moving_neighbors_without_retransmitting_an_unchanged_frame() {

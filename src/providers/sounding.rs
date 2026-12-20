@@ -6,8 +6,9 @@ use std::sync::{Arc, OnceLock};
 
 const RAOB_URL: &str = "https://mesonet.agron.iastate.edu/json/raob.py";
 const LIMIT: usize = 512 * 1024;
-const BEFORE_IGRA: &str = include_str!("fixtures/igra/2021-06-24T12.igra");
-const HEAT_IGRA: &str = include_str!("fixtures/igra/2021-06-28T12.igra");
+const BEFORE_IGRA_ZLIB: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/2021-06-24T12.igra.zlib"));
+const HEAT_IGRA_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/2021-06-28T12.igra.zlib"));
 
 pub const STATIONS: [(&str, &str, f64, f64); 4] = [
     ("KUIL", "QUILLAYUTE WA", 47.95, -124.55),
@@ -316,8 +317,12 @@ fn parse_igra(raw: &str) -> Vec<Level> {
 }
 
 fn build_heat_dome_ref() -> Arc<Catalog> {
-    let before = parse_igra(BEFORE_IGRA);
-    let heat = parse_igra(HEAT_IGRA);
+    let before_raw = crate::asset_codec::inflate_zlib_str(BEFORE_IGRA_ZLIB);
+    let before = parse_igra(&before_raw);
+    drop(before_raw);
+    let heat_raw = crate::asset_codec::inflate_zlib_str(HEAT_IGRA_ZLIB);
+    let heat = parse_igra(&heat_raw);
+    drop(heat_raw);
     Arc::new(Catalog {
         live: false,
         soundings: vec![

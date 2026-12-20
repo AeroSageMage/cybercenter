@@ -4,6 +4,8 @@
 use crate::orbit::{Vec3, direction, dot, norm, scale};
 use std::sync::OnceLock;
 
+const PLATES_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/plates.txt.zlib"));
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BoundaryClass {
     Subduction,
@@ -47,10 +49,8 @@ pub struct PlateChain {
 pub fn chains() -> &'static [PlateChain] {
     static PLATES: OnceLock<Vec<PlateChain>> = OnceLock::new();
     PLATES.get_or_init(|| {
-        include_str!("../../assets/plates.txt")
-            .lines()
-            .filter_map(parse_line)
-            .collect()
+        let text = crate::asset_codec::inflate_zlib_str(PLATES_ZLIB);
+        text.lines().filter_map(parse_line).collect()
     })
 }
 

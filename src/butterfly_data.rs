@@ -1,5 +1,12 @@
 //! Facts-only replay of NASA Marshall's published Carrington rotation table.
-const SOURCE: &[u8] = include_bytes!("providers/fixtures/solar_butterfly/solar-butterfly.cbf");
+use std::sync::OnceLock;
+
+const SOURCE_ZLIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/solar-butterfly.cbf.zlib"));
+
+fn source() -> &'static [u8] {
+    static SOURCE: OnceLock<Vec<u8>> = OnceLock::new();
+    SOURCE.get_or_init(|| crate::asset_codec::inflate_zlib(SOURCE_ZLIB))
+}
 pub(crate) const FIRST: u16 = 275;
 pub(crate) const LAST: u16 = 2181;
 pub(crate) const BINS: usize = 50;
@@ -10,7 +17,7 @@ const HEADER: usize = 10;
 pub(crate) fn areas(rotation: u16) -> Option<[u16; BINS]> {
     let index = usize::from(rotation.checked_sub(FIRST)?);
     let start = HEADER + index * BINS * 2;
-    let row = SOURCE.get(start..start + BINS * 2)?;
+    let row = source().get(start..start + BINS * 2)?;
     Some(std::array::from_fn(|bin| {
         u16::from_le_bytes([row[bin * 2], row[bin * 2 + 1]])
     }))
@@ -21,8 +28,9 @@ pub(crate) fn area_at(rotation: u16, bin: usize) -> Option<u16> {
     if index >= ROWS || bin >= BINS {
         return None;
     }
+    let raw = source();
     let i = HEADER + 2 * (index * BINS + bin);
-    Some(u16::from_le_bytes([SOURCE[i], SOURCE[i + 1]]))
+    Some(u16::from_le_bytes([raw[i], raw[i + 1]]))
 }
 
 pub(crate) fn sine_edge(i: usize) -> f32 {
@@ -45,17 +53,17 @@ mod tests {
 
     #[test]
     fn source_header_and_all_rows_round_trip() {
-        assert_eq!(&SOURCE[..4], b"CBF1");
-        assert_eq!(u16::from_le_bytes([SOURCE[4], SOURCE[5]]), FIRST);
+        assert_eq!(&source()[..4], b"CBF1");
+        assert_eq!(u16::from_le_bytes([source()[4], source()[5]]), FIRST);
         assert_eq!(
-            usize::from(u16::from_le_bytes([SOURCE[6], SOURCE[7]])),
+            usize::from(u16::from_le_bytes([source()[6], source()[7]])),
             ROWS
         );
         assert_eq!(
-            usize::from(u16::from_le_bytes([SOURCE[8], SOURCE[9]])),
+            usize::from(u16::from_le_bytes([source()[8], source()[9]])),
             BINS
         );
-        assert_eq!(SOURCE.len(), HEADER + ROWS * BINS * 2);
+        assert_eq!(source().len(), HEADER + ROWS * BINS * 2);
         let mut observed_max = 0;
         let mut zero_rows = 0;
         for rotation in FIRST..=LAST {

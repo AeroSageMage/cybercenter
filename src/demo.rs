@@ -1,6 +1,7 @@
 //! Seeded readings used only by the labeled demo and fallback data paths.
 use crate::{config::City, model::*};
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub fn weather(s: &mut Snapshot, cities: &[City], tick: u64) {
     let date = sgp4::chrono::DateTime::from_timestamp(1_791_072_000 + (tick / 30) as i64, 0)
@@ -70,7 +71,6 @@ pub fn solar(s: &mut Snapshot, seed: u64, tick: u64) {
     s.lines = vec!["FLARE  C1.3".into(), "SOLAR WIND 428 km/s".into()];
 }
 pub fn threats(s: &mut Snapshot) {
-    use std::sync::{Arc, OnceLock};
     static REPORT: OnceLock<Arc<ThreatReport>> = OnceLock::new();
     s.threats = Some(Arc::clone(
         REPORT.get_or_init(|| Arc::new(threat_fixture())),
@@ -331,15 +331,69 @@ fn flight_routes() -> &'static [FlightRoute; 8] {
     ROUTES.get_or_init(|| FLIGHT_ROUTES.map(FlightRoute::from_seed))
 }
 
+fn aircraft_template(i: usize) -> Aircraft {
+    let (registration, aircraft_type, description, operator, squawk, category, baro_rate) =
+        AIRCRAFT_PROFILES[i % AIRCRAFT_PROFILES.len()];
+    Aircraft {
+        icao: format!("{:06X}", 0xF00000 + i),
+        country: flight_routes()[i % FLIGHT_ROUTES.len()].country.into(),
+        altitude_m: Some(10100. + i as f64 * 27.),
+        on_ground: Some(false),
+        registration: registration.into(),
+        aircraft_type: aircraft_type.into(),
+        description: description.into(),
+        operator: operator.into(),
+        squawk: squawk.into(),
+        baro_rate_fpm: Some(baro_rate),
+        category: category.into(),
+        ..Aircraft::default()
+    }
+}
+
+// Recycle strings only after all snapshots release a profile. Extra held
+// frames own their profiles without growing the pool.
+const DEMO_FLEET: usize = 36;
+const PROFILES_PER_AIRCRAFT: usize = 8;
+type Profiles = [Vec<Arc<Aircraft>>; DEMO_FLEET];
+
+fn flight_profile(profiles: &mut Profiles, i: usize, heading: f64, speed: f64) -> Arc<Aircraft> {
+    if let Some(pool) = profiles.get_mut(i) {
+        for profile in pool.iter_mut() {
+            if profile.heading == Some(heading) && profile.speed_ms == Some(speed) {
+                return Arc::clone(profile);
+            }
+            if let Some(aircraft) = Arc::get_mut(profile) {
+                aircraft.heading = Some(heading);
+                aircraft.speed_ms = Some(speed);
+                return Arc::clone(profile);
+            }
+        }
+    }
+    let profile = Arc::new(Aircraft {
+        heading: Some(heading),
+        speed_ms: Some(speed),
+        ..aircraft_template(i)
+    });
+    if let Some(pool) = profiles.get_mut(i)
+        && pool.len() < PROFILES_PER_AIRCRAFT
+    {
+        pool.push(Arc::clone(&profile));
+    }
+    profile
+}
+
 pub fn flights(seed: u64, tick: u64, count: usize) -> Vec<Point> {
     use crate::orbit::{direction, dot};
     // The fixed route endpoints, angles and divisors are shared across ticks.
     let routes = flight_routes();
+    static PROFILES: OnceLock<Mutex<Profiles>> = OnceLock::new();
+    let mut profiles = PROFILES
+        .get_or_init(|| Mutex::new(std::array::from_fn(|_| Vec::new())))
+        .lock()
+        .expect("demo aircraft profiles");
     (0..count)
         .map(|i| {
             let route = routes[i % routes.len()];
-            let (registration, aircraft_type, description, operator, squawk, category, baro_rate) =
-                AIRCRAFT_PROFILES[i % AIRCRAFT_PROFILES.len()];
             let t = ((seed % 97) as f64 / 97. + i as f64 * 0.618 + tick as f64 / 24000.).fract();
             let xyz = route.position(t);
             let lat = xyz[2].asin().to_degrees();
@@ -357,25 +411,7 @@ pub fn flights(seed: u64, tick: u64, count: usize) -> Vec<Point> {
                 lon,
                 label: format!("{label}{}", 201 + i * 11),
                 value,
-                aircraft: Some(
-                    Aircraft {
-                        icao: format!("{:06X}", 0xF00000 + i),
-                        country: route.country.into(),
-                        altitude_m: Some(10100. + i as f64 * 27.),
-                        heading: Some(heading),
-                        speed_ms: Some(value),
-                        on_ground: Some(false),
-                        registration: registration.into(),
-                        aircraft_type: aircraft_type.into(),
-                        description: description.into(),
-                        operator: operator.into(),
-                        squawk: squawk.into(),
-                        baro_rate_fpm: Some(baro_rate),
-                        category: category.into(),
-                        ..Aircraft::default()
-                    }
-                    .into(),
-                ),
+                aircraft: Some(flight_profile(&mut profiles, i, heading, value)),
                 ..Point::default()
             }
         })
@@ -1337,6 +1373,31 @@ fn demo_time(timestamp: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_frames_cannot_expand_the_profile_pool_past_eight() {
+        let mut profiles: Profiles = std::array::from_fn(|_| Vec::new());
+        let held: Vec<_> = (0..12)
+            .map(|i| flight_profile(&mut profiles, 0, f64::from(i), 225.))
+            .collect();
+        assert_eq!(profiles[0].len(), 8);
+        assert_eq!(held[0].heading, Some(0.));
+        assert_eq!(held[11].heading, Some(11.));
+    }
+
+    #[test]
+    fn released_flight_profiles_reuse_strings_without_changing_held_frames() {
+        let mut profiles: Profiles = std::array::from_fn(|_| Vec::new());
+        let held = flight_profile(&mut profiles, 0, 45., 225.);
+        let other = flight_profile(&mut profiles, 0, 90., 227.);
+        let registration = other.registration.as_ptr();
+        drop(other);
+        let next = flight_profile(&mut profiles, 0, 180., 228.);
+        assert_eq!(next.registration.as_ptr(), registration);
+        assert_eq!(held.heading, Some(45.));
+        assert_eq!(next.heading, Some(180.));
+        assert_eq!(next.speed_ms, Some(228.));
+    }
 
     #[test]
     fn demo_flights_include_realistic_aircraft_details() {
