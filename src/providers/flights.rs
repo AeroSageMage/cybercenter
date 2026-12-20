@@ -25,6 +25,25 @@ pub(super) fn fetch(
     credentials: Option<(&str, &str)>,
     observer: Option<(f64, f64)>,
 ) -> Result<Acquired, FeedError> {
+    // Without OpenSky credentials, anonymous OpenSky is throttled to one
+    // global pull every 15 minutes. Prefer keyless adsb.lol around the
+    // observer instead, and keep anonymous OpenSky as the fallback.
+    if credentials.is_none() {
+        return match adsb(agent, observer) {
+            Ok(acquired) => Ok(acquired),
+            Err(adsb_error) => opensky(agent, None)
+                .and_then(|(raw, remaining, retry)| {
+                    opensky_acquired(&raw, remaining, retry, false, observer)
+                })
+                .map_err(|opensky_error| FeedError {
+                    message: format!(
+                        "adsb.lol failed: {}; OpenSky fallback failed: {}",
+                        adsb_error.message, opensky_error.message
+                    ),
+                    retry_after: opensky_error.retry_after,
+                }),
+        };
+    }
     let error = match opensky(agent, credentials) {
         Ok((raw, remaining, retry)) => {
             match opensky_acquired(&raw, remaining, retry, credentials.is_some(), observer) {
