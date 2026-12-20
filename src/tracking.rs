@@ -1,4 +1,7 @@
 use crate::{keymap::WidgetOp, model::Snapshot, scenes::Kind};
+
+/// Highest manual map zoom step: `2^4` = 16x.
+const MAX_ZOOM_STEP: i8 = 4;
 pub const DWELL: u64 = 270;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1619,6 +1622,7 @@ impl Tracking {
             self.tour_disabled = true;
         }
     }
+    /// Manual map zoom runs 1x, 2x, 4x, 8x, 16x (`2^step`).
     pub(crate) fn scale(&self, tick: u64, locked: bool) -> f64 {
         if let Some(step) = self.zoom {
             return 2.0_f64.powi(i32::from(step));
@@ -1755,7 +1759,7 @@ impl Tracking {
             WidgetOp::View if kind != Kind::Weather => self.cycle_view(kind),
             WidgetOp::Zoom(delta) if kind != Kind::Weather => {
                 let step = self.scale(tick, self.selection(s, tick).1).log2().round() as i8;
-                self.zoom = Some((step + delta).clamp(0, 3) as u8);
+                self.zoom = Some((step + delta).clamp(0, MAX_ZOOM_STEP) as u8);
             }
             _ => {}
         }
@@ -1904,7 +1908,7 @@ mod tests {
         for _ in 0..10 {
             v.action(Kind::Flights, &s, 0, WidgetOp::Zoom(1));
         }
-        assert_eq!(v.scale(0, true), 8.);
+        assert_eq!(v.scale(0, true), 16.);
         for _ in 0..10 {
             v.action(Kind::Flights, &s, 0, WidgetOp::Zoom(-1));
         }

@@ -230,17 +230,37 @@ fn adsb_fallback(
 }
 
 fn adsb(agent: &ureq::Agent, observer: Option<(f64, f64)>) -> Result<Acquired, FeedError> {
-    let (lat, lon) = observer.unwrap_or((39.74, -104.99));
-    let local_url = format!("https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/250");
-    let local = get(agent, &local_url, 4 * 1024 * 1024).and_then(|(raw, _, _)| parse_adsb(&raw));
-    let military = get(agent, "https://api.adsb.lol/v2/mil", 4 * 1024 * 1024)
-        .and_then(|(raw, _, _)| parse_adsb(&raw));
-    if let (Err(error), Err(_)) = (&local, &military) {
+    let observer = observer.unwrap_or((39.74, -104.99));
+    let fetch =
+        |url: String| get(agent, &url, 4 * 1024 * 1024).and_then(|(raw, _, _)| parse_adsb(&raw));
+    let mut urls: Vec<String> = adsb_tiles(observer, adsb_radius_nm())
+        .into_iter()
+        .map(|(lat, lon)| {
+            format!("https://api.adsb.lol/v2/lat/{lat:.4}/lon/{lon:.4}/dist/{ADSB_MAX_DIST_NM}")
+        })
+        .collect();
+    urls.push("https://api.adsb.lol/v2/mil".to_string());
+    let responses: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = urls
+            .into_iter()
+            .map(|url| scope.spawn(move || fetch(url)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(FeedError::new("adsb.lol worker panicked")))
+            })
+            .collect()
+    });
+    if let Some(Err(error)) = responses.first()
+        && responses.iter().all(Result::is_err)
+    {
         return Err(FeedError::new(&error.message));
     }
     let mut points = Vec::new();
     let mut observed = 0;
-    for response in [local, military].into_iter().flatten() {
+    for response in responses.into_iter().flatten() {
         let (extra, time) = response;
         observed = observed.max(time);
         merge_points(&mut points, extra);
@@ -255,6 +275,57 @@ fn adsb(agent: &ureq::Agent, observer: Option<(f64, f64)>) -> Result<Acquired, F
         min_delay: Some(15),
         retry_after: None,
     })
+}
+
+/// adsb.lol rejects point queries wider than this.
+const ADSB_MAX_DIST_NM: f64 = 250.0;
+/// Default Air Traffic coverage radius around the panel's first city.
+const ADSB_DEFAULT_RADIUS_NM: f64 = 500.0;
+const ADSB_LIMIT_RADIUS_NM: f64 = 750.0;
+const EARTH_RADIUS_NM: f64 = 3440.065;
+
+/// Coverage radius in nautical miles: `CYBERCENTER_ADSB_RADIUS_NM`
+/// (250 to 750), else 500. Above 250 nm the area is tiled with several
+/// 250 nm adsb.lol queries, so larger radii cost more requests per refresh.
+fn adsb_radius_nm() -> f64 {
+    std::env::var("CYBERCENTER_ADSB_RADIUS_NM")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|r| r.is_finite())
+        .unwrap_or(ADSB_DEFAULT_RADIUS_NM)
+        .clamp(ADSB_MAX_DIST_NM, ADSB_LIMIT_RADIUS_NM)
+}
+
+/// Centers of 250 nm circles that together cover `radius_nm` around `center`:
+/// the center itself plus rings of overlapping circles.
+fn adsb_tiles(center: (f64, f64), radius_nm: f64) -> Vec<(f64, f64)> {
+    let mut tiles = vec![center];
+    // Rings of circles 1.4 circle radii apart, the last one pulled in so its
+    // circles still reach the edge; neighbours on a ring are at most 1.4 circle
+    // radii apart so consecutive circles overlap.
+    let step = ADSB_MAX_DIST_NM * 1.4;
+    let rings = ((radius_nm - ADSB_MAX_DIST_NM) / step).ceil().max(0.0) as usize;
+    for i in 1..=rings {
+        let ring_nm = (step * i as f64).min(radius_nm - ADSB_MAX_DIST_NM * 0.45);
+        let n = ((std::f64::consts::TAU * ring_nm) / step).ceil().max(3.0) as usize;
+        for k in 0..n {
+            let bearing = std::f64::consts::TAU * k as f64 / n as f64;
+            tiles.push(destination(center, bearing, ring_nm));
+        }
+    }
+    tiles
+}
+
+/// Great-circle destination from `(lat, lon)` along `bearing` (radians) for `nm`.
+fn destination((lat, lon): (f64, f64), bearing: f64, nm: f64) -> (f64, f64) {
+    let d = nm / EARTH_RADIUS_NM;
+    let (p1, l1) = (lat.to_radians(), lon.to_radians());
+    let p2 = (p1.sin() * d.cos() + p1.cos() * d.sin() * bearing.cos()).asin();
+    let l2 = l1 + (bearing.sin() * d.sin() * p1.cos()).atan2(d.cos() - p1.sin() * p2.sin());
+    (
+        p2.to_degrees(),
+        (l2.to_degrees() + 540.0).rem_euclid(360.0) - 180.0,
+    )
 }
 
 fn merge_points(points: &mut Vec<Point>, extra: Vec<Point>) {
@@ -733,6 +804,30 @@ mod tests {
         invalidate_token(Some(("new-client", "new-secret")));
         assert!(TOKEN_EPOCH.load(Ordering::Acquire) > before);
         assert!(lock.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn adsb_tiles_cover_the_requested_radius_around_graz() {
+        let graz = (47.07, 15.44);
+        assert_eq!(adsb_tiles(graz, 250.0), vec![graz]);
+        for radius in [400.0, 500.0, 750.0] {
+            let tiles = adsb_tiles(graz, radius);
+            for r_step in 0..=30 {
+                let r = radius * f64::from(r_step) / 30.0;
+                for b_step in 0..180 {
+                    let p = destination(graz, std::f64::consts::TAU * f64::from(b_step) / 180.0, r);
+                    let best = tiles
+                        .iter()
+                        .map(|&t| distance(t, p) / 1.852)
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        best <= ADSB_MAX_DIST_NM,
+                        "{radius} nm: gap at {p:?} ({best:.0} nm)"
+                    );
+                }
+            }
+        }
+        assert!(adsb_tiles(graz, 500.0).len() <= 9);
     }
 
     #[test]

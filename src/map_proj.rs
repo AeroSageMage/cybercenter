@@ -975,7 +975,7 @@ mod tests {
 
     #[test]
     fn mercator_table_preserves_dot_rows_at_max_zoom() {
-        let proj = AirProj::new(1440.0, 900.0, 38.75, 0.0, 8.0, AirProjection::Mercator);
+        let proj = AirProj::new(1440.0, 900.0, 38.75, 0.0, 16.0, AirProjection::Mercator);
         for i in -90000..=90000 {
             let lat = f64::from(i) / 1000.0;
             let exact = proj.project(lat, 0.0).unwrap().1;
