@@ -19,7 +19,8 @@ USNO/IERS, U.S. Treasury, NESO, GDACS, RainViewer, RIPE NCC / RIPEstat,
 Georgia Tech IODA, CISA, FIRST EPSS, The Tor Project, Let's Encrypt, Google
 Trust Services, Cloudflare, mempool.space, OONI, Fintraffic Digitraffic,
 German BfS ODL / EURDEP, University of Oulu / NMDB, Pierre Auger Observatory,
-Event Horizon Telescope Collaboration, or NASA JPL Deep Space Network.
+Event Horizon Telescope Collaboration, NASA JPL Deep Space Network,
+NASA Wind/WAVES, NASA AERONET, or the U.S. Energy Information Administration.
 
 NetAPI Compromised IPs dataset
 https://netapi.com/compromised-ips/
@@ -94,7 +95,7 @@ https://github.com/masterhej/whodis
 Copyright (c) Aleksandr Oreskin / CYBERFRACTURE.COM, distributed under the MIT License.
 Cybercenter optionally bridges the `whodis` v2 CLI JSON report schema (`schema_version: 6`)
 with a built-in pure-Rust RDAP / RFC 1035 DNS / HTTPS fallback engine.
-- Fintraffic Digitraffic Marine AIS v1 & Port Call v2 open data
+- Fintraffic Digitraffic Marine AIS v1 positions and vessel metadata open data
   (https://www.digitraffic.fi/en/marine/, CC BY 4.0).
 - German Federal Office for Radiation Protection (BfS) ODL / EURDEP ambient
   gamma open data (https://odlinfo.bfs.de/, dl-de/by-2-0).
@@ -111,3 +112,12 @@ with a built-in pure-Rust RDAP / RFC 1035 DNS / HTTPS fallback engine.
   (https://archive.stsci.edu/missions-and-data/kepler).
 - NOAA STAR Delayed-Time Satellite Altimetry / SPURS sea-level anomaly and
   geostrophic currents (https://oceanwatch.pifsc.noaa.gov/erddap/griddap/noaa_sla_dt.html).
+- NASA Wind/WAVES RAD2 dynamic radio spectrogram archive (May 2024 G5 bursts,
+  https://solar-radio.gsfc.nasa.gov/wind/).
+- NASA AERONET Version 3 Level 2.0 direct-sun aerosol optical depth archive
+  (https://aeronet.gsfc.nasa.gov/).
+- U.S. Energy Information Administration (EIA-930) hourly electricity generation
+  by energy source (April 8, 2024 solar eclipse across ERCOT and CAISO,
+  https://www.eia.gov/electricity/gridmonitor/).
+- NOAA National Data Buoy Center (NDBC) station 46026 (San Francisco) 47-band
+  spectral wave density archive (https://www.ndbc.noaa.gov/station_page.php?station=46026).
