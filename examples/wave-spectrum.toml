@@ -1,0 +1,28 @@
+# Wave Spectrum Replay: cybercenter --demo --config examples/wave-spectrum.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "wave-spectrum"
+name = "Wave Spectrum Replay"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "wave-spectrum-deck"
+kind = "wave_spectrum"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

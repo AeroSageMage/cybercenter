@@ -216,9 +216,14 @@ pub(super) fn origin(kind: Kind, data: &dyn SnapshotLookup, mode: Mode) -> &'sta
 fn fixed_origin(kind: Kind, mode: Mode) -> Option<&'static str> {
     match kind {
         Kind::PulseLog => Some("BUS"),
-        Kind::PolarIce | Kind::CanyonRelief | Kind::TransitLab | Kind::Ridgecrest => {
-            Some("ARCHIVE")
-        }
+        Kind::PolarIce
+        | Kind::CanyonRelief
+        | Kind::TransitLab
+        | Kind::Ridgecrest
+        | Kind::SolarRadio
+        | Kind::AerosolPrism
+        | Kind::GridEclipse
+        | Kind::WaveSpectrum => Some("ARCHIVE"),
         Kind::OceanCargo => Some("AIS / REPLAY"),
         Kind::Whodis if mode == Mode::Demo => Some("DEMO"),
         Kind::Whodis => Some("WHODIS"),

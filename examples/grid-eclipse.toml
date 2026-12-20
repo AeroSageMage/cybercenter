@@ -1,0 +1,28 @@
+# Eclipse Grid Replay: cybercenter --demo --config examples/grid-eclipse.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "grid-eclipse"
+name = "Eclipse Grid Replay"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "grid-eclipse-deck"
+kind = "grid_eclipse"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

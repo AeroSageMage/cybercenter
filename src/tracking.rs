@@ -1574,6 +1574,10 @@ pub struct Tracking {
     pub(crate) canyon_relief: crate::canyon_relief::Ctrl,
     pub(crate) ocean_cargo: crate::ocean_cargo_ctrl::CargoCtrl,
     pub(crate) polar_ice: crate::polar_ice_ctrl::IceCtrl,
+    pub(crate) solar_radio: crate::solar_radio::Ctrl,
+    pub(crate) aerosol_prism: crate::aerosol_prism::Ctrl,
+    pub(crate) grid_eclipse: crate::grid_eclipse::Ctrl,
+    pub(crate) wave_spectrum: crate::wave_spectrum::Ctrl,
     pub whodis: crate::whodis_ctrl::WhodisCtrl,
     pub ext: crate::ext_ui::ExtCtrl,
 }

@@ -1445,6 +1445,10 @@ impl App {
                 | Kind::TransitLab
                 | Kind::Ridgecrest
                 | Kind::Whodis
+                | Kind::SolarRadio
+                | Kind::AerosolPrism
+                | Kind::GridEclipse
+                | Kind::WaveSpectrum
         ) || (kind == Kind::OceanDrifters
             && self
                 .view
@@ -1584,6 +1588,9 @@ impl App {
                 .tracking
                 .get(&w.id)
                 .is_none_or(|t| t.whodis.view.is_3d()),
+            Kind::SolarRadio | Kind::AerosolPrism | Kind::GridEclipse | Kind::WaveSpectrum => {
+                self.is_rd2_3d(w.kind, &w.id)
+            }
             Kind::SolarButterfly => self
                 .view
                 .tracking
@@ -1619,6 +1626,16 @@ impl App {
                         .get(&w.id)
                         .is_none_or(|t| t.radio.view == crate::tracking::RadioView::Globe3D)
             }
+            _ => false,
+        }
+    }
+    fn is_rd2_3d(&self, kind: Kind, id: &str) -> bool {
+        let t = self.view.tracking.get(id);
+        match kind {
+            Kind::SolarRadio => t.is_none_or(|t| t.solar_radio.is_3d()),
+            Kind::AerosolPrism => t.is_none_or(|t| t.aerosol_prism.is_3d()),
+            Kind::GridEclipse => t.is_none_or(|t| t.grid_eclipse.is_3d()),
+            Kind::WaveSpectrum => t.is_none_or(|t| t.wave_spectrum.is_3d()),
             _ => false,
         }
     }

@@ -1,0 +1,28 @@
+# Solar Radio Replay: cybercenter --demo --config examples/solar-radio.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "solar-radio"
+name = "Solar Radio Replay"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "solar-radio-deck"
+kind = "solar_radio"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

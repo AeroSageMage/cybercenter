@@ -23,6 +23,13 @@ mod flights;
 pub mod gamma;
 mod grid;
 pub mod harbor;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Only HTTP tests still use get_json_bounded_with_headers"
+    )
+)]
 mod http;
 pub mod kev;
 pub mod lan;
@@ -1315,7 +1322,7 @@ fn fetch_ext_w4(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
             ExtPayload::Cosmic(Arc::new(cosmic::fetch_live(agent))),
         ),
         "harbor" => (
-            "FINTRAFFIC BALTIC AIS + QUAY v2",
+            "FINTRAFFIC BALTIC AIS",
             ExtPayload::Harbor(Arc::new(harbor::fetch_live(agent))),
         ),
         "gamma_lab" => (

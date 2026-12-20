@@ -1,0 +1,28 @@
+# Harbor Basin: cybercenter --live --config examples/harbor-basin.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "harbor-basin"
+name = "Harbor Basin"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "harbor-basin-deck"
+kind = "harbor_clockwork"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

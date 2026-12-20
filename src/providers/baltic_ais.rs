@@ -12,8 +12,8 @@ use std::{
 
 pub const URL: &str = "https://www.digitraffic.fi/en/marine-traffic/";
 pub const SOURCE: &str = "FINTRAFFIC DIGITRAFFIC / FINNISH AIS";
-const POSITIONS: &str = "https://meri.digitraffic.fi/api/ais/v1/locations";
-const VESSELS: &str = "https://meri.digitraffic.fi/api/ais/v1/vessels";
+pub(super) const POSITIONS: &str = "https://meri.digitraffic.fi/api/ais/v1/locations";
+pub(super) const VESSELS: &str = "https://meri.digitraffic.fi/api/ais/v1/vessels";
 const MEMORY: i64 = 30 * 60;
 const FRESH: i64 = 12 * 60;
 const BREAK: i64 = 5 * 60;
@@ -40,12 +40,14 @@ struct Report {
     cog: Option<f32>,
     heading: Option<f32>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Metadata {
+pub(super) struct Metadata {
     mmsi: u32,
-    ship_type: Option<u8>,
-    name: Option<String>,
+    pub(super) ship_type: Option<u8>,
+    pub(super) name: Option<String>,
+    pub(super) destination: Option<String>,
+    pub(super) timestamp: Option<i64>,
     reference_point_a: Option<u16>,
     reference_point_b: Option<u16>,
 }
@@ -57,43 +59,115 @@ impl Metadata {
         (1..=MAX_DIM).contains(&sum).then_some(sum)
     }
 }
-fn metadata(bytes: &[u8]) -> Option<BTreeMap<u32, Metadata>> {
+
+fn metadata_stamp(m: &Metadata) -> i64 {
+    m.timestamp.unwrap_or(i64::MIN)
+}
+
+pub(super) fn raw_metadata_table(
+    rows: impl IntoIterator<Item = Metadata>,
+) -> Option<BTreeMap<u32, Metadata>> {
+    let mut table = BTreeMap::new();
+    for row in rows {
+        if !(100_000_000..=999_999_999).contains(&row.mmsi) {
+            continue;
+        }
+        let newer = table
+            .get(&row.mmsi)
+            .is_none_or(|old| metadata_stamp(old) <= metadata_stamp(&row));
+        if newer {
+            table.insert(row.mmsi, row);
+        }
+    }
+    (!table.is_empty()).then_some(table)
+}
+
+pub(super) fn raw_metadata(bytes: &[u8]) -> Option<BTreeMap<u32, Metadata>> {
     if let Ok(rows) = serde_json::from_slice::<Vec<Metadata>>(bytes) {
-        return metadata_table(rows);
+        return raw_metadata_table(rows);
     }
     let rows: Vec<Row<Metadata>> = serde_json::from_slice(bytes).ok()?;
-    metadata_table(rows.into_iter().filter_map(Row::valid))
+    raw_metadata_table(rows.into_iter().filter_map(Row::valid))
+}
+
+fn classified(mut table: BTreeMap<u32, Metadata>) -> Option<BTreeMap<u32, Metadata>> {
+    table.retain(|_, m| m.ship_type.and_then(class).is_some());
+    (!table.is_empty()).then_some(table)
+}
+
+fn metadata(bytes: &[u8]) -> Option<BTreeMap<u32, Metadata>> {
+    classified(raw_metadata(bytes)?)
 }
 
 fn metadata_table(rows: impl IntoIterator<Item = Metadata>) -> Option<BTreeMap<u32, Metadata>> {
-    let table: BTreeMap<_, _> = rows
-        .into_iter()
-        .filter(|m| m.ship_type.and_then(class).is_some())
-        .map(|m| (m.mmsi, m))
-        .collect();
-    (!table.is_empty()).then_some(table)
+    classified(raw_metadata_table(rows)?)
 }
-fn ais_position(f: Feature, table: &BTreeMap<u32, Metadata>, now: i64) -> Option<Vessel> {
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Position {
+    pub(super) mmsi: u32,
+    pub(super) reported_at: i64,
+    pub(super) speed_kt: Option<f32>,
+    pub(super) course_deg: Option<f32>,
+    pub(super) heading_deg: Option<f32>,
+    pub(super) latest: Fix,
+}
+
+pub(super) fn is_fresh(now: i64, time: i64) -> bool {
+    (-60..=FRESH).contains(&now.saturating_sub(time))
+}
+
+fn position_report(f: Feature, now: i64) -> Option<Position> {
     let p = f.properties;
-    let m = table.get(&p.mmsi)?;
     let report = p.timestamp_external?.div_euclid(1000);
     if f.geometry.shape != "Point"
         || !(100_000_000..=999_999_999).contains(&p.mmsi)
-        || !(-60..=FRESH).contains(&now.saturating_sub(report))
+        || !is_fresh(now, report)
     {
         return None;
     }
-    Some(Vessel {
+    Some(Position {
         mmsi: p.mmsi,
-        name: vessel_name(m.name.as_deref(), p.mmsi),
-        class: class(m.ship_type?)?,
         reported_at: report,
         speed_kt: p.sog.filter(|v| (0. ..102.3).contains(v)),
         course_deg: p.cog.filter(|v| (0. ..360.).contains(v)),
         heading_deg: p.heading.filter(|v| (0. ..360.).contains(v)),
+        latest: f.geometry.coordinates.0?,
+    })
+}
+
+fn packet_positions(p: Packet, now: i64) -> Option<(i64, Vec<Position>)> {
+    let update = DateTime::parse_from_rfc3339(p.updated.as_deref()?)
+        .ok()?
+        .timestamp();
+    if p.kind != "FeatureCollection" || !is_fresh(now, update) {
+        return None;
+    }
+    let reports = p
+        .features
+        .into_iter()
+        .filter_map(|feature| position_report(feature, now))
+        .collect();
+    Some((update, reports))
+}
+
+pub(super) fn positions(bytes: &[u8], now: i64) -> Option<(i64, Vec<Position>)> {
+    packet_positions(collection(bytes)?, now)
+}
+
+fn ais_position(p: Position, table: &BTreeMap<u32, Metadata>) -> Option<Vessel> {
+    let m = table.get(&p.mmsi)?;
+    Some(Vessel {
+        mmsi: p.mmsi,
+        name: vessel_name(m.name.as_deref(), p.mmsi),
+        class: class(m.ship_type?)?,
+        reported_at: p.reported_at,
+        speed_kt: p.speed_kt,
+        course_deg: p.course_deg,
+        heading_deg: p.heading_deg,
         length_m: m.length(),
         trail: Vec::new(),
-        latest: f.geometry.coordinates.0?,
+        latest: p.latest,
     })
 }
 type Tracks = BTreeMap<u32, VecDeque<(i64, Fix)>>;
@@ -134,16 +208,11 @@ fn apply(
     tracks: &mut Tracks,
     now: i64,
 ) -> Option<OceanSnapshot> {
-    let update = DateTime::parse_from_rfc3339(p.updated.as_deref()?)
-        .ok()?
-        .timestamp();
-    if p.kind != "FeatureCollection" || !(-60..=FRESH).contains(&now.saturating_sub(update)) {
-        return None;
-    }
+    let (update, reports) = packet_positions(p, now)?;
     prune(tracks, now);
     let mut vessels = BTreeMap::<u32, Vessel>::new();
-    for value in p.features {
-        if let Some(v) = ais_position(value, table, now)
+    for report in reports {
+        if let Some(v) = ais_position(report, table)
             && vessels
                 .get(&v.mmsi)
                 .is_none_or(|old| v.reported_at > old.reported_at)
@@ -167,10 +236,10 @@ struct Session {
     meta: BTreeMap<u32, Metadata>,
     tracks: Tracks,
 }
-fn read(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
+pub(super) fn read(agent: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
     agent
         .get(url)
-        .header("Digitraffic-User", "Cybercenter/1.10")
+        .header("Digitraffic-User", "Cybercenter/1.11")
         .config()
         .timeout_global(Some(Duration::from_secs(18)))
         .build()
@@ -265,6 +334,41 @@ mod tests {
         assert_eq!(snap.vessels.len(), 1);
         assert_eq!(snap.vessels[0].name, "Test");
         assert_eq!(snap.vessels[0].latest, Fix { lon: 24., lat: 60. });
+    }
+
+    #[test]
+    fn raw_metadata_keeps_valid_mmsi_and_latest_timestamp() {
+        let table = raw_metadata(
+            br#"[
+            {"mmsi":99,"shipType":70,"timestamp":1000},
+            {"mmsi":123456789,"shipType":36,"name":"Old","timestamp":1000},
+            {"mmsi":123456789,"shipType":36,"name":"New","destination":"FIHEL","timestamp":2000}
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(table.len(), 1);
+        let row = table.get(&123_456_789).unwrap();
+        assert_eq!(row.name.as_deref(), Some("New"));
+        assert_eq!(row.destination.as_deref(), Some("FIHEL"));
+        assert!(metadata(br#"[{"mmsi":123456789,"shipType":36}]"#).is_none());
+    }
+
+    #[test]
+    fn positions_require_fresh_collection_and_reports() {
+        let bytes = br#"{
+            "type":"FeatureCollection","dataUpdatedTime":"2025-01-15T00:00:00Z",
+            "features":[
+                {"geometry":{"type":"Point","coordinates":[24,60]},
+                 "properties":{"mmsi":123456789,"timestampExternal":1736899200000,"sog":8.0,"cog":90.0}},
+                {"geometry":{"type":"Point","coordinates":[24,60]},
+                 "properties":{"mmsi":123456790,"timestampExternal":1736890000000}}
+            ]
+        }"#;
+        let (as_of, rows) = positions(bytes, 1_736_899_200).unwrap();
+        assert_eq!(as_of, 1_736_899_200);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].mmsi, 123_456_789);
+        assert!(positions(bytes, 1_736_899_200 + FRESH + 61).is_none());
     }
 
     #[test]

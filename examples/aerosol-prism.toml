@@ -1,0 +1,28 @@
+# Aerosol Prism: cybercenter --demo --config examples/aerosol-prism.toml
+version = 2
+theme = "arctic_radar"
+fps = 30
+ticker = false
+audio_reactive = false
+fx_transitions = false
+
+[rotation]
+enabled = false
+seconds = 12
+
+[[dashboards]]
+id = "aerosol-prism"
+name = "Aerosol Prism"
+layout = "cinema"
+
+[[dashboards.widgets]]
+id = "aerosol-prism-deck"
+kind = "aerosol_prism"
+title = ""
+accent = "cyan"
+animation = true
+speed = 1.0
+symbols = []
+satellites = []
+refresh = {}
+cities = []

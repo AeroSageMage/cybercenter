@@ -550,7 +550,11 @@ impl ViewState {
             | Kind::OceanCargo
             | Kind::CanyonRelief
             | Kind::TransitLab
-            | Kind::Ridgecrest => self.track_rd_option_a(kind, raw, op),
+            | Kind::Ridgecrest
+            | Kind::SolarRadio
+            | Kind::AerosolPrism
+            | Kind::GridEclipse
+            | Kind::WaveSpectrum => self.track_rd_option_a(kind, raw, op),
             Kind::Whodis => self.track_whodis(raw, op),
             Kind::Scope => {
                 if let crate::keymap::WidgetOp::Tab(delta) = op {
@@ -635,6 +639,17 @@ impl ViewState {
                     .ocean_cargo
                     .action(op, sc_tick, &rows);
             }
+            _ => self.track_rd2(kind, id, tick, op),
+        }
+    }
+
+    fn track_rd2(&mut self, kind: Kind, id: String, tick: u64, op: crate::keymap::WidgetOp) {
+        let t = self.tracking.entry(id).or_default();
+        match kind {
+            Kind::SolarRadio => t.solar_radio.action(op, tick),
+            Kind::AerosolPrism => t.aerosol_prism.action(op, tick),
+            Kind::GridEclipse => t.grid_eclipse.action(op, tick),
+            Kind::WaveSpectrum => t.wave_spectrum.action(op, tick),
             _ => {}
         }
     }
@@ -1226,6 +1241,14 @@ enum RdArchivePick {
     TransitLab(crate::transit_lab::Pick),
     Ridgecrest(crate::ridgecrest::Pick),
     Spurs(crate::spurs_compare::Pick),
+    Rd2(Rd2Pick),
+}
+
+enum Rd2Pick {
+    SolarRadio(crate::solar_radio::Pick),
+    AerosolPrism(crate::aerosol_prism::Pick),
+    GridEclipse(crate::grid_eclipse::Pick),
+    WaveSpectrum(crate::wave_spectrum::Pick),
 }
 
 enum PlanetaryClick {
@@ -1395,8 +1418,18 @@ fn apply_rd_pick(track: &mut crate::tracking::Tracking, pick: RdArchivePick, tic
             };
             c.pick(p, tick);
         }
+        RdArchivePick::Rd2(p) => apply_rd2_pick(track, p, tick),
     }
     true
+}
+
+fn apply_rd2_pick(track: &mut crate::tracking::Tracking, pick: Rd2Pick, tick: u64) {
+    match pick {
+        Rd2Pick::SolarRadio(p) => track.solar_radio.set(p, tick),
+        Rd2Pick::AerosolPrism(p) => track.aerosol_prism.set(p, tick),
+        Rd2Pick::GridEclipse(p) => track.grid_eclipse.set(p, tick),
+        Rd2Pick::WaveSpectrum(p) => track.wave_spectrum.set(p, tick),
+    }
 }
 
 fn apply_butterfly_click(
@@ -1674,7 +1707,11 @@ fn find_map_pick(
         | Kind::CanyonRelief
         | Kind::TransitLab
         | Kind::Ridgecrest
-        | Kind::Whodis => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
+        | Kind::Whodis
+        | Kind::SolarRadio
+        | Kind::AerosolPrism
+        | Kind::GridEclipse
+        | Kind::WaveSpectrum => find_geospace_pick(widget.kind, &sc, data, inner, col, row_y),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::pick_click(other, inner, col, row_y)
                 .map_or(MapPick::None, MapPick::Ext)
@@ -1802,8 +1839,27 @@ fn find_rd_option_a_pick(
         Kind::Whodis => {
             crate::whodis_view::pick_click(inner, col, row_y).map_or(MapPick::None, MapPick::Whodis)
         }
-        _ => MapPick::None,
+        _ => find_rd2_pick(kind, inner, col, row_y, sc),
     }
+}
+
+fn find_rd2_pick(kind: Kind, inner: Rect, col: u16, row_y: u16, sc: &SceneState) -> MapPick {
+    let pick = match kind {
+        Kind::SolarRadio => {
+            crate::solar_radio::pick(inner, col, row_y, sc).map(Rd2Pick::SolarRadio)
+        }
+        Kind::AerosolPrism => {
+            crate::aerosol_prism::pick(inner, col, row_y, sc).map(Rd2Pick::AerosolPrism)
+        }
+        Kind::GridEclipse => {
+            crate::grid_eclipse::pick(inner, col, row_y, sc).map(Rd2Pick::GridEclipse)
+        }
+        Kind::WaveSpectrum => {
+            crate::wave_spectrum::pick(inner, col, row_y, sc).map(Rd2Pick::WaveSpectrum)
+        }
+        _ => None,
+    };
+    pick.map_or(MapPick::None, |p| MapPick::RdArchive(RdArchivePick::Rd2(p)))
 }
 
 pub fn panel_count(state: &ViewState) -> usize {
@@ -2778,6 +2834,34 @@ fn rd_option_a_source_lines(kind: Kind) -> Option<Vec<String>> {
             "NOAA/NSIDC SEA ICE INDEX v4 / ARCHIVE".into(),
             crate::polar_ice_view::URL.into(),
             "Observed maps and official daily extent. Below 15% is unreliable; masks are not zero ice.".into(),
+        ],
+        _ => return rd2_source_lines(kind),
+    })
+}
+
+fn rd2_source_lines(kind: Kind) -> Option<Vec<String>> {
+    Some(match kind {
+        Kind::SolarRadio => vec![
+            "NASA WIND/WAVES / RAD2 LEVEL 2 / ARCHIVED S ANTENNA".into(),
+            crate::solar_radio::URL.into(),
+            "Median receiver power in V^2/Hz. Catalog timing is separate from the samples.".into(),
+        ],
+        Kind::AerosolPrism => vec![
+            "NASA AERONET / DIRECT SUN V3 LEVEL 2.0 / ARCHIVED".into(),
+            crate::aerosol_prism::URL.into(),
+            "Column aerosol optical depth; not surface air quality or composition.".into(),
+        ],
+        Kind::GridEclipse => vec![
+            "EIA-930 / REPORTED HOURS / TEXAS AND CALIFORNIA".into(),
+            crate::grid_eclipse::URL.into(),
+            "Archived hour-ending average MW, not live operations or an eclipse counterfactual."
+                .into(),
+        ],
+        Kind::WaveSpectrum => vec![
+            "NOAA NDBC / BUOY 46026 / ARCHIVED CAPTURES".into(),
+            crate::wave_spectrum::URL.into(),
+            "Measured variance density per Hz; summary displayed only at an exact UTC match."
+                .into(),
         ],
         _ => return None,
     })

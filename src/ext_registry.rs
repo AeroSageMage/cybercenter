@@ -304,7 +304,7 @@ fn source_guide_w4(kind: Kind) -> Option<(&'static str, &'static str)> {
         ),
         Kind::HarborClockwork => (
             "https://meri.digitraffic.fi/api/ais/v1/locations",
-            "Keyless Fintraffic Digitraffic Marine Baltic / Finland AIS vessel positions and Port Call v2 quay schedules.",
+            "Fintraffic AIS positions and vessel metadata. The quay timeline uses sample visits only in demo mode.",
         ),
         Kind::GridHum => (
             "local://audio-capture (pure-Rust Goertzel 50/60 Hz ENF)",

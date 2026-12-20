@@ -93,6 +93,10 @@ pub enum Kind {
     TransitLab,
     Ridgecrest,
     Whodis,
+    SolarRadio,
+    AerosolPrism,
+    GridEclipse,
+    WaveSpectrum,
 }
 
 pub const PANELS: &[Kind] = &[
@@ -178,6 +182,10 @@ pub const PANELS: &[Kind] = &[
     Kind::TransitLab,
     Kind::Ridgecrest,
     Kind::Whodis,
+    Kind::SolarRadio,
+    Kind::AerosolPrism,
+    Kind::GridEclipse,
+    Kind::WaveSpectrum,
 ];
 
 impl Kind {
@@ -265,6 +273,10 @@ impl Kind {
             "transit_lab",
             "ridgecrest",
             "whodis",
+            "solar_radio",
+            "aerosol_prism",
+            "grid_eclipse",
+            "wave_spectrum",
         ];
         KEYS[self as usize]
     }
@@ -352,6 +364,10 @@ impl Kind {
             "KEPLER TRANSIT LAB",
             "RIDGECREST RUPTURE REPLAY",
             "WHODIS DOMAIN INTEL",
+            "SOLAR RADIO REPLAY",
+            "AEROSOL PRISM",
+            "ECLIPSE GRID REPLAY",
+            "WAVE SPECTRUM REPLAY",
         ];
         TITLES[self as usize]
     }
@@ -440,6 +456,10 @@ impl Kind {
             "NASA Kepler Q2 photometry, per-passage waterfall and phase-folded transit light curves",
             "USGS 2019 Ridgecrest 3D subsurface finite-fault slip replay & first-week aftershock catalog",
             "Whodis v2 domain investigation: 3D attribution citadel, 6-axis diagnostics radar, DNS/stack & pivot graph",
+            "NASA Wind/WAVES RAD2 3D volumetric RF spectrogram terrain, spectrum & channel history",
+            "NASA AERONET 3D dispersive optical crystal prism, 5-band AOD pillars & UTC observations",
+            "EIA 2024 solar eclipse 3D generation-mix prism bank, signed storage wells & hourly curves",
+            "NOAA NDBC 46026 3D ocean spectral energy ridge waterfall, frequency slice & swell partitions",
         ];
         DESCRIPTIONS[self as usize]
     }
@@ -632,6 +652,10 @@ pub fn render(buf: &mut Buffer, rect: Rect, kind: Kind, state: &SceneState) {
         Kind::TransitLab => crate::transit_lab::render(buf, rect, state),
         Kind::Ridgecrest => crate::ridgecrest::render(buf, rect, state),
         Kind::Whodis => crate::whodis_view::render(buf, rect, state),
+        Kind::SolarRadio => crate::solar_radio::render(buf, rect, state),
+        Kind::AerosolPrism => crate::aerosol_prism::render(buf, rect, state),
+        Kind::GridEclipse => crate::grid_eclipse::render(buf, rect, state),
+        Kind::WaveSpectrum => crate::wave_spectrum::render(buf, rect, state),
         other if crate::ext_registry::is_ext_kind(other) => {
             crate::ext_registry::render(buf, rect, other, state)
         }

@@ -925,6 +925,10 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         Kind::TransitLab,
         Kind::Ridgecrest,
         Kind::Whodis,
+        Kind::SolarRadio,
+        Kind::AerosolPrism,
+        Kind::GridEclipse,
+        Kind::WaveSpectrum,
     ] {
         assert_rd_theme_and_ascii(kind);
     }
@@ -951,6 +955,11 @@ fn rd_observatories_unified_holocore_slots_themes_and_examples() {
         "examples/transit-lab.toml",
         "examples/ridgecrest.toml",
         "examples/whodis-desk.toml",
+        "examples/harbor-basin.toml",
+        "examples/solar-radio.toml",
+        "examples/aerosol-prism.toml",
+        "examples/grid-eclipse.toml",
+        "examples/wave-spectrum.toml",
     ] {
         let pb = std::path::PathBuf::from(path);
         let cfg = Config::load(Some(&pb)).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -977,4 +986,70 @@ fn ridgecrest_compact_ascii_preserves_slip_readout() {
         .map(|c| c.symbol())
         .collect();
     assert!(text.contains("FINAL SLIP  2.525 m"), "{text}");
+}
+
+#[test]
+fn rd2_holocore_observatories_keep_single_canvas_and_exact_compact_receipts() {
+    for (kind, tick, needles) in [
+        (
+            Kind::SolarRadio,
+            60,
+            &[
+                "11:15 UTC",
+                "3.625 MHz",
+                "7.593e-14 V^2/Hz",
+                "+13.3 dB",
+                "n=3",
+            ][..],
+        ),
+        (
+            Kind::AerosolPrism,
+            0,
+            &[
+                "14:31:43 UTC",
+                "500 NM AOD 1.800",
+                "REF 1.818",
+                "AE 440-870 1.726",
+            ][..],
+        ),
+        (
+            Kind::GridEclipse,
+            60,
+            &[
+                "HE 14 CDT",
+                "APR 08 3,397 MW",
+                "APR 01 9,926 MW",
+                "DIFF -6,529 MW",
+            ][..],
+        ),
+        (
+            Kind::WaveSpectrum,
+            60,
+            &["17.800 m^2/Hz", "0.058 Hz / 17.24 s", "SWELL 3.3 m / 17.4s"][..],
+        ),
+    ] {
+        let mut s = build_state(
+            Some(kind),
+            ThemeId::PhosphorMint,
+            DeskLayout::ControlDesk,
+            tick,
+        );
+        let a = render_gpu_direct(&s, 120, 38);
+        let b = render_gpu_direct(&s, 120, 38);
+        assert_eq!(a.len(), 1, "{kind:?}");
+        assert_eq!(a[0].rgb, b[0].rgb, "{kind:?}");
+        s.ascii = true;
+        let mut term = Terminal::new(TestBackend::new(68, 15)).unwrap();
+        term.draw(|f| draw(f, &s, &BTreeMap::new())).unwrap();
+        let text: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        for needle in needles {
+            assert!(text.contains(needle), "{kind:?} missing {needle}: {text}");
+        }
+    }
 }
