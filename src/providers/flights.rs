@@ -25,9 +25,37 @@ pub(super) fn fetch(
     credentials: Option<(&str, &str)>,
     observer: Option<(f64, f64)>,
 ) -> Result<Acquired, FeedError> {
-    let error = match opensky(agent, credentials) {
+    let bbox = regional_bbox(observer);
+    // Without OpenSky credentials, anonymous OpenSky is throttled hard. Prefer
+    // keyless adsb.lol around the observer, keeping anonymous OpenSky (with the
+    // optional regional box) as the fallback.
+    if credentials.is_none() {
+        return match adsb(agent, observer) {
+            Ok(acquired) => Ok(acquired),
+            Err(adsb_error) => opensky(agent, None, bbox)
+                .and_then(|(raw, remaining, retry)| {
+                    opensky_acquired(&raw, remaining, retry, false, bbox.is_some(), observer)
+                })
+                .map_err(|opensky_error| FeedError {
+                    message: format!(
+                        "adsb.lol failed: {}; OpenSky fallback failed: {}",
+                        adsb_error.message, opensky_error.message
+                    ),
+                    retry_after: opensky_error.retry_after,
+                }),
+        };
+    }
+    let error = match opensky(agent, credentials, bbox) {
         Ok((raw, remaining, retry)) => {
-            match opensky_acquired(&raw, remaining, retry, credentials.is_some(), observer) {
+            let regional = bbox.is_some();
+            match opensky_acquired(
+                &raw,
+                remaining,
+                retry,
+                credentials.is_some(),
+                regional,
+                observer,
+            ) {
                 Ok(acquired) => return Ok(acquired),
                 Err(error) => error,
             }
@@ -37,18 +65,57 @@ pub(super) fn fetch(
     adsb_fallback(agent, observer, error)
 }
 
+/// Optional regional OpenSky query box around the widget's first city.
+///
+/// Set `CYBERCENTER_OPENSKY_BBOX_DEG` to a half-height in degrees of latitude
+/// (for example `1.5`) to request only aircraft near the observer instead of the
+/// whole world. The longitude half-width is scaled so the box stays roughly
+/// square on the ground. A box of at most 25 square degrees costs one OpenSky
+/// credit per request instead of four for a global query.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BBox {
+    lamin: f64,
+    lomin: f64,
+    lamax: f64,
+    lomax: f64,
+}
+
+fn regional_bbox(observer: Option<(f64, f64)>) -> Option<BBox> {
+    let half = std::env::var("CYBERCENTER_OPENSKY_BBOX_DEG")
+        .ok()?
+        .trim()
+        .parse::<f64>()
+        .ok()?;
+    bbox_around(observer?, half)
+}
+
+fn bbox_around((lat, lon): (f64, f64), half_lat: f64) -> Option<BBox> {
+    if !half_lat.is_finite() || half_lat <= 0.0 || !lat.is_finite() || !lon.is_finite() {
+        return None;
+    }
+    let half_lat = half_lat.min(45.0);
+    let half_lon = (half_lat / lat.to_radians().cos().max(0.2)).min(180.0);
+    Some(BBox {
+        lamin: (lat - half_lat).max(-90.0),
+        lamax: (lat + half_lat).min(90.0),
+        lomin: (lon - half_lon).max(-180.0),
+        lomax: (lon + half_lon).min(180.0),
+    })
+}
+
 fn opensky(
     agent: &ureq::Agent,
     credentials: Option<(&str, &str)>,
+    bbox: Option<BBox>,
 ) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
     let token = credentials
         .as_ref()
         .map(|(id, secret)| access_token(agent, id, secret))
         .transpose()?;
-    let response = states(agent, token.as_deref());
+    let response = states(agent, token.as_deref(), bbox);
     match response {
         Err(error) if token.is_some() && error.message.contains("authentication expired") => {
-            retry_authenticated(agent, credentials)
+            retry_authenticated(agent, credentials, bbox)
         }
         other => other,
     }
@@ -59,10 +126,17 @@ fn opensky_acquired(
     remaining: Option<u64>,
     retry: Option<u64>,
     authenticated: bool,
+    regional: bool,
     observer: Option<(f64, f64)>,
 ) -> Result<Acquired, FeedError> {
     let mut snap = parse_with_observer(raw, observer)?;
-    let delay = if authenticated { 120 } else { 900 };
+    // A regional box costs 1 credit instead of 4, so anonymous users can poll
+    // about every 5 minutes and still stay under 400 credits per day.
+    let delay = match (authenticated, regional) {
+        (true, _) => 120,
+        (false, true) => 300,
+        (false, false) => 900,
+    };
     let delay = if remaining.is_some_and(|n| n < 20) {
         3600
     } else {
@@ -336,6 +410,7 @@ fn install_token(
 fn retry_authenticated(
     agent: &ureq::Agent,
     credentials: Option<(&str, &str)>,
+    bbox: Option<BBox>,
 ) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
     let (id, secret) = credentials.ok_or_else(|| FeedError::new("OpenSky credentials missing"))?;
     if let Some(lock) = TOKEN.get() {
@@ -350,7 +425,7 @@ fn retry_authenticated(
         }
     }
     let token = access_token(agent, id, secret)?;
-    states(agent, Some(&token))
+    states(agent, Some(&token), bbox)
 }
 
 fn obtain_token(agent: &ureq::Agent, id: &str, secret: &str) -> Result<Token, FeedError> {
@@ -407,8 +482,10 @@ pub(super) fn invalidate_token(credentials: Option<(&str, &str)>) {
 fn states(
     agent: &ureq::Agent,
     token: Option<&str>,
+    bbox: Option<BBox>,
 ) -> Result<(String, Option<u64>, Option<u64>), FeedError> {
-    let url = "https://opensky-network.org/api/states/all";
+    let url = states_url(bbox);
+    let url = url.as_str();
     if let Some(token) = token {
         let response = agent
             .get(url)
@@ -421,6 +498,17 @@ fn states(
         super::finish_response(response, 8 * 1024 * 1024)
     } else {
         get(agent, url, 8 * 1024 * 1024)
+    }
+}
+
+fn states_url(bbox: Option<BBox>) -> String {
+    const BASE: &str = "https://opensky-network.org/api/states/all";
+    match bbox {
+        Some(b) => format!(
+            "{BASE}?lamin={:.4}&lomin={:.4}&lamax={:.4}&lomax={:.4}",
+            b.lamin, b.lomin, b.lamax, b.lomax
+        ),
+        None => BASE.to_string(),
     }
 }
 
@@ -645,5 +733,28 @@ mod tests {
         invalidate_token(Some(("new-client", "new-secret")));
         assert!(TOKEN_EPOCH.load(Ordering::Acquire) > before);
         assert!(lock.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn graz_bbox_is_one_credit_and_url_has_bounds() {
+        let b = bbox_around((47.07, 15.44), 1.5).unwrap();
+        assert!((b.lamin - 45.57).abs() < 1e-9 && (b.lamax - 48.57).abs() < 1e-9);
+        let area = (b.lamax - b.lamin) * (b.lomax - b.lomin);
+        assert!(area <= 25.0, "area {area}");
+        let url = states_url(Some(b));
+        assert!(url.starts_with("https://opensky-network.org/api/states/all?lamin=45.5700&lomin="));
+        assert_eq!(
+            states_url(None),
+            "https://opensky-network.org/api/states/all"
+        );
+    }
+
+    #[test]
+    fn bbox_rejects_bad_sizes_and_clamps_poles() {
+        assert!(bbox_around((47.0, 15.0), 0.0).is_none());
+        assert!(bbox_around((47.0, 15.0), f64::NAN).is_none());
+        let b = bbox_around((89.0, 179.0), 2.0).unwrap();
+        assert_eq!(b.lamax, 90.0);
+        assert_eq!(b.lomax, 180.0);
     }
 }

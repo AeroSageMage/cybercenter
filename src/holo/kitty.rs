@@ -1021,9 +1021,16 @@ mod shm_ring {
             let i = self
                 .available(frame, len)
                 .ok_or(io::ErrorKind::WouldBlock)?;
+            // Never resize a published anchor in place: the terminal may still
+            // hold a live mmap of it (Kitty uploads straight from the mapping),
+            // and shrinking the file makes those reads SIGBUS and kills Kitty.
+            // On a size change, unlink the old inode and start a fresh one.
             let mut anchor = match self.anchors[i].take() {
-                Some(anchor) => anchor,
-                None => Anchor::new(i)?,
+                Some(anchor) if anchor.len() == len => anchor,
+                stale => {
+                    drop(stale);
+                    Anchor::new(i)?
+                }
             };
             anchor.populate(slot)?;
             if let Err(err) = fs::hard_link(&anchor.path, path) {

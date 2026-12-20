@@ -1426,7 +1426,9 @@ fn interval(
             config
                 .refresh
                 .flights
-                .max(if authenticated { 120 } else { 900 })
+                // Anonymous requests use keyless adsb.lol first; an anonymous
+                // OpenSky fallback still reports its own 900 s min_delay.
+                .max(if authenticated { 120 } else { 60 })
         }
         "weather" | "air" => config.refresh.weather.max(900),
         "radar" => config.refresh.radar.max(600),
