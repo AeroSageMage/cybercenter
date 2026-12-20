@@ -669,12 +669,12 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
         Kind::RfFoundry,
         WidgetKeys {
             tab: Some("View"),
-            item: Some("Band"),
+            item: Some("Station"),
             orbit: false,
             view: Some("3D/IQ"),
-            tour: Some("Lock"),
-            verb: None,
-            zoom: Some("Zoom"),
+            tour: Some("Scan"),
+            verb: Some("Sound"),
+            zoom: Some("Span"),
         },
     ),
     (

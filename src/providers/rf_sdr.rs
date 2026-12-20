@@ -10,6 +10,8 @@ pub struct RfCarrier {
     pub mod_kind: &'static str,
     pub snr_db: f32,
     pub bw_khz: f32,
+    /// A monitored band (range) rather than a single station.
+    pub band: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -17,16 +19,30 @@ pub struct RfFoundrySnapshot {
     pub live: bool,
     pub center_mhz: f32,
     pub sample_rate_msps: f32,
-    /// 8 historical PSD sweeps × 64 frequency bins in `0.0..=1.0`.
-    pub waterfall: Vec<[f32; 64]>,
+    /// Historical PSD sweeps (oldest first), each a row of bins in `0.0..=1.0`.
+    /// Demo / `rtl_tcp` rows have 64 bins; KiwiSDR rows have `kiwisdr::WF_BINS`.
+    pub waterfall: Vec<Vec<f32>>,
     /// 96 `(I, Q)` normalized constellation samples in `-1.0..=1.0`.
     pub iq: Vec<(f32, f32)>,
     pub carriers: Vec<RfCarrier>,
     pub noise_floor_dbm: f32,
+    /// Short source tag for the header badge.
+    pub source: &'static str,
+    /// Receiver / connection status line (empty for demo data).
+    pub status: String,
+    /// Waterfall edges in MHz when known (live sources).
+    pub span_mhz: Option<(f32, f32)>,
+    /// Signal level at the tuned frequency (KiwiSDR S-meter), dBm.
+    pub smeter_dbm: Option<f32>,
+    /// Whether demodulated audio is currently playing.
+    pub audio: bool,
 }
 
 pub fn collect_live() -> RfFoundrySnapshot {
-    if let Ok(addr) = std::env::var("CYBERCENTER_RTL_TCP")
+    // KiwiSDR data is streamed straight into the panel (see `kiwisdr`); this
+    // periodic poll only serves the optional local `rtl_tcp` dongle.
+    if super::kiwisdr::settings().source == super::kiwisdr::Source::RtlTcp
+        && let Ok(addr) = std::env::var("CYBERCENTER_RTL_TCP")
         && let Some(snap) = read_rtl_tcp(&addr)
     {
         return snap;
@@ -62,7 +78,7 @@ pub fn build_from_u8_iq(raw: &[u8], live: bool) -> RfFoundrySnapshot {
             )
         })
         .collect();
-    let mut sweep = [0.0f32; 64];
+    let mut sweep = vec![0.0f32; 64];
     let n = iq.len().max(1);
     for (k, bin) in sweep.iter_mut().enumerate() {
         let mut re = 0.0f32;
@@ -77,6 +93,7 @@ pub fn build_from_u8_iq(raw: &[u8], live: bool) -> RfFoundrySnapshot {
     }
     let mut base = demo_rf_foundry();
     base.live = live;
+    base.source = "rtl_tcp";
     base.iq = iq;
     base.waterfall = vec![sweep; 8];
     base
@@ -85,7 +102,7 @@ pub fn build_from_u8_iq(raw: &[u8], live: bool) -> RfFoundrySnapshot {
 pub fn demo_rf_foundry() -> RfFoundrySnapshot {
     let mut waterfall = Vec::with_capacity(8);
     for row in 0..8usize {
-        let mut bins = [0.0f32; 64];
+        let mut bins = vec![0.0f32; 64];
         for (i, b) in bins.iter_mut().enumerate() {
             let x = i as f32;
             let floor = 0.08 + 0.03 * ((x * 0.7 + row as f32 * 1.3).sin().abs());
@@ -113,6 +130,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "FM-APT",
             snr_db: 28.4,
             bw_khz: 34.0,
+            band: false,
         },
         RfCarrier {
             freq_mhz: 137.912,
@@ -120,6 +138,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "QPSK",
             snr_db: 21.8,
             bw_khz: 72.0,
+            band: false,
         },
         RfCarrier {
             freq_mhz: 433.920,
@@ -127,6 +146,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "CSS",
             snr_db: 17.5,
             bw_khz: 125.0,
+            band: false,
         },
         RfCarrier {
             freq_mhz: 1090.00,
@@ -134,6 +154,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "PPM",
             snr_db: 31.2,
             bw_khz: 2000.0,
+            band: false,
         },
         RfCarrier {
             freq_mhz: 162.550,
@@ -141,6 +162,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "NFM",
             snr_db: 36.0,
             bw_khz: 16.0,
+            band: false,
         },
         RfCarrier {
             freq_mhz: 145.800,
@@ -148,6 +170,7 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
             mod_kind: "AFSK",
             snr_db: 14.2,
             bw_khz: 12.5,
+            band: false,
         },
     ];
     RfFoundrySnapshot {
@@ -158,6 +181,11 @@ pub fn demo_rf_foundry() -> RfFoundrySnapshot {
         iq,
         carriers,
         noise_floor_dbm: -108.4,
+        source: "SYN",
+        status: String::new(),
+        span_mhz: None,
+        smeter_dbm: None,
+        audio: false,
     }
 }
 

@@ -32,6 +32,7 @@ pub mod harbor;
 )]
 mod http;
 pub mod kev;
+pub mod kiwisdr;
 pub mod lan;
 pub mod log_radar;
 mod magnetometer;
@@ -1330,7 +1331,7 @@ fn fetch_ext_w4(agent: &ureq::Agent, provider: &str) -> Option<Acquired> {
             ExtPayload::Gamma(Arc::new(gamma::fetch_live(agent))),
         ),
         "rf_foundry" => (
-            "SDR rtl_tcp / WIDEBAND I/Q",
+            "KIWISDR / rtl_tcp SDR",
             ExtPayload::RfFoundry(Arc::new(rf_sdr::collect_live())),
         ),
         "dsn_now" => (

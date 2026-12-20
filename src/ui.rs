@@ -1020,7 +1020,10 @@ impl ViewState {
         let w = self.widget().clone();
         let data = widget_snapshots(self, &w, raw);
         let len = crate::ext_registry::item_count(w.kind, &data);
-        let tick = widget_tick(self, &w);
+        let mut tick = widget_tick(self, &w);
+        if w.kind == Kind::RfFoundry {
+            tick = crate::rf_view::scan_tick(tick);
+        }
         let ctrl = {
             let t = self.tracking.entry(w.id).or_default();
             t.ext.action(op, len, tick);
