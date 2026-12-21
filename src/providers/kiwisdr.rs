@@ -394,6 +394,30 @@ pub struct Candidate {
     pub port: u16,
     pub name: String,
     pub dist_km: f64,
+    /// Receivable range in kHz; `None` when unknown (a receiver pinned in rf.toml).
+    pub range_khz: Option<(f64, f64)>,
+}
+
+impl Candidate {
+    fn covers(&self, freq_khz: f64) -> bool {
+        self.range_khz
+            .is_none_or(|(lo, hi)| (lo..=hi).contains(&freq_khz))
+    }
+}
+
+/// Why a connected session ended without an error.
+#[derive(Debug, Eq, PartialEq)]
+enum End {
+    Idle,
+    /// The newly selected station is outside this receiver's range.
+    OutOfRange,
+}
+
+fn parse_range_khz(bands: &str) -> Option<(f64, f64)> {
+    let (lo, hi) = bands.split_once('-')?;
+    let lo: f64 = lo.trim().parse().ok()?;
+    let hi: f64 = hi.trim().parse().ok()?;
+    Some((lo / 1000.0, hi / 1000.0))
 }
 
 pub fn parse_host_port(url: &str) -> Option<(String, u16)> {
@@ -475,13 +499,7 @@ pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Ve
             if users >= max {
                 return None;
             }
-            let bands = field(v, "bands");
-            if let Some((lo, hi)) = bands.split_once('-')
-                && let (Ok(lo), Ok(hi)) = (lo.parse::<f64>(), hi.parse::<f64>())
-                && !(lo / 1000.0 <= freq_khz && freq_khz <= hi / 1000.0)
-            {
-                return None;
-            }
+            let range_khz = parse_range_khz(&field(v, "bands"));
             let gps = field(v, "gps");
             let nums: Vec<f64> = gps
                 .trim_matches(|c| c == '(' || c == ')')
@@ -494,12 +512,14 @@ pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Ve
                 20_000.0
             };
             let (host, port) = parse_host_port(&field(v, "url"))?;
-            Some(Candidate {
+            let c = Candidate {
                 host,
                 port,
                 name: field(v, "name"),
                 dist_km,
-            })
+                range_khz,
+            };
+            c.covers(freq_khz).then_some(c)
         })
         .collect();
     out.sort_by(|a, b| a.dist_km.total_cmp(&b.dist_km));
@@ -784,6 +804,7 @@ fn worker(fixed: Option<String>, observer: (f64, f64)) {
                 host,
                 port,
                 dist_km: 0.0,
+                range_khz: None,
             }],
             None => match public_list() {
                 Some(js) => rank_candidates(&js, observer, want_freq)
@@ -796,15 +817,17 @@ fn worker(fixed: Option<String>, observer: (f64, f64)) {
                 }
             },
         };
-        let mut last_err = String::from("no free receiver");
+        let mut last_err = format!("no free receiver covers {want_freq:.1} kHz");
+        let mut switch = false;
         for c in &candidates {
             if idle() {
                 break;
             }
             set_status(format!("connecting {}", c.host));
             match session(c) {
-                Ok(()) => {
-                    backoff = 0;
+                Ok(End::Idle) => break,
+                Ok(End::OutOfRange) => {
+                    switch = true;
                     break;
                 }
                 Err(e) => last_err = format!("{}: {e}", c.host),
@@ -812,6 +835,17 @@ fn worker(fixed: Option<String>, observer: (f64, f64)) {
         }
         if idle() {
             break;
+        }
+        if switch {
+            // Pick again straight away for the new frequency.
+            backoff = 0;
+            let mut s = lock();
+            s.live.connected = false;
+            s.live.audio_playing = false;
+            s.live.smeter_dbm = None;
+            s.live.rows.clear();
+            s.live.status = "switching receiver".into();
+            continue;
         }
         {
             let mut s = lock();
@@ -822,6 +856,15 @@ fn worker(fixed: Option<String>, observer: (f64, f64)) {
         backoff = (backoff + 1).min(6);
         let until = Instant::now() + Duration::from_secs(5 * u64::from(backoff));
         while Instant::now() < until && !idle() {
+            // Don't sit out the retry delay once another station is selected.
+            if lock()
+                .want
+                .as_ref()
+                .is_some_and(|t| t.freq_khz != want_freq)
+            {
+                backoff = 0;
+                break;
+            }
             thread::sleep(Duration::from_millis(250));
         }
     }
@@ -838,8 +881,9 @@ fn parse_msg_kv(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Runs one connected session; Ok(()) when it ended because the panel went idle.
-fn session(c: &Candidate) -> Result<(), String> {
+/// Runs one connected session until the panel goes idle, a station outside the
+/// receiver's range is selected, or the connection fails.
+fn session(c: &Candidate) -> Result<End, String> {
     let ts = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -880,13 +924,16 @@ fn session(c: &Candidate) -> Result<(), String> {
     }
     loop {
         if idle() {
-            return Ok(());
+            return Ok(End::Idle);
         }
         // Retune when the panel asks for something new.
         let want = lock().want.clone();
         if let Some(w) = want
             && applied.as_ref() != Some(&w)
         {
+            if !c.covers(w.freq_khz) {
+                return Ok(End::OutOfRange);
+            }
             let (_, kmod, lo, hi, off) = MODES
                 .iter()
                 .copied()
@@ -1107,6 +1154,29 @@ mod tests {
         let c = rank_candidates(js, (47.07, 15.44), 4625.0);
         let names: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, vec!["Near", "Far"]);
+        assert!(c[0].covers(77.5) && !c[0].covers(31_000.0));
+        // The medium-wave-only receiver is offered where it does cover.
+        assert!(
+            rank_candidates(js, (47.07, 15.44), 77.5)
+                .iter()
+                .any(|c| c.name == "MW")
+        );
+    }
+
+    #[test]
+    fn receiver_range_decides_when_to_switch() {
+        let mut c = Candidate {
+            host: "h".into(),
+            port: 8073,
+            name: "HF only".into(),
+            dist_km: 0.0,
+            range_khz: parse_range_khz("1700000-30000000"),
+        };
+        assert!(c.covers(4625.0) && c.covers(23_031.0));
+        assert!(!c.covers(77.5));
+        c.range_khz = None; // pinned receiver: never switched away from
+        assert!(c.covers(77.5));
+        assert_eq!(parse_range_khz("junk"), None);
     }
 
     #[test]
