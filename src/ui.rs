@@ -1018,6 +1018,12 @@ impl ViewState {
 
     fn track_ext(&mut self, raw: &Sources, op: crate::keymap::WidgetOp) {
         let w = self.widget().clone();
+        if w.kind == Kind::RfFoundry
+            && op == crate::keymap::WidgetOp::View
+            && crate::rf_view::next_receiver()
+        {
+            return;
+        }
         let data = widget_snapshots(self, &w, raw);
         let len = crate::ext_registry::item_count(w.kind, &data);
         let mut tick = widget_tick(self, &w);

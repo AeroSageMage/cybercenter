@@ -316,7 +316,7 @@ fn source_guide_w4(kind: Kind) -> Option<(&'static str, &'static str)> {
         ),
         Kind::RfFoundry => (
             "http://kiwisdr.com/public (KiwiSDR websocket) | tcp://127.0.0.1:1234 (CYBERCENTER_RTL_TCP)",
-            "Live 0-30 MHz waterfall and audio from the nearest free public KiwiSDR, tuned to the stations and bands in rf.toml (number stations, time signals, broadcast bands); optional local rtl_tcp or synthetic fallback.",
+            "Live 0-30 MHz waterfall and audio from the best nearby public KiwiSDR, tuned to the stations and bands in rf.toml (number stations, time signals, broadcast bands); optional local rtl_tcp or synthetic fallback.",
         ),
         Kind::DsnNow => (
             "https://eyes.nasa.gov/dsn/data/dsn.xml",

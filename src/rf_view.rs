@@ -42,6 +42,15 @@ pub(crate) fn snapshot_for(st: &SceneState) -> RfFoundrySnapshot {
 /// the standard 90-tick tour, so there is time to see and hear each one.
 const KIWI_SLOWDOWN: u64 = 5;
 
+/// `V`: moves to another KiwiSDR; false when that source is not in use.
+pub(crate) fn next_receiver() -> bool {
+    let kiwi = kiwi_active(&kiwisdr::settings());
+    if kiwi {
+        kiwisdr::next_receiver();
+    }
+    kiwi
+}
+
 /// Tick used for scan/lock resolution; shared with the key handler so that
 /// locking keeps the station currently on screen.
 pub(crate) fn scan_tick(tick: u64) -> u64 {
@@ -563,7 +572,8 @@ fn draw_rail(buf: &mut Buffer, r: Rect, snap: &RfFoundrySnapshot, sel: usize) {
     if kiwi {
         write(buf, row(r, 0), " STATIONS & BANDS (rf.toml)", bold(TEAL));
         write(buf, row(r, 1), " [W/S] Tune [T] Scan [F] Sound", fg(MUTED));
-        write(buf, row(r, 2), " [+/-] Span  [A/D] View", fg(MUTED));
+        write(buf, row(r, 2), " [+/-] Span [V] Next receiver", fg(MUTED));
+        write(buf, row(r, 3), " [A/D] View", fg(MUTED));
     } else {
         write(buf, row(r, 0), " DETECTED RF CARRIERS", bold(TEAL));
         write(buf, row(r, 1), " [W/S] Carrier  [A/D] View", fg(MUTED));

@@ -671,7 +671,7 @@ const WIDGET_KEY_TABLE: &[(Kind, WidgetKeys)] = &[
             tab: Some("View"),
             item: Some("Station"),
             orbit: false,
-            view: Some("3D/IQ"),
+            view: Some("Receiver"),
             tour: Some("Scan"),
             verb: Some("Sound"),
             zoom: Some("Span"),

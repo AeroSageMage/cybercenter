@@ -97,8 +97,10 @@ pub const DEFAULT_RF_TOML: &str = r#"# CyberCenter RF FOUNDRY stations and bands
 #
 # source   = "kiwisdr" (public receivers, 0-30 MHz), "rtl_tcp" (local
 #            dongle via CYBERCENTER_RTL_TCP) or "demo" (synthetic, offline)
-# receiver = "host:port" pins one KiwiSDR; leave it out to use the nearest
-#            receiver with a free slot (from http://kiwisdr.com/public/)
+# receiver = "host:port" is your favourite KiwiSDR: used whenever it is free
+#            and covers the station. Otherwise, or when left out, the best
+#            public receiver (http://kiwisdr.com/public/) by signal quality
+#            and distance is used. [V] in the panel jumps to the next one.
 # audio    = true starts with sound on ([F] toggles it in the panel)
 #
 # mode: usb, lsb, am, amn, cw, nbfm.  [[station]] span_khz is the waterfall
@@ -331,6 +333,22 @@ struct Shared {
     seen: Instant,
     running: bool,
     live: LiveRx,
+    pick: Pick,
+}
+
+/// Receiver preferences; kept while the panel is hidden, lost on exit.
+#[derive(Default)]
+struct Pick {
+    /// `receiver` from rf.toml when the fields below were last reset.
+    favourite: Option<String>,
+    /// Receiver reached with the "next receiver" key.
+    chosen: Option<String>,
+    /// Receivers the user moved on from.
+    skipped: Vec<String>,
+    /// "Next receiver" was pressed and the worker has not acted on it yet.
+    skip_now: bool,
+    /// The next receiver that delivers data becomes `chosen`.
+    manual: bool,
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -345,6 +363,7 @@ fn shared() -> &'static Mutex<Shared> {
                 status: "connecting".into(),
                 ..LiveRx::default()
             },
+            pick: Pick::default(),
         })
     })
 }
@@ -362,11 +381,25 @@ pub fn request(tune: Tune, observer: (f64, f64)) {
     if !s.running {
         s.running = true;
         s.live.status = "finding receiver".into();
-        let fixed = settings().receiver.clone();
         let _ = thread::Builder::new()
             .name("kiwisdr".into())
-            .spawn(move || worker(fixed, observer));
+            .spawn(move || worker(observer));
     }
+}
+
+/// Leaves the current receiver for the next best one (`V` in the panel).
+pub fn next_receiver() {
+    let mut s = lock();
+    let current = s.live.receiver.clone();
+    if current.is_empty() {
+        return;
+    }
+    if !s.pick.skipped.contains(&current) {
+        s.pick.skipped.push(current);
+    }
+    s.pick.chosen = None;
+    s.pick.skip_now = true;
+    s.pick.manual = true;
 }
 
 pub fn live() -> LiveRx {
@@ -376,10 +409,6 @@ pub fn live() -> LiveRx {
 pub fn bandwidth_khz() -> f64 {
     let b = lock().live.bandwidth_khz;
     if b > 1000.0 { b } else { 30_000.0 }
-}
-
-fn set_status(msg: impl Into<String>) {
-    lock().live.status = msg.into();
 }
 
 fn idle() -> bool {
@@ -394,11 +423,30 @@ pub struct Candidate {
     pub port: u16,
     pub name: String,
     pub dist_km: f64,
-    /// Receivable range in kHz; `None` when unknown (a receiver pinned in rf.toml).
+    /// Receivable range in kHz; `None` when unknown (favourite not in the list).
     pub range_khz: Option<(f64, f64)>,
+    /// Published signal-to-noise scores in dB: whole range, shortwave only.
+    pub snr_db: Option<(f64, f64)>,
+    /// Has a free listener slot according to the public list.
+    pub free: bool,
 }
 
 impl Candidate {
+    fn key(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// Signal quality for this frequency, less 1 dB for every 50 km so that
+    /// conditions stay comparable to the observer's.
+    fn score(&self, freq_khz: f64) -> f64 {
+        let snr = match self.snr_db {
+            Some((all, _)) if freq_khz < 1800.0 => all,
+            Some((_, hf)) => hf,
+            None => 5.0,
+        };
+        snr - self.dist_km / 50.0
+    }
+
     fn covers(&self, freq_khz: f64) -> bool {
         self.range_khz
             .is_none_or(|(lo, hi)| (lo..=hi).contains(&freq_khz))
@@ -411,6 +459,16 @@ enum End {
     Idle,
     /// The newly selected station is outside this receiver's range.
     OutOfRange,
+    /// The receiver left for an out-of-range station can be used again.
+    GoBack,
+    /// "Next receiver" was pressed or the favourite in rf.toml changed.
+    Repick,
+}
+
+fn parse_snr(v: &str) -> Option<(f64, f64)> {
+    let (all, hf) = v.split_once(',')?;
+    let (all, hf) = (all.trim().parse().ok()?, hf.trim().parse().ok()?);
+    (all >= 0.0 && hf >= 0.0).then_some((all, hf))
 }
 
 fn parse_range_khz(bands: &str) -> Option<(f64, f64)> {
@@ -420,18 +478,26 @@ fn parse_range_khz(bands: &str) -> Option<(f64, f64)> {
     Some((lo / 1000.0, hi / 1000.0))
 }
 
+/// Host and port of a receiver address. A bare host means the usual KiwiSDR
+/// port; a listed `http://` URL without a port is served on port 80, except on
+/// the KiwiSDR proxy, which redirects to 8073. TLS-only addresses are refused.
 pub fn parse_host_port(url: &str) -> Option<(String, u16)> {
+    let url = url.trim();
+    if url.starts_with("https://") {
+        return None;
+    }
+    let is_http = url.starts_with("http://");
     let s = url
-        .trim()
         .trim_start_matches("http://")
-        .trim_start_matches("https://")
-        .trim_start_matches("ws://");
-    let s = s.split('/').next()?;
+        .trim_start_matches("ws://")
+        .split('/')
+        .next()?;
     if s.is_empty() {
         return None;
     }
     match s.rsplit_once(':') {
         Some((h, p)) => Some((h.to_string(), p.parse().ok()?)),
+        None if is_http && !s.ends_with(".proxy.kiwisdr.com") => Some((s.to_string(), 80)),
         None => Some((s.to_string(), 8073)),
     }
 }
@@ -475,11 +541,14 @@ fn haversine_km(a: (f64, f64), b: (f64, f64)) -> f64 {
     12_742.0 * h.sqrt().asin()
 }
 
-/// Nearest public receivers with a free slot that cover `freq_khz`.
-pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Vec<Candidate> {
+/// All active receivers in the public list.
+pub fn parse_list(list_js: &str, observer: (f64, f64)) -> Vec<Candidate> {
     let (Some(a), Some(z)) = (list_js.find('['), list_js.rfind(']')) else {
         return Vec::new();
     };
+    if z < a {
+        return Vec::new();
+    }
     let Ok(serde_json::Value::Array(items)) =
         serde_json::from_str::<serde_json::Value>(&strip_trailing_commas(&list_js[a..=z]))
     else {
@@ -488,7 +557,7 @@ pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Ve
     let field = |v: &serde_json::Value, k: &str| {
         v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
     };
-    let mut out: Vec<Candidate> = items
+    items
         .iter()
         .filter_map(|v| {
             if field(v, "offline") != "no" || field(v, "status") != "active" {
@@ -496,10 +565,6 @@ pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Ve
             }
             let users: u32 = field(v, "users").parse().ok()?;
             let max: u32 = field(v, "users_max").parse().ok()?;
-            if users >= max {
-                return None;
-            }
-            let range_khz = parse_range_khz(&field(v, "bands"));
             let gps = field(v, "gps");
             let nums: Vec<f64> = gps
                 .trim_matches(|c| c == '(' || c == ')')
@@ -512,17 +577,64 @@ pub fn rank_candidates(list_js: &str, observer: (f64, f64), freq_khz: f64) -> Ve
                 20_000.0
             };
             let (host, port) = parse_host_port(&field(v, "url"))?;
-            let c = Candidate {
+            Some(Candidate {
                 host,
                 port,
                 name: field(v, "name"),
                 dist_km,
-                range_khz,
-            };
-            c.covers(freq_khz).then_some(c)
+                range_khz: parse_range_khz(&field(v, "bands")),
+                snr_db: parse_snr(&field(v, "snr")),
+                free: users < max,
+            })
         })
-        .collect();
-    out.sort_by(|a, b| a.dist_km.total_cmp(&b.dist_km));
+        .collect()
+}
+
+/// Receivers to try for `freq_khz`, best first: the one to return to, the one
+/// chosen by hand, the favourite, then the rest by score. Skipped receivers are
+/// left out until every other one has been skipped too.
+fn candidates(
+    listed: &[Candidate],
+    freq_khz: f64,
+    favourite: Option<&str>,
+    chosen: Option<&str>,
+    home: Option<&Candidate>,
+    skipped: &[String],
+) -> Vec<Candidate> {
+    let favourite = favourite.and_then(parse_host_port).map(|(host, port)| {
+        listed
+            .iter()
+            .find(|c| c.host == host && c.port == port)
+            .cloned()
+            .unwrap_or_else(|| Candidate {
+                name: host.clone(),
+                host,
+                port,
+                dist_km: 0.0,
+                range_khz: None,
+                snr_db: None,
+                free: true,
+            })
+    });
+    let mut ranked: Vec<Candidate> = listed.iter().filter(|c| c.free).cloned().collect();
+    ranked.sort_by(|a, b| b.score(freq_khz).total_cmp(&a.score(freq_khz)));
+    let chosen = chosen.and_then(|k| listed.iter().find(|c| c.key() == k).cloned());
+    let mut out: Vec<Candidate> = Vec::new();
+    for c in home
+        .cloned()
+        .into_iter()
+        .chain(chosen)
+        .chain(favourite)
+        .chain(ranked)
+    {
+        if c.covers(freq_khz) && !out.iter().any(|o| o.key() == c.key()) {
+            out.push(c);
+        }
+    }
+    if out.iter().any(|c| !skipped.contains(&c.key())) {
+        out.retain(|c| !skipped.contains(&c.key()));
+    }
+    out.truncate(MAX_CANDIDATES);
     out
 }
 
@@ -794,74 +906,117 @@ impl Drop for Player {
 
 // ---------------------------------------------------------------- worker
 
-fn worker(fixed: Option<String>, observer: (f64, f64)) {
+fn worker(observer: (f64, f64)) {
     let mut backoff = 0u32;
+    // Receiver left only because a station was outside its range.
+    let mut home: Option<Candidate> = None;
     while !idle() {
-        let want_freq = lock().want.as_ref().map_or(5000.0, |t| t.freq_khz);
-        let candidates: Vec<Candidate> = match fixed.as_deref().and_then(parse_host_port) {
-            Some((host, port)) => vec![Candidate {
-                name: host.clone(),
-                host,
-                port,
-                dist_km: 0.0,
-                range_khz: None,
-            }],
-            None => match public_list() {
-                Some(js) => rank_candidates(&js, observer, want_freq)
-                    .into_iter()
-                    .take(MAX_CANDIDATES)
-                    .collect(),
-                None => {
-                    set_status("receiver list unreachable");
-                    Vec::new()
-                }
-            },
+        let favourite = settings().receiver.clone();
+        let listed = public_list().map(|js| parse_list(&js, observer));
+        let list_ok = listed.is_some();
+        let (want_freq, tries) = {
+            let mut s = lock();
+            let freq = s.want.as_ref().map_or(5000.0, |t| t.freq_khz);
+            if s.pick.favourite != favourite {
+                s.pick = Pick {
+                    favourite: favourite.clone(),
+                    ..Pick::default()
+                };
+                home = None;
+            }
+            if s.pick.skip_now {
+                s.pick.skip_now = false;
+                home = None;
+            }
+            let tries = candidates(
+                listed.as_deref().unwrap_or_default(),
+                freq,
+                favourite.as_deref(),
+                s.pick.chosen.as_deref(),
+                home.as_ref(),
+                &s.pick.skipped,
+            );
+            // Every receiver was skipped: start a new round.
+            if tries
+                .first()
+                .is_some_and(|c| s.pick.skipped.contains(&c.key()))
+            {
+                s.pick.skipped.clear();
+            }
+            (freq, tries)
         };
-        let mut last_err = format!("no free receiver covers {want_freq:.1} kHz");
+        let mut last_err = if list_ok {
+            format!("no free receiver covers {want_freq:.1} kHz")
+        } else {
+            "receiver list unreachable".to_string()
+        };
         let mut switch = false;
-        for c in &candidates {
+        for c in &tries {
             if idle() {
                 break;
             }
-            set_status(format!("connecting {}", c.host));
-            match session(c) {
+            {
+                let mut s = lock();
+                s.live.receiver = c.key();
+                s.live.status = format!("connecting {}", c.host);
+            }
+            let started = Instant::now();
+            match session(c, favourite.as_deref(), home.as_ref()) {
                 Ok(End::Idle) => break,
-                Ok(End::OutOfRange) => {
+                Ok(end) => {
+                    if end == End::OutOfRange && home.is_none() {
+                        home = Some(c.clone());
+                    }
                     switch = true;
                     break;
                 }
-                Err(e) => last_err = format!("{}: {e}", c.host),
+                Err(e) => {
+                    last_err = format!("{}: {e}", c.host);
+                    if lock().pick.skip_now {
+                        switch = true;
+                        break;
+                    }
+                    // A drop after a good run is usually brief: come back to
+                    // this receiver instead of moving to another one.
+                    if started.elapsed() > Duration::from_secs(30) {
+                        backoff = 0;
+                        break;
+                    }
+                    if home.as_ref().is_some_and(|h| h.key() == c.key()) {
+                        home = None;
+                    }
+                }
             }
         }
         if idle() {
             break;
         }
-        if switch {
-            // Pick again straight away for the new frequency.
-            backoff = 0;
-            let mut s = lock();
-            s.live.connected = false;
-            s.live.audio_playing = false;
-            s.live.smeter_dbm = None;
-            s.live.rows.clear();
-            s.live.status = "switching receiver".into();
-            continue;
-        }
         {
             let mut s = lock();
             s.live.connected = false;
             s.live.audio_playing = false;
-            s.live.status = last_err;
+            s.live.smeter_dbm = None;
+            if switch {
+                s.live.rows.clear();
+                s.live.status = "switching receiver".into();
+            } else {
+                s.live.status = last_err;
+            }
+        }
+        if switch {
+            // Pick again straight away.
+            backoff = 0;
+            continue;
         }
         backoff = (backoff + 1).min(6);
         let until = Instant::now() + Duration::from_secs(5 * u64::from(backoff));
         while Instant::now() < until && !idle() {
-            // Don't sit out the retry delay once another station is selected.
-            if lock()
-                .want
-                .as_ref()
-                .is_some_and(|t| t.freq_khz != want_freq)
-            {
+            // Don't sit out the retry delay once the user asks for something else.
+            let changed = {
+                let s = lock();
+                s.pick.skip_now || s.want.as_ref().is_some_and(|t| t.freq_khz != want_freq)
+            };
+            if changed || settings().receiver != favourite {
                 backoff = 0;
                 break;
             }
@@ -881,9 +1036,13 @@ fn parse_msg_kv(text: &str) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Runs one connected session until the panel goes idle, a station outside the
-/// receiver's range is selected, or the connection fails.
-fn session(c: &Candidate) -> Result<End, String> {
+/// Runs one connected session until the panel goes idle, another receiver should
+/// be used, or the connection fails.
+fn session(
+    c: &Candidate,
+    favourite: Option<&str>,
+    home: Option<&Candidate>,
+) -> Result<End, String> {
     let ts = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -914,17 +1073,20 @@ fn session(c: &Candidate) -> Result<End, String> {
     let mut player: Option<Player> = None;
     let mut last_ka = Instant::now();
     let mut last_data = Instant::now();
-    let mut authed = false;
+    // Some receivers accept a second listener from one address, then stay silent.
+    let mut heard = false;
     {
         let mut s = lock();
-        s.live.receiver = format!("{}:{}", c.host, c.port);
         s.live.receiver_name = c.name.clone();
         s.live.rows.clear();
-        s.live.status = "connected".into();
+        s.live.status = format!("waiting for {}", c.host);
     }
     loop {
         if idle() {
             return Ok(End::Idle);
+        }
+        if lock().pick.skip_now || settings().receiver.as_deref() != favourite {
+            return Ok(End::Repick);
         }
         // Retune when the panel asks for something new.
         let want = lock().want.clone();
@@ -933,6 +1095,9 @@ fn session(c: &Candidate) -> Result<End, String> {
         {
             if !c.covers(w.freq_khz) {
                 return Ok(End::OutOfRange);
+            }
+            if home.is_some_and(|h| h.key() != c.key() && h.covers(w.freq_khz)) {
+                return Ok(End::GoBack);
             }
             let (_, kmod, lo, hi, off) = MODES
                 .iter()
@@ -978,7 +1143,6 @@ fn session(c: &Candidate) -> Result<End, String> {
                     match k {
                         "too_busy" if v != "0" => return Err("receiver full".into()),
                         "badp" if v != "0" => return Err("password required".into()),
-                        "badp" => authed = true,
                         "down" | "inactivity_timeout" => return Err(format!("receiver {k}")),
                         "audio_rate" => {
                             if let Ok(r) = v.parse::<f64>() {
@@ -1002,6 +1166,7 @@ fn session(c: &Candidate) -> Result<End, String> {
                     }
                 }
             } else if p.starts_with(b"SND") && p.len() > 10 {
+                heard = true;
                 last_data = Instant::now();
                 let sm = f32::from(u16::from_be_bytes([p[8], p[9]])) * 0.1 - 127.0;
                 let pcm = &p[10..];
@@ -1020,6 +1185,10 @@ fn session(c: &Candidate) -> Result<End, String> {
                 }
                 let mut s = lock();
                 s.live.connected = true;
+                if s.pick.manual && !s.pick.skip_now {
+                    s.pick.manual = false;
+                    s.pick.chosen = Some(c.key());
+                }
                 s.live.smeter_dbm = Some(sm);
                 s.live.audio_level = ((acc / n as f64).sqrt() / 32768.0) as f32;
                 s.live.audio_playing = player.is_some();
@@ -1061,7 +1230,7 @@ fn session(c: &Candidate) -> Result<End, String> {
             wf.send("SET keepalive")?;
             last_ka = Instant::now();
         }
-        if last_data.elapsed() > Duration::from_secs(if authed { 20 } else { 12 }) {
+        if last_data.elapsed() > Duration::from_secs(if heard { 20 } else { 8 }) {
             return Err("no data".into());
         }
         if !got_a && !got_b {
@@ -1151,15 +1320,99 @@ mod tests {
  {"status":"active","offline":"no","name":"Full","users":"4","users_max":"4","bands":"0-30000000","gps":"(47.0, 15.0)","url":"http://full:8073",},
  {"status":"active","offline":"no","name":"MW","users":"0","users_max":"4","bands":"0-2000000","gps":"(47.0, 15.0)","url":"http://mw:8073",},
 ];"#;
-        let c = rank_candidates(js, (47.07, 15.44), 4625.0);
-        let names: Vec<&str> = c.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, vec!["Near", "Far"]);
-        assert!(c[0].covers(77.5) && !c[0].covers(31_000.0));
-        // The medium-wave-only receiver is offered where it does cover.
+        let listed = parse_list(js, (47.07, 15.44));
+        let names = |v: Vec<Candidate>| v.into_iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(
+            names(candidates(&listed, 4625.0, None, None, None, &[])),
+            ["Near", "Far"]
+        );
         assert!(
-            rank_candidates(js, (47.07, 15.44), 77.5)
-                .iter()
-                .any(|c| c.name == "MW")
+            names(candidates(&listed, 77.5, None, None, None, &[])).contains(&"MW".to_string())
+        );
+        assert_eq!(
+            parse_host_port("http://kiwisdr.dfm.hu"),
+            Some(("kiwisdr.dfm.hu".into(), 80))
+        );
+        assert_eq!(parse_host_port("myradio"), Some(("myradio".into(), 8073)));
+        assert_eq!(parse_host_port("https://tls.example"), None);
+    }
+
+    fn rx(host: &str, dist_km: f64, hf: f64, lo: f64) -> Candidate {
+        Candidate {
+            host: host.into(),
+            port: 8073,
+            name: host.into(),
+            dist_km,
+            range_khz: Some((lo, 30_000.0)),
+            snr_db: Some((hf, hf)),
+            free: true,
+        }
+    }
+
+    fn hosts(v: &[Candidate]) -> Vec<&str> {
+        v.iter().map(|c| c.host.as_str()).collect()
+    }
+
+    #[test]
+    fn quality_beats_distance_and_preferences_come_first() {
+        let mut full = rx("full", 10.0, 40.0, 0.0);
+        full.free = false;
+        let hf_only = rx("hfonly", 150.0, 23.0, 1500.0);
+        let l = [
+            rx("deaf", 5.0, 2.0, 0.0),
+            rx("ok", 140.0, 17.0, 0.0),
+            hf_only.clone(),
+            full,
+        ];
+        let c = |f, fav, chosen, home, skip: &[&str]| {
+            let skip: Vec<String> = skip.iter().map(ToString::to_string).collect();
+            candidates(&l, f, fav, chosen, home, &skip)
+        };
+        assert_eq!(
+            hosts(&c(4625.0, None, None, None, &[])),
+            ["hfonly", "ok", "deaf"]
+        );
+        // A favourite comes first, even when listed as full, with fallbacks.
+        assert_eq!(
+            hosts(&c(4625.0, Some("full:8073"), None, None, &[])),
+            ["full", "hfonly", "ok", "deaf"]
+        );
+        // ...but not for a station it cannot receive.
+        assert_eq!(
+            hosts(&c(77.5, Some("hfonly:8073"), None, None, &[])),
+            ["ok", "deaf"]
+        );
+        // An unlisted favourite is still tried.
+        assert_eq!(hosts(&c(77.5, Some("mine"), None, None, &[]))[0], "mine");
+        // The key moves on from the favourite and wraps when all are skipped.
+        assert_eq!(
+            hosts(&c(
+                4625.0,
+                Some("hfonly:8073"),
+                None,
+                None,
+                &["hfonly:8073"]
+            )),
+            ["ok", "deaf"]
+        );
+        assert_eq!(
+            c(
+                4625.0,
+                None,
+                None,
+                None,
+                &["hfonly:8073", "ok:8073", "deaf:8073"]
+            )
+            .len(),
+            3
+        );
+        assert_eq!(
+            hosts(&c(4625.0, Some("hfonly:8073"), Some("ok:8073"), None, &[]))[..2],
+            ["ok", "hfonly"]
+        );
+        assert_eq!(
+            hosts(&c(4625.0, None, Some("ok:8073"), Some(&hf_only), &[]))[0],
+            "hfonly"
         );
     }
 
@@ -1171,10 +1424,13 @@ mod tests {
             name: "HF only".into(),
             dist_km: 0.0,
             range_khz: parse_range_khz("1700000-30000000"),
+            snr_db: parse_snr("20,19"),
+            free: true,
         };
         assert!(c.covers(4625.0) && c.covers(23_031.0));
         assert!(!c.covers(77.5));
-        c.range_khz = None; // pinned receiver: never switched away from
+        assert_eq!(parse_snr("-1,-1"), None);
+        c.range_khz = None; // unlisted favourite: never switched away from
         assert!(c.covers(77.5));
         assert_eq!(parse_range_khz("junk"), None);
     }
