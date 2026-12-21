@@ -76,6 +76,7 @@ mod sat_mesh;
 pub mod saturn_uvis_data;
 pub mod saturn_uvis_view;
 pub mod scenes;
+pub mod schedule;
 pub mod seismology;
 pub mod settings;
 pub mod signals;

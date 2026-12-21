@@ -90,6 +90,9 @@ impl App {
         let mut signals = crate::signals::SignalBus::default();
         if options.mode == Mode::Demo {
             signals.seed_demo_pulses(1_791_072_000);
+        } else {
+            signals.schedule =
+                crate::schedule::Scheduler::new(crate::schedule::Scheduler::default_dir());
         }
         let start_focus = if config.dashboards[0].layout == DeskLayout::Cinema {
             FocusMode::Widget
@@ -612,6 +615,7 @@ impl App {
                 active,
                 &self.snapshots,
             );
+            self.view.signals.step_schedule(clock);
         }
         if self.fx_enabled()
             && let Some((_, critical)) = self.view.signals.last_alert_kind

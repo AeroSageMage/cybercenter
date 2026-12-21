@@ -38,6 +38,8 @@ pub enum PulseSource {
     Probe,
     Audio,
     Status,
+    Schedule,
+    Feed,
 }
 
 impl PulseSource {
@@ -51,6 +53,8 @@ impl PulseSource {
             Self::Probe => "PROBE",
             Self::Audio => "AUDIO",
             Self::Status => "STATUS",
+            Self::Schedule => "SCHED",
+            Self::Feed => "FEED",
         }
     }
 }
@@ -223,6 +227,8 @@ pub struct SignalBus {
     ticker_gen: u64,
     latches: Latches,
     provider_state: [Option<(u64, DeclaredStatus)>; ServiceId::ALL.len()],
+    /// Upcoming-event alerts from schedule.toml and the events.jsonl inbox.
+    pub schedule: crate::schedule::Scheduler,
 }
 
 impl SignalBus {
@@ -281,6 +287,16 @@ impl SignalBus {
         } else {
             self.host.vitality
         };
+        if self.ticker_gen != self.pulses.generation() {
+            self.rebuild_ticker();
+        }
+    }
+
+    /// Live mode only: posts due "in N min" / "ON AIR" alerts and inbox events.
+    pub fn step_schedule(&mut self, clock: u64) {
+        for event in self.schedule.tick(clock) {
+            self.emit(event);
+        }
         if self.ticker_gen != self.pulses.generation() {
             self.rebuild_ticker();
         }

@@ -29,7 +29,49 @@ pub fn render(buf: &mut Buffer, area: Rect, signals: &SignalBus, clock: u64, asc
         inner.width,
         inner.height.saturating_sub(3),
     );
+    let upcoming = signals.schedule.upcoming();
+    if !upcoming.is_empty() && log_area.height >= 4 {
+        let list = Rect {
+            height: log_area.height - 1,
+            ..log_area
+        };
+        draw_events(buf, list, signals, clock, ascii);
+        let next = row(log_area, log_area.height - 1);
+        theme::fill(buf, next, BAR);
+        write_safe(
+            buf,
+            next,
+            &format!(" NEXT {}", upcoming_line(&upcoming[0], clock)),
+            fg(AMBER),
+            ascii,
+        );
+        return;
+    }
     draw_events(buf, log_area, signals, clock, ascii);
+}
+
+/// "in 23m  19:00Z  E11 Oblique  5820 kHz USB"
+fn upcoming_line(u: &crate::schedule::Upcoming, clock: u64) -> String {
+    let when = if u.on_air {
+        "ON AIR".to_owned()
+    } else {
+        let mins = u.start.saturating_sub(clock).div_ceil(60);
+        if mins >= 120 {
+            format!("in {}h{:02}", mins / 60, mins % 60)
+        } else {
+            format!("in {mins}m")
+        }
+    };
+    let mut line = format!("{when:<7} {}Z  {}", crate::schedule::hhmm(u.start), u.name);
+    if let Some(khz) = u.khz {
+        line.push_str("  ");
+        line.push_str(&crate::schedule::format_khz(khz));
+        if !u.mode.is_empty() {
+            line.push(' ');
+            line.push_str(&u.mode.to_ascii_uppercase());
+        }
+    }
+    line
 }
 
 fn render_fullscreen(buf: &mut Buffer, inner: Rect, signals: &SignalBus, clock: u64, ascii: bool) {
@@ -187,7 +229,14 @@ fn draw_event_console(buf: &mut Buffer, r: Rect, signals: &SignalBus, clock: u64
     }
     write(buf, row(r, 1), "SEV  SRC    EVENT", fg(MUTED));
     theme::right(buf, row(r, 1), "AGE", fg(MUTED));
-    let footer_h = u16::from(r.height >= 12) * 3;
+    let upcoming = signals.schedule.upcoming();
+    let footer_h = if upcoming.is_empty() {
+        u16::from(r.height >= 12) * 3
+    } else if r.height >= 12 {
+        (1 + upcoming.len().min(4) as u16).min(r.height / 3)
+    } else {
+        0
+    };
     let list_h = r.height.saturating_sub(2 + footer_h);
     draw_events(
         buf,
@@ -198,7 +247,32 @@ fn draw_event_console(buf: &mut Buffer, r: Rect, signals: &SignalBus, clock: u64
     );
     if footer_h > 0 {
         let foot = Rect::new(r.x, r.bottom() - footer_h, r.width, footer_h);
-        draw_rules_footer(buf, foot, signals, ascii);
+        if upcoming.is_empty() {
+            draw_rules_footer(buf, foot, signals, ascii);
+        } else {
+            draw_upcoming_footer(buf, foot, signals, clock, ascii);
+        }
+    }
+}
+
+fn draw_upcoming_footer(buf: &mut Buffer, r: Rect, signals: &SignalBus, clock: u64, ascii: bool) {
+    let head = row(r, 0);
+    theme::fill(buf, head, BAR);
+    write(buf, head, " UPCOMING (schedule.toml)", bold(TEAL));
+    theme::right(buf, head, "UTC ", fg(MUTED));
+    for (i, u) in signals.schedule.upcoming().iter().enumerate() {
+        let y = i as u16 + 1;
+        if y >= r.height {
+            break;
+        }
+        let ink = if u.on_air {
+            CORAL
+        } else if u.start.saturating_sub(clock) <= 5 * 60 {
+            AMBER
+        } else {
+            TEXT
+        };
+        write_safe(buf, row(r, y), &upcoming_line(u, clock), fg(ink), ascii);
     }
 }
 
