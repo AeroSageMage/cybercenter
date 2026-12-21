@@ -268,14 +268,16 @@ impl Scheduler {
                         self.events = events;
                         self.error = None;
                     }
-                    Err(e) => self.error = Some(e),
+                    Err(e) => self.report_error(e, clock),
                 },
-                Err(_) => {
+                // Only a missing file gets the template: never replace one that exists.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     let _ = std::fs::create_dir_all(&dir);
                     let _ = std::fs::write(&sched, DEFAULT_SCHEDULE_TOML);
                     self.sched_mtime = mtime_of(&sched);
                     self.events.clear();
                 }
+                Err(e) => self.report_error(format!("schedule.toml: {e}"), clock),
             }
         }
         let inbox = dir.join("events.jsonl");
@@ -284,6 +286,25 @@ impl Scheduler {
             self.inbox_mtime = mtime;
             self.read_inbox(&inbox, clock);
         }
+    }
+
+    /// Keeps the last good schedule and posts the problem once per change.
+    fn report_error(&mut self, error: String, clock: u64) {
+        if self.error.as_deref() != Some(error.as_str()) {
+            let kept = if self.events.is_empty() {
+                " (no events loaded)"
+            } else {
+                " (keeping last good schedule)"
+            };
+            self.pending.push(PulseEvent::new(
+                clock,
+                Severity::Warn,
+                PulseSource::Schedule,
+                None,
+                &format!("{error}{kept}"),
+            ));
+        }
+        self.error = Some(error);
     }
 
     fn read_inbox(&mut self, path: &Path, clock: u64) {
@@ -749,6 +770,31 @@ mod tests {
             parse_schedule("[[event]]\nname = \"x\"\ntime = \"1:00\"\ndays = \"funday\"\n")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn schedule_errors_are_posted_and_file_is_kept() {
+        let dir = std::env::temp_dir().join(format!("cc-sched-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("schedule.toml");
+        std::fs::write(&path, b"[[event]]\nname = \"x\"\ntime = \"25:00\"\n").unwrap();
+        let mut s = Scheduler::new(dir.clone());
+        let got = s.tick(MON + 10);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].summary().contains("25:00"), "{}", got[0].summary());
+        assert_eq!(got[0].severity, Severity::Warn);
+        s.sched_mtime = None;
+        assert!(s.tick(MON + 20).is_empty(), "same error posted once");
+        std::fs::write(&path, b"name = \"\xff\xfe\"\n").unwrap();
+        s.sched_mtime = None;
+        assert_eq!(s.tick(MON + 30).len(), 1);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"name = \"\xff\xfe\"\n",
+            "not overwritten"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
